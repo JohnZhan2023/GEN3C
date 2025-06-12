@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+"""
+基于SAM2的视频分割脚本
+
+使用方法:
+    python gaussian_segmenter.py --video_path video.mp4 --output_dir results/
+
+作者: Assistant
+"""
+
+import os
+import cv2
+import torch
+import numpy as np
+from tqdm import tqdm
+import sys
+from pathlib import Path
+import json
+import argparse
+
+from utils.graphics import getWorld2View2, getProjectionMatrix
+
+sys.path.append("segment_anything")
+from sam2.build_sam import build_sam2_video_predictor
+
+def load_video(video_path):
+    """加载视频文件"""
+    if not os.path.exists(video_path):
+        raise FileNotFoundError(f"视频文件不存在: {video_path}")
+    
+    # 检查视频是否可以打开
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        raise ValueError(f"无法打开视频文件: {video_path}")
+    
+    # 获取视频信息
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    print(f"视频总帧数: {total_frames}")
+    
+    cap.release()
+    return video_path
+
+def generate_masks(video_path, sam2_predictor):
+    """使用SAM2生成masks"""
+    print("正在生成masks...")
+    
+    # 初始化SAM2（使用视频文件模式）
+    with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
+        state = sam2_predictor.init_state(video_path)
+        
+        # 获取视频尺寸
+        cap = cv2.VideoCapture(video_path)
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        cap.release()
+        def get_points(width, height):
+            #the center point of the video
+            points = [[width/2, height/2]]
+            #the top left point of the video
+            points.append([width/2, 0])
+            points = np.array(points, dtype=np.float32)
+            labels = np.ones(len(points), dtype=np.int32)  # 所有点都是前景点
+            return points, labels
+        
+        points, labels = get_points(width, height)
+        
+        # 添加prompt
+        frame_idx, object_ids, mask_logits = sam2_predictor.add_new_points_or_box(
+            state, 
+            0,  # 第一帧
+            obj_id=1,
+            points=points,
+            labels=labels
+        )
+        
+        # 传播到整个视频
+        masks_dict = {}
+        print("正在传播mask到所有帧...")
+        
+        for frame_idx, object_ids, mask_logits in tqdm(
+            sam2_predictor.propagate_in_video(state),
+            desc="传播masks"
+        ):
+            if len(mask_logits) > 0:
+                # 使用较低的阈值来包含更多的前景区域
+                mask = (mask_logits[0] > -0.5).cpu().numpy()  # 降低阈值以包含更多前景
+                # 确保mask是2D的
+                if mask.ndim == 3:
+                    mask = mask[0]  # 取第一个通道
+                mask = mask.astype(np.uint8) * 255
+                masks_dict[frame_idx] = mask
+                
+        print(f"成功生成 {len(masks_dict)} 帧的masks")
+        return masks_dict
+
+def save_results(video_path, masks_dict, output_dir):
+    """保存分割结果，包括视频和二值mask"""
+    print("正在保存结果...")
+    
+    # 创建输出目录
+    os.makedirs(output_dir, exist_ok=True)
+    os.makedirs(os.path.join(output_dir, "foreground/foreground_masks"), exist_ok=True)
+    os.makedirs(os.path.join(output_dir, "background/background_masks"), exist_ok=True)
+    
+    # 读取视频
+    cap = cv2.VideoCapture(video_path)
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    fps = int(cap.get(cv2.CAP_PROP_FPS))
+    
+    # 创建视频写入器
+    output_path = os.path.join(output_dir, "segmented_video.mp4")
+    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+    out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
+    
+    # 处理每一帧
+    for frame_idx in tqdm(range(len(masks_dict)), desc="保存视频和mask"):
+        ret, frame = cap.read()
+        if not ret:
+            break
+            
+        if frame_idx in masks_dict:
+            # 获取mask并确保它是2D的
+            mask = masks_dict[frame_idx]
+            if mask.ndim == 3:
+                mask = mask[0]  # 取第一个通道
+            
+            # 调整mask大小以匹配视频帧
+            if mask.shape[:2] != (height, width):
+                mask = cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
+            
+            # 创建二值mask
+            foreground_mask = (mask > 0).astype(np.uint8) * 255  # 前景mask
+            background_mask = (mask == 0).astype(np.uint8) * 255  # 后景mask
+            
+            # 保存二值mask
+            cv2.imwrite(os.path.join(output_dir, "foreground/foreground_masks", f"{frame_idx:03d}.png"), foreground_mask)
+            cv2.imwrite(os.path.join(output_dir, "background/background_masks", f"{frame_idx:03d}.png"), background_mask)
+            
+            # 创建彩色mask用于可视化
+            colored_mask = np.zeros_like(frame)
+            colored_mask[mask > 0] = [0, 255, 0]  # 绿色前景
+            
+            # 将mask叠加到原始帧上
+            alpha = 0.5  # 透明度
+            frame = cv2.addWeighted(frame, 1, colored_mask, alpha, 0)
+        
+        # 写入帧
+        out.write(frame)
+    
+    # 释放资源
+    cap.release()
+    out.release()
+    
+    print(f"视频已保存到: {output_path}")
+    print(f"前景mask已保存到: {os.path.join(output_dir, 'foreground_masks')}")
+    print(f"后景mask已保存到: {os.path.join(output_dir, 'background_masks')}")
+
+def load_colmap_cameras(colmap_dir):
+    """加载COLMAP相机参数"""
+    cameras = {}
+    camera_params = {}
+    
+    # 读取相机内参
+    with open(os.path.join(colmap_dir, "cameras.txt"), "r") as f:
+        for line in f:
+            if line.startswith("#"):
+                continue
+            data = line.strip().split()
+            camera_id = int(float(data[0]))
+            model = data[1]
+            width = int(float(data[2]))
+            height = int(float(data[3]))
+            params = np.array([float(x) for x in data[4:]])
+            camera_params[camera_id] = {
+                "model": model,
+                "width": width,
+                "height": height,
+                "params": params
+            }
+    
+    # 读取图像位姿
+    with open(os.path.join(colmap_dir, "images.txt"), "r") as f:
+        for line in f:
+            if line.startswith("#"):
+                continue
+            data = line.strip().split()
+            image_id = int(float(data[0]))
+            camera_id = int(float(data[8]))
+            qw, qx, qy, qz = map(float, data[1:5])
+            tx, ty, tz = map(float, data[5:8])
+            name = data[9]
+            
+            # 构建相机外参
+            R = np.array([
+                [1-2*qy*qy-2*qz*qz, 2*qx*qy-2*qz*qw, 2*qx*qz+2*qy*qw],
+                [2*qx*qy+2*qz*qw, 1-2*qx*qx-2*qz*qz, 2*qy*qz-2*qx*qw],
+                [2*qx*qz-2*qy*qw, 2*qy*qz+2*qx*qw, 1-2*qx*qx-2*qy*qy]
+            ])
+            t = np.array([tx, ty, tz])
+            
+            # 使用image_id作为索引，并合并相机内参
+            if camera_id not in camera_params:
+                # 使用默认相机参数（SIMPLE_RADIAL模型）
+                camera_params[camera_id] = {
+                    "model": "SIMPLE_RADIAL",
+                    "width": 1920,
+                    "height": 1080,
+                    "params": np.array([1000.0, 960.0, 540.0, 0.0])  # fx, cx, cy, k1
+                }
+            
+            cameras[image_id] = {
+                "R": R,
+                "t": t,
+                "name": name,
+                **camera_params[camera_id]
+            }
+    
+    return cameras
+
+def project_gaussians_to_frame(gaussian_model, camera, width, height):
+    """将高斯点投影到图像平面"""
+    xyz = gaussian_model["xyz"]  # (N, 3)
+    scales = gaussian_model["scales"]  # (N, 3)
+    quats = gaussian_model["quats"]  # (N, 4)
+    opacities = gaussian_model["opacities"]  # (N)
+    
+    # 构建相机投影矩阵
+    fx, fy = camera["params"][0], camera["params"][0]  # SIMPLE_RADIAL模型
+    cx, cy = camera["params"][1], camera["params"][2]
+    near, far = 0.1, 100.0
+    
+    # 构建投影矩阵，确保是float类型
+    proj_matrix = torch.tensor([
+        [2.0 * fx / width, 0.0, (width - 2.0 * cx) / width, 0.0],
+        [0.0, 2.0 * fy / height, (height - 2.0 * cy) / height, 0.0],
+        [0.0, 0.0, -(far + near) / (far - near), -2.0 * far * near / (far - near)],
+        [0.0, 0.0, -1.0, 0.0]
+    ], dtype=torch.float32, device=xyz.device)
+    
+    # 构建视图矩阵，确保是float类型
+    R = camera["R"]  # (3, 3)
+    t = camera["t"]  # (3,)
+    view_matrix = torch.eye(4, dtype=torch.float32, device=xyz.device)
+    view_matrix[:3, :3] = torch.from_numpy(R).float().to(xyz.device)
+    view_matrix[:3, 3] = torch.from_numpy(t).float().to(xyz.device)
+    
+    # 投影变换
+    xyz_homo = torch.cat([xyz, torch.ones_like(xyz[:, :1])], dim=-1)  # (N, 4)
+    xyz_cam = (view_matrix @ xyz_homo.T).T  # (N, 4)
+    
+    # 检查点是否在相机前方
+    front_mask = xyz_cam[:, 2] > 0  # 在相机前方的点
+    
+    # 只投影有效的点
+    xyz_cam_valid = xyz_cam[front_mask]
+    if len(xyz_cam_valid) == 0:
+        return torch.zeros((len(xyz), 2), device=xyz.device), torch.zeros(len(xyz), dtype=torch.bool, device=xyz.device)
+    
+    xyz_proj = (proj_matrix @ xyz_cam_valid.T).T  # (N, 4)
+    
+    # 透视除法
+    xyz_proj = xyz_proj[:, :2] / xyz_proj[:, 2:]  # (N, 2)
+    
+    # 转换到像素坐标
+    x = (xyz_proj[:, 0] * 0.5 + 0.5) * width
+    y = (xyz_proj[:, 1] * 0.5 + 0.5) * height
+    
+    # 创建新的mask
+    valid_mask = torch.zeros(len(xyz), dtype=torch.bool, device=xyz.device)
+    valid_mask[front_mask] = (
+        (x >= 0) & (x < width) &
+        (y >= 0) & (y < height)
+    )
+    
+    # 将坐标转换回原始大小
+    xyz_proj_full = torch.zeros((len(xyz), 2), device=xyz.device)
+    xyz_proj_full[valid_mask] = torch.stack([x[valid_mask[front_mask]], y[valid_mask[front_mask]]], dim=-1)
+    
+    return xyz_proj_full, valid_mask
+
+def filter_gaussians_by_mask(gaussian_model, masks_dict, cameras, video_path):
+    """根据mask筛选高斯点"""
+    # 获取视频信息
+    cap = cv2.VideoCapture(video_path)
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    cap.release()
+    
+    # 初始化计数器
+    gaussian_counts = torch.zeros(len(gaussian_model["xyz"]), dtype=torch.int32, device=gaussian_model["xyz"].device)
+    
+    # 对每一帧进行处理
+    for frame_id, mask in tqdm(masks_dict.items(), desc="筛选高斯点"):
+        if frame_id not in cameras:
+            continue
+            
+        camera = cameras[frame_id]
+        xyz_proj, valid_mask = project_gaussians_to_frame(gaussian_model, camera, width, height)
+        
+        if valid_mask.any():
+            # 将坐标转换为整数索引
+            x = xyz_proj[valid_mask, 0].long()
+            y = xyz_proj[valid_mask, 1].long()
+            
+            # 将坐标移到CPU上进行mask索引
+            x_cpu = x.cpu().numpy()
+            y_cpu = y.cpu().numpy()
+            
+            # 检查点是否在mask内（mask值为255表示前景）
+            mask_values = torch.from_numpy((mask[y_cpu, x_cpu] > 127).astype(np.int32)).to(gaussian_counts.device)
+            gaussian_counts[valid_mask] += mask_values
+    
+    # 计算每个高斯点的属性统计
+    scales = gaussian_model["scales"]  # (N, 3)
+    opacities = gaussian_model["opacities"]  # (N,)
+    xyz = gaussian_model["xyz"]  # (N, 3)
+    
+    # 计算高斯点的中心位置（使用所有帧的平均位置）
+    center_xyz = torch.mean(xyz, dim=0)
+    distances = torch.norm(xyz - center_xyz, dim=1)
+    
+    # 计算scale的统计信息
+    max_scales = torch.max(scales, dim=1)[0]
+    mean_scale = torch.mean(max_scales)
+    std_scale = torch.std(max_scales)
+    
+    # 计算距离的统计信息
+    mean_dist = torch.mean(distances)
+    std_dist = torch.std(distances)
+    
+    # 使用多个条件进行筛选
+    # 1. 至少出现在20%的帧中
+    min_frames = len(masks_dict) * 0.2
+    frame_mask = gaussian_counts >= min_frames
+    
+    # 2. 不透明度大于阈值
+    opacity_mask = opacities > 0.5
+    
+    # 3. scale在合理范围内（不超过平均值的2个标准差）
+    scale_mask = max_scales < (mean_scale + 2 * std_scale)
+    
+    # 4. 距离在合理范围内（不超过平均值的2个标准差）
+    dist_mask = distances < (mean_dist + 2 * std_dist)
+    
+    # 组合所有条件
+    keep_mask = frame_mask & opacity_mask & scale_mask & dist_mask
+    
+    print(f"原始高斯点数量: {len(gaussian_model['xyz'])}")
+    print(f"被mask覆盖的高斯点数量: {keep_mask.sum().item()}")
+    print(f"最小帧数要求: {min_frames}帧")
+    print(f"不透明度阈值: 0.5")
+    print(f"scale阈值: {mean_scale + 2 * std_scale:.4f}")
+    print(f"距离阈值: {mean_dist + 2 * std_dist:.4f}")
+    
+    # 创建新的模型
+    filtered_model = {}
+    for key in gaussian_model.keys():
+        if isinstance(gaussian_model[key], torch.Tensor):
+            filtered_model[key] = gaussian_model[key][keep_mask]
+    
+    result = {
+        "splats": filtered_model,
+    }
+    
+    return result
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--video_path", type=str, required=True, help="输入视频路径")
+    parser.add_argument("--output_dir", type=str, required=True, help="输出目录")
+    parser.add_argument("--checkpoint", type=str, default="./segment_anything/checkpoints/sam2.1_hiera_large.pt", help="SAM2模型检查点路径")
+    parser.add_argument("--model_cfg", type=str, default="configs/sam2.1/sam2.1_hiera_l.yaml", help="SAM2模型配置文件路径")
+    args = parser.parse_args()
+    
+    # 初始化SAM2
+    sam2_predictor = build_sam2_video_predictor(args.model_cfg, args.checkpoint)
+    
+    # 生成masks
+    masks_dict = generate_masks(args.video_path, sam2_predictor)
+    save_results(args.video_path, masks_dict, args.output_dir)
+    
+    # # 加载高斯模型和COLMAP相机参数
+    # checkpoint = torch.load(args.gaussian_model)
+    # gaussian_model = checkpoint["splats"]  # 直接获取splats字典
+    
+    # # 重命名为xyz以保持代码一致性
+    # gaussian_model["xyz"] = gaussian_model["means"]  # means就是高斯点位置
+    
+    # cameras = load_colmap_cameras(args.colmap_dir)
+    
+    # # 根据mask筛选高斯点
+    # filtered_model = filter_gaussians_by_mask(gaussian_model, masks_dict, cameras, args.video_path)
+    
+    # # 保存筛选后的模型
+    # output_model_path = os.path.join(args.output_dir, "filtered_gaussian_model.pt")
+    # torch.save(filtered_model, output_model_path)
+
+if __name__ == "__main__":
+    main() 

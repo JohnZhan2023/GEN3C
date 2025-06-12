@@ -1,0 +1,13 @@
+segment_anything/
+3d_result/
+gsplat/
+stable-virtual-camera/
+threestudio/
+
+
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pyw
+*.pyz
