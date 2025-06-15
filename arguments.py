@@ -1,4 +1,4 @@
-t###
+###
 # Copyright (C) 2023, Computer Vision Lab, Seoul National University, https://cv.snu.ac.kr
 # For permission requests, please contact robot0321@snu.ac.kr, esw0116@snu.ac.kr, namhj28@gmail.com, jarin.lee@gmail.com.
 # All rights reserved.

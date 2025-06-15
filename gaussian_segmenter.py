@@ -57,7 +57,7 @@ def generate_masks(video_path, sam2_predictor):
             #the center point of the video
             points = [[width/2, height/2]]
             #the top left point of the video
-            points.append([width/2, 0])
+            # points.append([width/2, 0])
             points = np.array(points, dtype=np.float32)
             labels = np.ones(len(points), dtype=np.int32)  # 所有点都是前景点
             return points, labels
@@ -99,8 +99,8 @@ def save_results(video_path, masks_dict, output_dir):
     
     # 创建输出目录
     os.makedirs(output_dir, exist_ok=True)
-    os.makedirs(os.path.join(output_dir, "foreground/foreground_masks"), exist_ok=True)
-    os.makedirs(os.path.join(output_dir, "background/background_masks"), exist_ok=True)
+    os.makedirs(os.path.join(output_dir, "foreground/masks"), exist_ok=True)
+    os.makedirs(os.path.join(output_dir, "background/masks"), exist_ok=True)
     
     # 读取视频
     cap = cv2.VideoCapture(video_path)
@@ -134,8 +134,8 @@ def save_results(video_path, masks_dict, output_dir):
             background_mask = (mask == 0).astype(np.uint8) * 255  # 后景mask
             
             # 保存二值mask
-            cv2.imwrite(os.path.join(output_dir, "foreground/foreground_masks", f"{frame_idx:03d}.png"), foreground_mask)
-            cv2.imwrite(os.path.join(output_dir, "background/background_masks", f"{frame_idx:03d}.png"), background_mask)
+            cv2.imwrite(os.path.join(output_dir, "foreground/masks", f"{frame_idx:03d}.png"), foreground_mask)
+            cv2.imwrite(os.path.join(output_dir, "background/masks", f"{frame_idx:03d}.png"), background_mask)
             
             # 创建彩色mask用于可视化
             colored_mask = np.zeros_like(frame)

@@ -3,6 +3,11 @@ segment_anything/
 gsplat/
 stable-virtual-camera/
 threestudio/
+runs/
+tmp_mesh/
+submodules/
+pytorch3d/
+Genesis/
 
 
 __pycache__/

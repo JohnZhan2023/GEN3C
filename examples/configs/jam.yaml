@@ -1,0 +1,40 @@
+example_name: "jam"
+seed: 42
+
+# 模型路径
+model_path: "3d_result/jam_seg_2dgs/final_ckpt.pt"
+
+# 临时网格路径
+tmp_mesh_dir: "tmp_mesh"  # 临时网格文件的保存目录
+
+# 物体初始位置
+initial_position: [0.0, 0.0, 1.0]  # [x, y, z] 坐标，z=1.0表示物体从高处开始下落
+
+# 物理模拟参数
+simulation_steps: 1000
+dt: 0.01
+substeps: 10
+
+# 
+
+# 材质类型列表
+material_types:
+  - "mpm_elastic"  # 果酱的材质
+
+# MPM参数
+MPM_E: 10000          # 杨氏模量
+MPM_nu: 0.2         # 泊松比
+MPM_rho: 100        # 密度
+MPM_grid_density: 64
+MPM_particle_size: 0.01
+MPM_sampler: "pbs"
+MPM_viscous: false
+
+# 渲染参数
+gaussian_vis_freq: 10  # 每隔多少步保存一次高斯点云
+
+# 保存路径
+runs_dir: "runs/jam"
+
+# 设备
+device: "cuda"
