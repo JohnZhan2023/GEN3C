@@ -8,6 +8,8 @@ tmp_mesh/
 submodules/
 pytorch3d/
 Genesis/
+xml/
+tmp/
 
 
 __pycache__/

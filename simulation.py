@@ -1,0 +1,93 @@
+import genesis as gs
+import taichi as ti
+
+gs.init(backend=gs.cuda)
+
+
+
+# 液体友好的参数 - 显著增加粘度
+config = {
+    'MPM_E': 5e4,         # 进一步增加刚度，从1e4提高到5e4
+    'MPM_nu': 0.45,       # 进一步增加泊松比，从0.4提高到0.45
+    'MPM_rho': 1000,      # 密度保持不变
+    'MPM_viscous': True,  # 保持启用粘性
+}
+
+# 更大边界，更低网格密度
+min_bound = (-0.600, -0.388, -0.288) 
+max_bound = (0.248, 0.561, 0.294) 
+
+# 计算中心点
+center = tuple((min_bound[i] + max_bound[i])/2 for i in range(3))
+
+# 计算每个维度的大小
+size = tuple(max_bound[i] - min_bound[i] for i in range(3))
+
+# 扩大两倍后的边界
+min_bound = tuple(center[i] - size[i] for i in range(3))
+max_bound = tuple(center[i] + size[i] for i in range(3))
+
+
+scene = gs.Scene(
+    show_viewer = False,
+    sim_options=gs.options.SimOptions(
+        dt = 5e-4,        # 更稳定的时间步长
+        substeps = 10,
+    ),
+    vis_options = gs.options.VisOptions(
+        show_world_frame = True,
+        world_frame_size = 1.0,
+        show_link_frame  = False,
+        show_cameras     = False,
+        plane_reflection = True,
+        ambient_light    = (0.1, 0.1, 0.1),
+        visualize_mpm_boundary = True,
+    ),
+    renderer=gs.renderers.Rasterizer(),
+    mpm_options = gs.options.MPMOptions(
+        lower_bound = min_bound,
+        upper_bound = max_bound,
+        grid_density = 32,      # 大幅降低
+        particle_size = 0.01,   # 增大粒子
+        gravity = (0, 0, -9.8), # 适中的重力
+    )
+)
+
+# 添加一个简单的水平向右的力场
+@ti.func
+def force_func(pos, vel, t, i):
+    # 创建一个水平向右的力，大小为1000
+    force = ti.Vector([50.0, 0.0, 0.0], dt=gs.ti_float)
+    return force
+
+force_field = gs.force_fields.Custom(force_func)
+force_field.activate()
+scene.add_force_field(force_field)
+
+plane = scene.add_entity(gs.morphs.Plane())
+
+jam = scene.add_entity(
+    material = gs.materials.MPM.Liquid(
+        E = config['MPM_E'],
+        nu = config['MPM_nu'],
+        rho = config['MPM_rho'],
+        viscous = config['MPM_viscous'],
+        mu = 20000.0,           # 大幅增加粘性系数，从1000提高到5000
+    ),
+    morph = gs.morphs.Mesh(file='3d_result/mesh_output/jam_gaussian_alpha_shape.obj', pos = (0, 0, 0))
+)
+
+cam = scene.add_camera(
+    res    = (1280, 960),
+    pos    = (3.5, 0.0, 2.5),
+    lookat = (0, 0, 0.5),
+    fov    = 30,
+    GUI    = False
+)
+scene.build()
+cam.start_recording()
+for i in range(100):
+    scene.step()
+    render_out = cam.render()
+
+cam.stop_recording(save_to_filename = '3d_result/jam/simulation/object.mp4', fps = 30)

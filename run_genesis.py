@@ -54,7 +54,7 @@ from oriented_pbd.simulator import Simulator
 import pyvista as pv
 # from oriented_pbd.diff_simulator import DiffSim
 # from oriented_pbd.diff_simulator_v2 import DiffSimV2 as DiffSim
-from oriented_pbd.diff_simulator_v3 import DiffSimV3 as DiffSim
+from oriented_pbd.diff_simulator_v4 import DiffSimV3 as DiffSim
 from arguments import GSParams, CameraParams
 from gaussian_renderer import render, render_w_shit, render_w_shit_flow, render_w_shit_da
 from scene import Scene, GaussianModel

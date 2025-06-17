@@ -8,7 +8,6 @@ from tqdm import tqdm
 import trimesh
 import cv2
 import os
-import time
 
 from oriented_pbd.sptial_hash_pt3d import build_spatial_hash
 from oriented_pbd.utils import (
@@ -1648,15 +1647,12 @@ class DiffSimV3(nn.Module):
 
         return selected_pts
 
-    
+
     def simulate_step(self, sid, simulation_steps, save_dir, gaussian_vis_freq):
-        start_time = time.time()
         if sid == 0:
             self.cam.start_recording()
             render_out = self.cam.render()
             cv2.imwrite(os.path.join(save_dir, f"render_rgb_{sid:04d}_begin.png"), render_out[0])
-            camera_render_time = time.time()
-            # print(f"camera render time: {camera_render_time - start_time:.4f}s")
         
         if self.force_function is not None:
             for obj_id in range(self.len_obj):
@@ -1666,11 +1662,6 @@ class DiffSimV3(nn.Module):
                 
                 else:
                     pass
-            force_function_time = time.time()
-            # try:
-            #     print(f"force function time: {force_function_time - camera_render_time:.4f}s")
-            # except:
-            #     print(f"force function time: {force_function_time - start_time:.4f}s")
         
         if self.config['example_name'] == "domino":
             if sid == 0:
@@ -1705,11 +1696,10 @@ class DiffSimV3(nn.Module):
             shift_pos[:, 0] = shift_pos[:, 0] + x_shift
 
             shift_pos = np.ascontiguousarray(shift_pos)
-            # for idx in range(self.objs[0].n_particles):
-            #     self.objs[0].solver.set_particle_position(self.objs[0].particle_start + idx, shift_pos[idx])
-            self.objs[0].solver.set_particles_positions(self.objs[0].particle_start, self.objs[0].n_particles, shift_pos)
+            for idx in range(self.objs[0].n_particles):
+                self.objs[0].solver.set_particle_position(self.objs[0].particle_start + idx, shift_pos[idx])
             self.objs[0].solver.fix_all_particle(self.objs[0].particle_start, self.objs[0].particle_end)
-
+        
         
         if self.config['example_name'] == "demo_7":
             def rotate_point_yz(y, z, center_y, center_z, angle):
@@ -1808,12 +1798,12 @@ class DiffSimV3(nn.Module):
                     droplet_size = self.config["particle_size"] * 5
                 )
                     
+        
         self.scene.step()
         render_out = self.cam.render()
 
         sim_out = dict()
-        scene_step_time = time.time()
-        # print(f"scene step time: {scene_step_time - force_function_time:.4f}s")
+
         if sid % gaussian_vis_freq == 0:
             for obj_id in range(self.len_obj):
                 gaussian_start_pos = self.obj_gaussians[obj_id]["xyz"]
@@ -2057,11 +2047,8 @@ class DiffSimV3(nn.Module):
                         start_id += 1
 
             cv2.imwrite(os.path.join(save_dir, f"render_rgb_{sid:04d}.png"), render_out[0])
-            render_time = time.time()
-            # print(f"render time: {render_time - scene_step_time:.4f}s")
+        
         if sid == simulation_steps - 1:
             self.cam.stop_recording(save_to_filename=os.path.join(save_dir, "render_rgb.mp4"), fps=20)
         
-        end_time = time.time()
-        # print(f"step time: {end_time - start_time:.4f}s")
         return sim_out

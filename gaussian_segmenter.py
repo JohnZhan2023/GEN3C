@@ -379,22 +379,7 @@ def main():
     # 生成masks
     masks_dict = generate_masks(args.video_path, sam2_predictor)
     save_results(args.video_path, masks_dict, args.output_dir)
-    
-    # # 加载高斯模型和COLMAP相机参数
-    # checkpoint = torch.load(args.gaussian_model)
-    # gaussian_model = checkpoint["splats"]  # 直接获取splats字典
-    
-    # # 重命名为xyz以保持代码一致性
-    # gaussian_model["xyz"] = gaussian_model["means"]  # means就是高斯点位置
-    
-    # cameras = load_colmap_cameras(args.colmap_dir)
-    
-    # # 根据mask筛选高斯点
-    # filtered_model = filter_gaussians_by_mask(gaussian_model, masks_dict, cameras, args.video_path)
-    
-    # # 保存筛选后的模型
-    # output_model_path = os.path.join(args.output_dir, "filtered_gaussian_model.pt")
-    # torch.save(filtered_model, output_model_path)
+ 
 
 if __name__ == "__main__":
     main() 
