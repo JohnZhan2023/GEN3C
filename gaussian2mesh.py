@@ -4,6 +4,53 @@ import trimesh
 import open3d as o3d
 from sklearn.neighbors import NearestNeighbors
 import os
+# from oriented_pbd.diff_simulator_v3 import PRESET_Z_VALUE, gs_to_pt3d, pt3d_to_gs
+PRESET_Z_VALUE = 0.0 # 10.0
+
+def pt3d_to_gs(xyz, no_z_offset=False):
+    z_offset = 0.0 if no_z_offset else PRESET_Z_VALUE
+    # xyz: [..., 3]
+    # transform xyz coordinates to genesis coordinates
+    # pt3d: x - left, y - up, z - forward
+    # genesis: x - right, y - forward, z - up
+    if isinstance(xyz, torch.Tensor):
+        xyz_new = xyz.clone()
+        xyz_new[..., 0] = -1 * xyz[..., 0]
+        xyz_new[..., 1] = xyz[..., 2]
+        xyz_new[..., 2] = xyz[..., 1]
+    elif isinstance(xyz, np.ndarray):
+        xyz_new = xyz.copy()
+        xyz_new[..., 0] = -1 * xyz[..., 0]
+        xyz_new[..., 1] = xyz[..., 2]
+        xyz_new[..., 2] = xyz[..., 1]
+    else:
+        raise ValueError(f"Input type {type(xyz)} is not supported")
+
+    xyz_new[..., 2] += z_offset
+    return xyz_new
+
+
+def gs_to_pt3d(xyz, no_z_offset=False):
+    z_offset = 0.0 if no_z_offset else PRESET_Z_VALUE
+    # xyz: [..., 3]
+    # transform xyz coordinates to pt3d coordinates
+    # pt3d: x - left, y - up, z - forward
+    # genesis: x - right, y - forward, z - up
+    if isinstance(xyz, torch.Tensor):
+        xyz_new = xyz.clone()
+        xyz_new[..., 0] = -1 * xyz[..., 0]
+        xyz_new[..., 1] = xyz[..., 2]
+        xyz_new[..., 2] = xyz[..., 1]
+    elif isinstance(xyz, np.ndarray):
+        xyz_new = xyz.copy()
+        xyz_new[..., 0] = -1 * xyz[..., 0]
+        xyz_new[..., 1] = xyz[..., 2]
+        xyz_new[..., 2] = xyz[..., 1]
+    else:
+        raise ValueError(f"Input type {type(xyz)} is not supported")
+
+    xyz_new[..., 1] -= z_offset
+    return xyz_new
 
 def gaussian2mesh_naive(gaussian_data, output_dir="output"):
     """
@@ -265,7 +312,7 @@ def gaussian2mesh_alpha_shape(gaussian_data, alpha=0.1, output_dir="output"):
     os.makedirs(output_dir, exist_ok=True)
     
     # 提取高斯点坐标
-    vertices = gaussian_data['means'].detach().cpu().numpy()
+    vertices = (gaussian_data['means'].detach().cpu().numpy())
     
     # 处理颜色
     if 'features_dc' in gaussian_data:
@@ -518,7 +565,7 @@ def get_gaussian_mesh_mapping(gaussian_data, mesh, output_dir="output"):
     os.makedirs(output_dir, exist_ok=True)
     
     # 提取高斯点坐标
-    gaussian_vertices = gaussian_data['means'].detach().cpu().numpy()
+    gaussian_vertices = (gaussian_data['means'].detach().cpu().numpy())
     mesh_vertices = np.array(mesh.vertices)
     
     print(f"开始匹配: {len(gaussian_vertices)} 个高斯点 -> {len(mesh_vertices)} 个mesh顶点")
@@ -526,9 +573,6 @@ def get_gaussian_mesh_mapping(gaussian_data, mesh, output_dir="output"):
     if len(mesh_vertices) == 0:
         print("警告: mesh没有顶点")
         return {'gaussian_to_mesh': [], 'mesh_to_gaussians': []}
-    
-    # 使用KDTree进行最近邻搜索
-    from sklearn.neighbors import NearestNeighbors
     
     # 构建mesh顶点的KDTree
     mesh_tree = NearestNeighbors(n_neighbors=1, algorithm='ball_tree').fit(mesh_vertices)

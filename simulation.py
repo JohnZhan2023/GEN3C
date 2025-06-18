@@ -1,9 +1,14 @@
-import genesis as gs
 import taichi as ti
+import torch
+import pickle
+from Scene_3d import Scene_3d
+import genesis as gs
 
 gs.init(backend=gs.cuda)
 
+scene_3d = Scene_3d(work_dir="3d_result/jam")
 
+vis_frequency = 10
 
 # 液体友好的参数 - 显著增加粘度
 config = {
@@ -57,7 +62,7 @@ scene = gs.Scene(
 @ti.func
 def force_func(pos, vel, t, i):
     # 创建一个水平向右的力，大小为1000
-    force = ti.Vector([50.0, 0.0, 0.0], dt=gs.ti_float)
+    force = ti.Vector([400.0, 200.0, 0.0], dt=gs.ti_float)
     return force
 
 force_field = gs.force_fields.Custom(force_func)
@@ -74,7 +79,7 @@ jam = scene.add_entity(
         viscous = config['MPM_viscous'],
         mu = 20000.0,           # 大幅增加粘性系数，从1000提高到5000
     ),
-    morph = gs.morphs.Mesh(file='3d_result/mesh_output/jam_gaussian_alpha_shape.obj', pos = (0, 0, 0))
+    morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, 0))
 )
 
 cam = scene.add_camera(
@@ -84,10 +89,29 @@ cam = scene.add_camera(
     fov    = 30,
     GUI    = False
 )
+
 scene.build()
 cam.start_recording()
+extrinsics = cam.extrinsics
+intrinsics = cam.intrinsics
+# to tensor
+extrinsics = torch.from_numpy(extrinsics).to(scene_3d.device)
+intrinsics = torch.from_numpy(intrinsics).to(scene_3d.device)
+
+start_mesh_pos = jam.solver.particles.pos.to_numpy()[-1]
+scene_3d.init_mesh_pos(start_mesh_pos)
 for i in range(100):
     scene.step()
     render_out = cam.render()
+    if i % vis_frequency == 0:
+        current_mesh_pos = jam.solver.particles.pos.to_numpy()[-1]
+        # make it a tensor
+        current_mesh_pos = torch.from_numpy(current_mesh_pos).to(scene_3d.device)
+        scene_3d.update_gs_pos(current_mesh_pos)
+        
+        # scene_3d.render_gs(extrinsics, intrinsics, cam.res[0], cam.res[1], save_name=f"render_{i:04d}")
+scene_3d.save_combined_gs(save_name=f"final_ckpt.pt")
+    
+    
 
 cam.stop_recording(save_to_filename = '3d_result/jam/simulation/object.mp4', fps = 30)
