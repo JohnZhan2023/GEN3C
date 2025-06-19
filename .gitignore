@@ -10,7 +10,8 @@ pytorch3d/
 Genesis/
 xml/
 tmp/
-
+!gsplat/examples/datasets/colmap.py
+!gsplat/examples/simple_trainer_2dgs.py
 
 __pycache__/
 *.pyc

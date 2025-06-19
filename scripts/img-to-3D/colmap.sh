@@ -18,8 +18,6 @@ export QT_QPA_PLATFORM=offscreen
 echo "🔍 开始Sequential COLMAP处理（适合视频序列）..."
 
 # 清理之前的结果
-rm -rf "$OUTPUT_DIR_BACKGROUND"
-rm -rf "$OUTPUT_DIR_FOREGROUND"
 mkdir -p "$OUTPUT_DIR_BACKGROUND" "$OUTPUT_DIR_FOREGROUND" "$SPARSE_DIR" "$OUTPUT_IMAGES_DIR"
 cp -r "$IMAGES_DIR"/* "$OUTPUT_IMAGES_DIR"/
 
