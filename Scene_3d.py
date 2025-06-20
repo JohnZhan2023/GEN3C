@@ -20,7 +20,9 @@ class Scene_3d:
         self.mesh_dir = os.path.join(work_dir, "mesh_output")
         self.simulation_dir = os.path.join(work_dir, "simulation")
         self.render_dir = os.path.join(work_dir, "render_output")
-
+        self.extrinsic_path = os.path.join(work_dir, "foreground/sparse/0/images.txt")
+        self.intrinsic_path = os.path.join(work_dir, "foreground/sparse/0/cameras.txt")
+        self.frame_gs = []
         # ensure the directory exists
         os.makedirs(self.mesh_dir, exist_ok=True)
         os.makedirs(self.simulation_dir, exist_ok=True)
@@ -29,7 +31,7 @@ class Scene_3d:
 
     def setup_scene(self):
         # 1. generate the mesh
-        self.mesh_path = os.path.join(self.mesh_dir, "jam_gaussian_alpha_shape.obj")
+        self.mesh_path = os.path.join(self.mesh_dir, "mesh.obj")
         foreground_gs = None
         if not os.path.exists(self.mesh_path):
             # load the mesh
@@ -80,6 +82,7 @@ class Scene_3d:
         
         # 更新网格点位置
         self.mesh_pos = mesh_pos
+        self.frame_gs.append(self.gs_data)
     
     def save_combined_gs(self, save_name: str = "final_ckpt.pt"):
         # 1. 加载前景和背景的高斯数据
@@ -149,17 +152,14 @@ class Scene_3d:
         # 确保输入是float32类型
         worldtocam = worldtocam.float()
         K = K.float()
-        # unsqueeze the first dimension
-        worldtocam = worldtocam.unsqueeze(0).to(self.device)
-        K = K.unsqueeze(0).to(self.device)
+        # 确保在正确的设备上
+        worldtocam = worldtocam.to(self.device)
+        K = K.to(self.device)
 
-        
-        # 打印输入参数
-        print("Camera parameters:")
-        print("worldtocam:\n", worldtocam)
-        print("K:\n", K)
-        print("width:", width, "height:", height)
-        
+        # unsqueeze the first dimension
+        worldtocam = worldtocam.unsqueeze(0)
+        K = K.unsqueeze(0)
+
         # 1. 获取高斯球数据
         means = self.merged_gs['means'].float()  # [N, 3] 
         quats = self.merged_gs['quats'].float()  # [N, 4]
@@ -182,8 +182,8 @@ class Scene_3d:
             scales=scales,
             opacities=opacities,
             colors=colors,
-            viewmats=worldtocam,  # [C, 4, 4]
-            Ks=K,  # [C, 3, 3]
+            viewmats=worldtocam,
+            Ks=K,
             width=width,
             height=height,
             packed=False,
@@ -191,6 +191,9 @@ class Scene_3d:
             sparse_grad=False,
             sh_degree = 3,
             render_mode="RGB+ED",
+            near_plane=0.2,
+            far_plane=200.0,
+            radius_clip=0.0,
         )
 
         results = {
@@ -222,39 +225,67 @@ class Scene_3d:
             os.path.join(self.render_dir, f"{save_name}_rgb.png"),
             (rgb * 255).astype(np.uint8)
         )
-    
+    def save_4dgs(self, save_name):
+        # save the frame_gs in one file
+        #turn the frame_gs to a np for a npz file
+        frame_gs = np.array(self.frame_gs)
+        np.savez(os.path.join(self.simulation_dir, f"{save_name}.npz"), frame_gs=frame_gs)
+
+    def load_camera_params(self, img_id=0, load_dir=None):
+        if load_dir is None:
+            load_dir = os.path.join(self.work_dir, "camera_pose")
+        load_path = os.path.join(load_dir, f"camera_{img_id:04d}.npz")
+        data = np.load(load_path)
+        K = data["K"]
+        camtoworld = data["camtoworld"]
+        return K, camtoworld
+
+    def imgs2video(self, fps=30):
+        # 获取当前目录下的所有png文件
+        png_files = [f for f in os.listdir(self.render_dir) if f.endswith('.png')]
+        # 按文件名排序
+        png_files.sort()
+        # 创建视频写入器
+        video_path = os.path.join(self.render_dir, "render.mp4")
+        with imageio.get_writer(video_path, fps=fps) as writer:
+            for png_file in png_files:
+                img_path = os.path.join(self.render_dir, png_file)
+                img = imageio.imread(img_path)
+                writer.append_data(img)
+        print(f"Saved video to {video_path}")
+
 if __name__ == "__main__":
     import torch
-    import numpy as np
-    
-    # 设置工作目录
     work_dir = "3d_result/jam"
-    
-    # 创建场景对象
     scene = Scene_3d(work_dir)
     
-    # 直接使用给定的相机外参矩阵（worldtocam）
-    worldtocam = torch.tensor([
-        [-7.7524e-01,  6.3167e-01,  1.6024e-08, -3.4824e-01],
-        [ 2.0390e-01,  2.5025e-01, -9.4647e-01,  3.1300e-01],
-        [-5.9785e-01, -7.3374e-01, -3.2280e-01,  9.1680e-01],
-        [ 0.0000e+00,  0.0000e+00,  0.0000e+00,  1.0000e+00]
-    ], device='cuda:0')
+    # 加载相机参数（现在返回的是world-to-camera变换）
+    camera_params = scene.load_camera_params(1)
+    # worldtocam = torch.from_numpy(camera_params['worldtocam']).float().cuda()
+    # K = torch.from_numpy(camera_params['K']).float().cuda()
+    camtoworld = torch.tensor(
+        [
+        [ 0.68163539, -0.37244887,  0.62980556, -0.50010604],
+        [-0.73123645, -0.37712214,  0.56839435, -0.5931013 ],
+        [ 0.02581579, -0.84797449, -0.52940799,  0.61063465],
+        [ 0.        ,  0.        ,  0.        ,  1.        ]
+        ]
+    ).float().cuda()
+    K = torch.tensor(
+        [[570.85762914,   0.        , 288.        ],
+       [  0.        , 570.85762914, 288.        ],
+       [  0.        ,   0.        ,   1.        ]]).float().cuda()
 
-    # 使用给定的相机内参矩阵
-    K = torch.tensor([
-        [605.9998,   0.0000, 641.0000],
-        [  0.0000, 605.9998, 465.0000],
-        [  0.0000,   0.0000,   1.0000]
-    ], device='cuda:0')
+    # 设置渲染分辨率
+    width = 576
+    height = 576
 
-    # 设置渲染分辨率（根据K矩阵的主点坐标推测）
-    width = 800
-    height = 800
+    # 添加batch维度
+    camtoworld = camtoworld.unsqueeze(0)  # [1, 4, 4]
+    K = K.unsqueeze(0)  # [1, 3, 3]
 
-    # 渲染场景
     results = scene.render_combined_scene(
-        worldtocam=worldtocam,
+        worldtocam=torch.linalg.inv(camtoworld),
         K=K,
         width=width,
         height=height

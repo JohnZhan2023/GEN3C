@@ -131,7 +131,13 @@ def save_results(video_path, masks_dict, output_dir):
             
             # 创建二值mask
             foreground_mask = (mask > 0).astype(np.uint8) * 255  # 前景mask
-            background_mask = (mask == 0).astype(np.uint8) * 255  # 后景mask
+            erode_pixels = 10  # 腐蚀像素数
+            # 对前景mask进行腐蚀操作
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (erode_pixels*2+1, erode_pixels*2+1))
+            foreground_mask = cv2.erode(foreground_mask, kernel, iterations=1)
+            background_mask = 255 - foreground_mask  # 背景mask
+            # rot the foreground mask for rot_pixels
+
             
             # 保存二值mask
             cv2.imwrite(os.path.join(output_dir, "foreground/masks", f"{frame_idx:03d}.png"), foreground_mask)
@@ -139,7 +145,7 @@ def save_results(video_path, masks_dict, output_dir):
             
             # 创建彩色mask用于可视化
             colored_mask = np.zeros_like(frame)
-            colored_mask[mask > 0] = [0, 255, 0]  # 绿色前景
+            colored_mask[foreground_mask > 0] = [0, 255, 0]  # 绿色前景
             
             # 将mask叠加到原始帧上
             alpha = 0.5  # 透明度

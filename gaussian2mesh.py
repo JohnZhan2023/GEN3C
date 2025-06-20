@@ -379,6 +379,7 @@ def gaussian2mesh_alpha_shape(gaussian_data, alpha=0.1, output_dir="output"):
         vertex_colors=(mesh_vertex_colors * 255).astype(np.uint8),
         process=False
     )
+    mesh.export(os.path.join(output_dir, "mesh.obj"))
     
     return mesh
 

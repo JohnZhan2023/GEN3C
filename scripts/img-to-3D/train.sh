@@ -1,14 +1,14 @@
 cd gsplat
 cd examples
-# CUDA_VISIBLE_DEVICES=0 python simple_trainer_2dgs.py \
-#     --data_dir ../../3d_result/jam/foreground \
-#     --data_factor 1 \
-#     --result_dir ../../3d_result/jam/foreground 
-
 CUDA_VISIBLE_DEVICES=0 python simple_trainer_2dgs.py \
-    --data_dir ../../3d_result/jam/background \
+    --data_dir ../../3d_result/jam_rot/foreground \
     --data_factor 1 \
-    --result_dir ../../3d_result/jam/background 
+    --result_dir ../../3d_result/jam_rot/foreground 
+
+# CUDA_VISIBLE_DEVICES=0 python simple_trainer_2dgs.py \
+#     --data_dir ../../3d_result/jam/background \
+#     --data_factor 1 \
+#     --result_dir ../../3d_result/jam/background 
 
 # CUDA_VISIBLE_DEVICES=0 python simple_trainer.py default \
 #     --data_dir ../../3d_result/jam_seg/foreground \

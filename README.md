@@ -26,7 +26,20 @@ cd pytorch3d
 pip install -e .
 ```
 
-..
+
+For simulation part, you should activate the env:
+```bash
+conda activate /svl/u/zzli/conda/envs/wpenv
+```
+For the img-to-3D, you can use the env:
+```bash
+conda activate wonderplay2
+```
+
+For SDS optimization, the env is threestudio:
+```bash
+conda activate threestudio
+```
 
 
 ## Pipeline

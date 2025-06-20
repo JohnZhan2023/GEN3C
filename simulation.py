@@ -62,7 +62,7 @@ scene = gs.Scene(
 @ti.func
 def force_func(pos, vel, t, i):
     # 创建一个水平向右的力，大小为1000
-    force = ti.Vector([400.0, 200.0, 0.0], dt=gs.ti_float)
+    force = ti.Vector([1.0, 0.0, 0.0], dt=gs.ti_float)
     return force
 
 force_field = gs.force_fields.Custom(force_func)
@@ -92,15 +92,13 @@ cam = scene.add_camera(
 
 scene.build()
 cam.start_recording()
-extrinsics = cam.extrinsics
-intrinsics = cam.intrinsics
-# to tensor
-extrinsics = torch.from_numpy(extrinsics).to(scene_3d.device)
-intrinsics = torch.from_numpy(intrinsics).to(scene_3d.device)
+camera_params = scene_3d.load_camera_params(0)
+camtoworld = torch.from_numpy(camera_params[1]).to(scene_3d.device)
+K = torch.from_numpy(camera_params[0]).to(scene_3d.device)
 
 start_mesh_pos = jam.solver.particles.pos.to_numpy()[-1]
 scene_3d.init_mesh_pos(start_mesh_pos)
-for i in range(100):
+for i in range(1000):
     scene.step()
     render_out = cam.render()
     if i % vis_frequency == 0:
@@ -108,10 +106,11 @@ for i in range(100):
         # make it a tensor
         current_mesh_pos = torch.from_numpy(current_mesh_pos).to(scene_3d.device)
         scene_3d.update_gs_pos(current_mesh_pos)
-        
-        # scene_3d.render_gs(extrinsics, intrinsics, cam.res[0], cam.res[1], save_name=f"render_{i:04d}")
-scene_3d.save_combined_gs(save_name=f"final_ckpt.pt")
-    
-    
 
-cam.stop_recording(save_to_filename = '3d_result/jam/simulation/object.mp4', fps = 30)
+
+        render_results = scene_3d.render_combined_scene(torch.linalg.inv(camtoworld), K, 576, 576)
+        scene_3d.save_renders(render_results, f"render_{i:04d}")
+
+scene_3d.save_4dgs(f"4dgs")
+scene_3d.imgs2video(fps=30)
+cam.stop_recording(save_to_filename = '3d_result/jam/simulation/object.mp4', fps = 300)
