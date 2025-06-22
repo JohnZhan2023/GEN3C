@@ -1,14 +1,14 @@
 import taichi as ti
 import torch
 import pickle
-from Scene_3d import Scene_3d
+from utils.Scene_3d import Scene_3d
 import genesis as gs
 
 gs.init(backend=gs.cuda)
 
-scene_3d = Scene_3d(work_dir="3d_result/jam")
+scene_3d = Scene_3d(work_dir="3d_result/jam_4")
 
-vis_frequency = 10
+vis_frequency = 3
 
 # 液体友好的参数 - 显著增加粘度
 config = {
@@ -20,7 +20,7 @@ config = {
 
 # 更大边界，更低网格密度
 min_bound = (-0.600, -0.388, -0.288) 
-max_bound = (0.248, 0.561, 0.294) 
+max_bound = (0.448, 0.561, 0.294) 
 
 # 计算中心点
 center = tuple((min_bound[i] + max_bound[i])/2 for i in range(3))
@@ -31,7 +31,6 @@ size = tuple(max_bound[i] - min_bound[i] for i in range(3))
 # 扩大两倍后的边界
 min_bound = tuple(center[i] - size[i] for i in range(3))
 max_bound = tuple(center[i] + size[i] for i in range(3))
-
 
 scene = gs.Scene(
     show_viewer = False,
@@ -61,15 +60,14 @@ scene = gs.Scene(
 # 添加一个简单的水平向右的力场
 @ti.func
 def force_func(pos, vel, t, i):
-    # 创建一个水平向右的力，大小为1000
-    force = ti.Vector([1.0, 0.0, 0.0], dt=gs.ti_float)
+    force = ti.Vector([0.0, 0.0, 0.0], dt=gs.ti_float)
     return force
 
 force_field = gs.force_fields.Custom(force_func)
 force_field.activate()
 scene.add_force_field(force_field)
 
-plane = scene.add_entity(gs.morphs.Plane())
+
 
 jam = scene.add_entity(
     material = gs.materials.MPM.Liquid(
@@ -81,11 +79,14 @@ jam = scene.add_entity(
     ),
     morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, 0))
 )
+plane = scene.add_entity(gs.morphs.Plane(
+    pos = (0, 0, 0),
+))
 
 cam = scene.add_camera(
-    res    = (1280, 960),
-    pos    = (3.5, 0.0, 2.5),
-    lookat = (0, 0, 0.5),
+    res    = (576, 576),
+    pos    = (0.0, -2.5, 0.0),
+    lookat = (0, 0, 0.0),
     fov    = 30,
     GUI    = False
 )
@@ -96,13 +97,13 @@ camera_params = scene_3d.load_camera_params(0)
 camtoworld = torch.from_numpy(camera_params[1]).to(scene_3d.device)
 K = torch.from_numpy(camera_params[0]).to(scene_3d.device)
 
-start_mesh_pos = jam.solver.particles.pos.to_numpy()[-1]
+start_mesh_pos = jam.solver.vverts_render.pos.to_numpy()
 scene_3d.init_mesh_pos(start_mesh_pos)
-for i in range(1000):
+for i in range(300):
     scene.step()
     render_out = cam.render()
     if i % vis_frequency == 0:
-        current_mesh_pos = jam.solver.particles.pos.to_numpy()[-1]
+        current_mesh_pos = jam.solver.vverts_render.pos.to_numpy()
         # make it a tensor
         current_mesh_pos = torch.from_numpy(current_mesh_pos).to(scene_3d.device)
         scene_3d.update_gs_pos(current_mesh_pos)
@@ -113,4 +114,4 @@ for i in range(1000):
 
 scene_3d.save_4dgs(f"4dgs")
 scene_3d.imgs2video(fps=30)
-cam.stop_recording(save_to_filename = '3d_result/jam/simulation/object.mp4', fps = 300)
+cam.stop_recording(save_to_filename = scene_3d.simulation_dir + '/object.mp4', fps = 90)

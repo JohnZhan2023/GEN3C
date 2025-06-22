@@ -7,18 +7,17 @@ fi
 
 IMAGES_DIR="$1"
 OUTPUT_DIR="$2"
-OUTPUT_DIR_BACKGROUND="${OUTPUT_DIR}/background"
-OUTPUT_DIR_FOREGROUND="${OUTPUT_DIR}/foreground"
-DATABASE_PATH="${OUTPUT_DIR_BACKGROUND}/database.db"
-SPARSE_DIR="${OUTPUT_DIR_BACKGROUND}/sparse"
-OUTPUT_IMAGES_DIR="${OUTPUT_DIR_BACKGROUND}/images"
+OUTPUT_DIR_3D="${OUTPUT_DIR}/3d"
+DATABASE_PATH="${OUTPUT_DIR_3D}/database.db"
+SPARSE_DIR="${OUTPUT_DIR_3D}/sparse"
+OUTPUT_IMAGES_DIR="${OUTPUT_DIR_3D}/images"
 
 export QT_QPA_PLATFORM=offscreen
 
 echo "🔍 开始Sequential COLMAP处理（适合视频序列）..."
 
 # 清理之前的结果
-mkdir -p "$OUTPUT_DIR_BACKGROUND" "$OUTPUT_DIR_FOREGROUND" "$SPARSE_DIR" "$OUTPUT_IMAGES_DIR"
+mkdir -p "$OUTPUT_DIR_3D" "$SPARSE_DIR" "$OUTPUT_IMAGES_DIR"
 cp -r "$IMAGES_DIR"/* "$OUTPUT_IMAGES_DIR"/
 
 # 创建factor符号链接
@@ -84,6 +83,3 @@ if [ "$points" -lt 3000 ]; then
     echo "   3. 考虑使用其他重建方法"
 fi
 
-
-# copy the content in the background folder to the foreground folder
-cp -r "$OUTPUT_DIR_BACKGROUND"/* "$OUTPUT_DIR_FOREGROUND"/

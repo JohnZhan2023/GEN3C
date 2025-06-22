@@ -1,9 +1,9 @@
 cd gsplat
 cd examples
 CUDA_VISIBLE_DEVICES=0 python simple_trainer_2dgs.py \
-    --data_dir ../../3d_result/jam_rot/foreground \
+    --data_dir ../../3d_result/jam_4/3d \
     --data_factor 1 \
-    --result_dir ../../3d_result/jam_rot/foreground 
+    --result_dir ../../3d_result/jam_4/3d 
 
 # CUDA_VISIBLE_DEVICES=0 python simple_trainer_2dgs.py \
 #     --data_dir ../../3d_result/jam/background \
@@ -21,5 +21,5 @@ CUDA_VISIBLE_DEVICES=0 python simple_trainer_2dgs.py \
 #     --result_dir ../../3d_result/jam_seg_3dgs/background
 
 # CUDA_VISIBLE_DEVICES=0 python simple_viewer_2dgs.py \
-#     --ckpt ../../3d_result/jam/simulation/final_ckpt.pt \
+#     --ckpt ../../3d_result/jam/background/ckpts/background.pt \
 #     --port 8080

@@ -1,6 +1,6 @@
 import torch
 import os
-from gaussian2mesh import gaussian2mesh_alpha_shape, get_gaussian_mesh_mapping, gs_to_pt3d
+from utils.gaussian2mesh import gaussian2mesh_alpha_shape, get_gaussian_mesh_mapping, gs_to_pt3d, tsdf_reconstruction_from_saved_data, find_mesh_bottom_surface
 import torch.nn.functional as F
 import imageio
 import numpy as np
@@ -14,47 +14,55 @@ class Scene_3d:
                  ):
         # read the gaussian
         self.work_dir = work_dir
-        self.foreground_path = os.path.join(work_dir, "foreground/ckpts/ckpt_9999.pt")
-        self.background_path = os.path.join(work_dir, "background/ckpts/ckpt_9999.pt")
+        self.foreground_path = os.path.join(work_dir, "foreground/foreground.pt")
+        self.background_path = os.path.join(work_dir, "background/background.pt")
         self.merged_gs = os.path.join(work_dir, "final_ckpt.pt")
         self.mesh_dir = os.path.join(work_dir, "mesh_output")
         self.simulation_dir = os.path.join(work_dir, "simulation")
         self.render_dir = os.path.join(work_dir, "render_output")
-        self.extrinsic_path = os.path.join(work_dir, "foreground/sparse/0/images.txt")
-        self.intrinsic_path = os.path.join(work_dir, "foreground/sparse/0/cameras.txt")
         self.frame_gs = []
         # ensure the directory exists
         os.makedirs(self.mesh_dir, exist_ok=True)
         os.makedirs(self.simulation_dir, exist_ok=True)
+        # 0. delete the old render_dir
+        import shutil
+        if os.path.exists(self.render_dir):
+            shutil.rmtree(self.render_dir)
         os.makedirs(self.render_dir, exist_ok=True)
+        # 2. generate the mesh
         self.setup_scene()
 
     def setup_scene(self):
-        # 1. generate the mesh
         self.mesh_path = os.path.join(self.mesh_dir, "mesh.obj")
         foreground_gs = None
-        if not os.path.exists(self.mesh_path):
-            # load the mesh
+
+        # load the mesh
+        foreground_gs = torch.load(self.foreground_path)
+        foreground_gs = foreground_gs['splats']
+        # mesh = gaussian2mesh_alpha_shape(foreground_gs, alpha=0.1, output_dir=self.mesh_dir)
+        mesh = tsdf_reconstruction_from_saved_data(
+            work_dir=self.work_dir,
+            output_dir=self.mesh_dir,
+        )
+        analysis = find_mesh_bottom_surface(mesh)
+        self.mesh_bottom_z = analysis[0]
+        # import ipdb; ipdb.set_trace()
+        # 2. get the mapping
+        if foreground_gs is None:
             foreground_gs = torch.load(self.foreground_path)
             foreground_gs = foreground_gs['splats']
-            mesh = gaussian2mesh_alpha_shape(foreground_gs, alpha=0.1, output_dir=self.mesh_dir)
-        else:
-            mesh = trimesh.load(self.mesh_path)
-        # 2. get the mapping
-        if not os.path.exists(os.path.join(self.mesh_dir, "gaussian_mesh_mapping.pkl")):
-            if foreground_gs is None:
-                foreground_gs = torch.load(self.foreground_path)
-                foreground_gs = foreground_gs['splats']
-            mapping = get_gaussian_mesh_mapping(foreground_gs, mesh, output_dir=self.mesh_dir)
-        else:
-            mapping = pickle.load(open(os.path.join(self.mesh_dir, "gaussian_mesh_mapping.pkl"), "rb"))
+        mapping = get_gaussian_mesh_mapping(foreground_gs, mesh, output_dir=self.mesh_dir)
+
         # 3. read the gs data
         gs_data = torch.load(self.foreground_path)
         gs_data = gs_data['splats']
+        self.device = "cuda"
+        for key in gs_data:
+            if isinstance(gs_data[key], torch.Tensor):
+                gs_data[key] = gs_data[key].to(self.device)
         self.gs_data = gs_data
         self.mesh_mapping = mapping
         self.mesh = mesh
-        self.device = gs_data['means'].device
 
     def init_mesh_pos(self, mesh_pos):
         # 确保mesh_pos是torch tensor并且在正确的设备上
@@ -77,8 +85,10 @@ class Scene_3d:
         mesh_displacement = mesh_pos - self.mesh_pos  # 计算网格点的位移
         for mesh_idx, gaussian_indices in enumerate(mesh_to_gaussians):
             if len(gaussian_indices) > 0:
-                # 将网格点的位移应用到绑定的高斯点上
+                # if gs_to_pt3d(mesh_displacement[mesh_idx]).norm() != 0:
+                #     import ipdb; ipdb.set_trace()
                 self.gs_data['means'][gaussian_indices] += gs_to_pt3d(mesh_displacement[mesh_idx])
+
         
         # 更新网格点位置
         self.mesh_pos = mesh_pos
@@ -160,14 +170,20 @@ class Scene_3d:
         worldtocam = worldtocam.unsqueeze(0)
         K = K.unsqueeze(0)
 
-        # 1. 获取高斯球数据
-        means = self.merged_gs['means'].float()  # [N, 3] 
-        quats = self.merged_gs['quats'].float()  # [N, 4]
-        scales = torch.exp(self.merged_gs['scales'].float())  # [N, 3]
-        opacities = torch.sigmoid(self.merged_gs['opacities'].float())  # [N]
+        # 1. 获取高斯球数据并确保所有张量都在正确的设备上
+        means = self.merged_gs['means'].float().to(self.device)  # [N, 3] 
+        quats = self.merged_gs['quats'].float().to(self.device)  # [N, 4]
+        scales = torch.exp(self.merged_gs['scales'].float()).to(self.device)  # [N, 3]
+        opacities = torch.sigmoid(self.merged_gs['opacities'].float()).to(self.device)  # [N]
         
         # 2. 获取颜色数据并归一化到[0,1]范围
-        colors = torch.cat([self.merged_gs['sh0'].float(), self.merged_gs['shN'].float()], 1)  # [N, K, 3]
+        sh0 = self.merged_gs['sh0'].float().to(self.device)
+        shN = self.merged_gs['shN'].float().to(self.device)
+        colors = torch.cat([sh0, shN], 1)  # [N, K, 3]
+    
+        # 4. 确保所有张量都在同一设备上
+        assert means.device == quats.device == scales.device == opacities.device == colors.device == worldtocam.device == K.device, f"设备不匹配: means={means.device}, quats={quats.device}, scales={scales.device}, opacities={opacities.device}, colors={colors.device}, worldtocam={worldtocam.device}, K={K.device}"
+        
         (
             render_colors,
             render_alphas,

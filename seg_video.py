@@ -99,8 +99,7 @@ def save_results(video_path, masks_dict, output_dir):
     
     # 创建输出目录
     os.makedirs(output_dir, exist_ok=True)
-    os.makedirs(os.path.join(output_dir, "foreground/masks"), exist_ok=True)
-    os.makedirs(os.path.join(output_dir, "background/masks"), exist_ok=True)
+    os.makedirs(os.path.join(output_dir, "3d/masks"), exist_ok=True)
     
     # 读取视频
     cap = cv2.VideoCapture(video_path)
@@ -131,17 +130,15 @@ def save_results(video_path, masks_dict, output_dir):
             
             # 创建二值mask
             foreground_mask = (mask > 0).astype(np.uint8) * 255  # 前景mask
-            erode_pixels = 10  # 腐蚀像素数
+            erode_pixels = 1  # 腐蚀像素数
             # 对前景mask进行腐蚀操作
             kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (erode_pixels*2+1, erode_pixels*2+1))
             foreground_mask = cv2.erode(foreground_mask, kernel, iterations=1)
-            background_mask = 255 - foreground_mask  # 背景mask
             # rot the foreground mask for rot_pixels
 
             
             # 保存二值mask
-            cv2.imwrite(os.path.join(output_dir, "foreground/masks", f"{frame_idx:03d}.png"), foreground_mask)
-            cv2.imwrite(os.path.join(output_dir, "background/masks", f"{frame_idx:03d}.png"), background_mask)
+            cv2.imwrite(os.path.join(output_dir, "3d/masks", f"{frame_idx:03d}.png"), foreground_mask)
             
             # 创建彩色mask用于可视化
             colored_mask = np.zeros_like(frame)
@@ -159,8 +156,7 @@ def save_results(video_path, masks_dict, output_dir):
     out.release()
     
     print(f"视频已保存到: {output_path}")
-    print(f"前景mask已保存到: {os.path.join(output_dir, 'foreground_masks')}")
-    print(f"后景mask已保存到: {os.path.join(output_dir, 'background_masks')}")
+
 
 def load_colmap_cameras(colmap_dir):
     """加载COLMAP相机参数"""
