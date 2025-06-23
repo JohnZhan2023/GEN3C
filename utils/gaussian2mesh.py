@@ -146,59 +146,82 @@ def gaussian2mesh_alpha_shape(gaussian_data, alpha=0.1, output_dir="output"):
 
 def get_gaussian_mesh_mapping(gaussian_data, mesh, output_dir="output"):
     """
-    获取高斯点与mesh顶点的映射关系（最近邻匹配）
+    获取高斯点与mesh顶点的映射关系。
+    该版本修正了坐标系问题，防止因Y轴翻转导致的映射颠倒。
+
+    匹配流程:
+    1. 坐标系转换: 假设Mesh来自标准世界坐标系(Y-up)，将其转换为高斯点所在的pt3d坐标系。
+       - 只翻转X轴以统一左右手坐标系。
+    2. 质心对齐: 将转换后的Mesh移动到与高斯点云相同的中心位置。
+    3. 最近邻匹配: 为每个高斯点找到最近的Mesh顶点。
     
     Args:
-        gaussian_data: 包含高斯点数据的字典
-        mesh: trimesh对象
-        output_dir: 输出文件夹路径 (默认"output")
+        gaussian_data (dict): 包含高斯点数据的字典, 期望有 'means' key。
+        mesh (trimesh.Trimesh): trimesh对象。
+        output_dir (str): 输出文件夹路径。
     
     Returns:
-        dict: 包含映射关系的字典
-            - 'gaussian_to_mesh': 每个高斯点对应的mesh顶点索引
-            - 'mesh_to_gaussians': 每个mesh顶点对应的所有高斯点索引
+        dict: 包含 'gaussian_to_mesh' 和 'mesh_to_gaussians' 的映射字典。
     """
-    # 创建输出目录
+    # 1. 设置
     os.makedirs(output_dir, exist_ok=True)
-    
-    # 提取高斯点坐标
-    gaussian_vertices = (gaussian_data['means'].detach().cpu().numpy())
+    gaussian_vertices = gaussian_data['means'].detach().cpu().numpy()
     mesh_vertices = np.array(mesh.vertices)
     
     print(f"开始匹配: {len(gaussian_vertices)} 个高斯点 -> {len(mesh_vertices)} 个mesh顶点")
+
+    # 2. 坐标系转换 (核心修复)
+    # 假设:
+    # - 高斯点 (pt3d): (x-left, y-up, z-forward)
+    # - TSDF Mesh (world): (x-right, y-up, z-forward/backward)
+    # 转换: 我们只翻转X轴来匹配左右手坐标系，并假设Y轴(up)方向一致。
+    # 之前的 y *= -1 是导致上下颠倒问题的根源，现已移除。
+    print("正在修正坐标系，仅翻转X轴...")
+    mesh_vertices_transformed = mesh_vertices.copy()
+    mesh_vertices_transformed[:, 0] *= -1  # X轴翻转: right-hand -> left-hand
+
+    # 3. 质心对齐
+    print("正在进行质心对齐...")
+    gaussian_center = np.mean(gaussian_vertices, axis=0)
+    mesh_center = np.mean(mesh_vertices_transformed, axis=0)
     
-    if len(mesh_vertices) == 0:
-        print("警告: mesh没有顶点")
-        return {'gaussian_to_mesh': [], 'mesh_to_gaussians': []}
-    
-    # 构建mesh顶点的KDTree
-    mesh_tree = NearestNeighbors(n_neighbors=1, algorithm='ball_tree').fit(mesh_vertices)
-    
-    # 为每个高斯点找到最近的mesh顶点
-    _, mesh_indices = mesh_tree.kneighbors(gaussian_vertices)
+    offset = gaussian_center - mesh_center
+    mesh_vertices_aligned = mesh_vertices_transformed + offset
+    print(f"质心对齐完成，偏移量: {offset}")
+
+    # 4. 最近邻匹配
+    print("正在执行最近邻匹配...")
+    # 使用 ball_tree/kd_tree 加速大型点云的搜索
+    mesh_tree = NearestNeighbors(n_neighbors=1, algorithm='auto').fit(mesh_vertices_aligned)
+    distances, mesh_indices = mesh_tree.kneighbors(gaussian_vertices)
     gaussian_to_mesh = mesh_indices.flatten()
     
-    # 为每个mesh顶点找到对应的所有高斯点
-    mesh_to_gaussians = [[] for _ in range(len(mesh_vertices))]
+    # 5. 构建 mesh -> gaussians 的反向映射
+    mesh_to_gaussians = [[] for _ in range(len(mesh_vertices_aligned))]
     for gaussian_idx, mesh_idx in enumerate(gaussian_to_mesh):
         mesh_to_gaussians[mesh_idx].append(gaussian_idx)
     
-    # 保存映射关系
+    # 6. 报告和保存
+    avg_distance = np.mean(distances)
+    matched_vertices_count = sum(1 for g_list in mesh_to_gaussians if g_list)
+    print(f"匹配完成! 平均距离: {avg_distance:.4f}。")
+    print(f"{matched_vertices_count}/{len(mesh_vertices)} 的Mesh顶点被至少一个高斯点匹配。")
+    
     mapping = {
         'gaussian_to_mesh': gaussian_to_mesh,
         'mesh_to_gaussians': mesh_to_gaussians
     }
     
-    import pickle
     mapping_file = os.path.join(output_dir, "gaussian_mesh_mapping.pkl")
+    import pickle
     with open(mapping_file, 'wb') as f:
         pickle.dump(mapping, f)
-    
-    print(f"匹配完成!")
-    print(f"  映射关系已保存到: {mapping_file}")
-    print(f"  有对应高斯点的Mesh顶点: {sum(1 for gaussians in mesh_to_gaussians if len(gaussians) > 0)}")
+    print(f"映射关系已保存到: {mapping_file}")
     
     return mapping
+
+def get_gaussian_mesh_mapping_improved(gaussian_data, mesh, output_dir="output"):
+    return get_gaussian_mesh_mapping(gaussian_data, mesh, output_dir)
 
 
 def check_mapping_coverage(mapping):
@@ -459,7 +482,7 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
     
     return mesh
 
-def find_mesh_bottom_surface(mesh, percentile=40, min_support_ratio=0.3):
+def find_mesh_bottom_surface(mesh, percentile=10, min_support_ratio=0.001):
     """
     智能检测mesh的底面位置
     

@@ -67,7 +67,10 @@ force_field = gs.force_fields.Custom(force_func)
 force_field.activate()
 scene.add_force_field(force_field)
 
-
+# 最简单的方法：直接获取最低z坐标
+vertices = scene_3d.mesh.vertices
+lowest_point_z = vertices[:, 2].min()
+print(f"最低点z坐标: {lowest_point_z}")
 
 jam = scene.add_entity(
     material = gs.materials.MPM.Liquid(
@@ -77,8 +80,9 @@ jam = scene.add_entity(
         viscous = config['MPM_viscous'],
         mu = 20000.0,           # 大幅增加粘性系数，从1000提高到5000
     ),
-    morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, 0))
+    morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, -lowest_point_z))
 )
+
 plane = scene.add_entity(gs.morphs.Plane(
     pos = (0, 0, 0),
 ))

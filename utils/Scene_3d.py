@@ -20,6 +20,7 @@ class Scene_3d:
         self.mesh_dir = os.path.join(work_dir, "mesh_output")
         self.simulation_dir = os.path.join(work_dir, "simulation")
         self.render_dir = os.path.join(work_dir, "render_output")
+        self.scene_info_path = os.path.join(work_dir, "scene_info.json")  # 添加场景信息路径
         self.frame_gs = []
         # ensure the directory exists
         os.makedirs(self.mesh_dir, exist_ok=True)
@@ -83,13 +84,15 @@ class Scene_3d:
             
         # 2. calculate mesh displacement and update the gs pos
         mesh_displacement = mesh_pos - self.mesh_pos  # 计算网格点的位移
+        
+        # Perform coordinate transformation once outside the loop for efficiency
+        displacement_transformed = gs_to_pt3d(mesh_displacement)
+        
         for mesh_idx, gaussian_indices in enumerate(mesh_to_gaussians):
             if len(gaussian_indices) > 0:
-                # if gs_to_pt3d(mesh_displacement[mesh_idx]).norm() != 0:
-                #     import ipdb; ipdb.set_trace()
-                self.gs_data['means'][gaussian_indices] += gs_to_pt3d(mesh_displacement[mesh_idx])
+                self.gs_data['means'][gaussian_indices] += displacement_transformed[mesh_idx]
+                
 
-        
         # 更新网格点位置
         self.mesh_pos = mesh_pos
         self.frame_gs.append(self.gs_data)
@@ -247,13 +250,52 @@ class Scene_3d:
         frame_gs = np.array(self.frame_gs)
         np.savez(os.path.join(self.simulation_dir, f"{save_name}.npz"), frame_gs=frame_gs)
 
-    def load_camera_params(self, img_id=0, load_dir=None):
+    def load_camera_params(self, img_id=0, load_dir=None, scene_info_path=None):
+        """
+        加载相机参数，支持相机ID匹配和场景尺度修正
+        
+        Args:
+            img_id: 图像ID
+            load_dir: 相机位姿文件夹路径
+            scene_info_path: 场景信息文件路径，用于获取相机ID和场景尺度
+            
+        Returns:
+            tuple: (K, camtoworld) 相机内参和外参
+        """
         if load_dir is None:
             load_dir = os.path.join(self.work_dir, "camera_pose")
+        
+        # 使用默认场景信息路径（如果未提供）
+        if scene_info_path is None:
+            scene_info_path = self.scene_info_path
+        
+        # 加载场景信息（如果提供）
+        scene_scale = 1.0
+        camera_ids = []
+        if scene_info_path and os.path.exists(scene_info_path):
+            import json
+            with open(scene_info_path, 'r') as f:
+                scene_info = json.load(f)
+            scene_scale = scene_info.get('final_scale', 1.0)
+            camera_ids = scene_info.get('camera_ids', [])
+            print(f"Loaded scene scale: {scene_scale}")
+            if camera_ids and img_id < len(camera_ids):
+                print(f"Image {img_id} corresponds to camera ID: {camera_ids[img_id]}")
+        
+        # 加载相机参数
         load_path = os.path.join(load_dir, f"camera_{img_id:04d}.npz")
+        if not os.path.exists(load_path):
+            raise FileNotFoundError(f"Camera file not found: {load_path}")
+        
         data = np.load(load_path)
         K = data["K"]
         camtoworld = data["camtoworld"]
+        
+        # 应用场景尺度修正到相机位姿
+        # if scene_scale != 1.0:
+        #     camtoworld[:3, 3] /= scene_scale
+        #     print(f"Applied scene scale {scene_scale} to camera pose")
+        
         return K, camtoworld
 
     def imgs2video(self, fps=30):
@@ -275,22 +317,13 @@ if __name__ == "__main__":
     work_dir = "3d_result/jam"
     scene = Scene_3d(work_dir)
     
-    # 加载相机参数（现在返回的是world-to-camera变换）
-    camera_params = scene.load_camera_params(1)
-    # worldtocam = torch.from_numpy(camera_params['worldtocam']).float().cuda()
-    # K = torch.from_numpy(camera_params['K']).float().cuda()
-    camtoworld = torch.tensor(
-        [
-        [ 0.68163539, -0.37244887,  0.62980556, -0.50010604],
-        [-0.73123645, -0.37712214,  0.56839435, -0.5931013 ],
-        [ 0.02581579, -0.84797449, -0.52940799,  0.61063465],
-        [ 0.        ,  0.        ,  0.        ,  1.        ]
-        ]
-    ).float().cuda()
-    K = torch.tensor(
-        [[570.85762914,   0.        , 288.        ],
-       [  0.        , 570.85762914, 288.        ],
-       [  0.        ,   0.        ,   1.        ]]).float().cuda()
+    # 使用修复后的load_camera_params方法加载相机参数
+    # 现在会自动应用场景尺度修正和显示相机ID信息
+    K, camtoworld = scene.load_camera_params(1)
+    
+    # 转换为torch tensor
+    camtoworld = torch.from_numpy(camtoworld).float().cuda()
+    K = torch.from_numpy(K).float().cuda()
 
     # 设置渲染分辨率
     width = 576

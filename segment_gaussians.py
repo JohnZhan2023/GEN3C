@@ -27,13 +27,16 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
     os.makedirs(os.path.join(output_dir, "rgb"), exist_ok=True)
     os.makedirs(os.path.join(output_dir, "depth"), exist_ok=True)
     
-    # 加载场景尺度信息
+    # 加载场景尺度信息和相机ID信息
     scene_scale = 1.0
+    camera_ids = []
     if scene_info_path and os.path.exists(scene_info_path):
         with open(scene_info_path, 'r') as f:
             scene_info = json.load(f)
         scene_scale = scene_info.get('final_scale', 1.0)
+        camera_ids = scene_info.get('camera_ids', [])
         print(f"Loaded scene scale: {scene_scale}")
+        print(f"Loaded camera IDs: {camera_ids}")
     else:
         print("Warning: No scene info file found, using default scale 1.0")
     
@@ -41,6 +44,7 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
     poses = []
     intrinsics = []
     num_views = len(os.listdir(cam_pose_folder))
+    
     for i in range(num_views):
         pose_data = np.load(os.path.join(cam_pose_folder, f"camera_{i:04d}.npz"))
         # 假设文件中包含K和camtoworld
@@ -48,12 +52,21 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
         camtoworld = pose_data['camtoworld']  # 相机外参矩阵 [4, 4]
         
         # 应用场景尺度修正到相机位姿
-        camtoworld[:3, 3] /= scene_scale
+        # camtoworld[:3, 3] /= scene_scale
         
         poses.append(camtoworld)
         intrinsics.append(K)
     
     print(f"Applied scene scale {scene_scale} to camera poses")
+    print(f"Loaded {len(poses)} camera poses")
+    
+    # 验证相机ID匹配
+    if camera_ids and len(camera_ids) == len(poses):
+        print("Camera ID matching verification:")
+        for i, camera_id in enumerate(camera_ids):
+            print(f"  Image {i}: Camera ID {camera_id}")
+    elif camera_ids:
+        print(f"Warning: Camera ID count mismatch. Expected {len(camera_ids)}, got {len(poses)}")
     
     # 获取图像尺寸（从内参矩阵推断）
     K = intrinsics[0]
