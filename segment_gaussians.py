@@ -8,7 +8,7 @@ import imageio
 from tqdm import tqdm
 from gsplat.rendering import rasterization_2dgs
 
-def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, masks_folder=None, output_dir="img_and_depth"):
+def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, masks_folder=None, output_dir="img_and_depth", scene_info_path=None):
     """
     从前景高斯点生成绕着物体一圈的RGB-D图像，并应用mask
     
@@ -17,6 +17,7 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
         cam_pose_folder: 相机位姿文件夹路径
         masks_folder: masks文件夹路径，如果提供则应用mask到RGB和深度图像
         output_dir: 输出文件夹路径 (默认"img_and_depth")
+        scene_info_path: 场景信息文件路径，用于加载场景尺度
     
     Returns:
         tuple: (rgb_images, depth_images, poses, intrinsics)
@@ -25,6 +26,16 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
     os.makedirs(output_dir, exist_ok=True)
     os.makedirs(os.path.join(output_dir, "rgb"), exist_ok=True)
     os.makedirs(os.path.join(output_dir, "depth"), exist_ok=True)
+    
+    # 加载场景尺度信息
+    scene_scale = 1.0
+    if scene_info_path and os.path.exists(scene_info_path):
+        with open(scene_info_path, 'r') as f:
+            scene_info = json.load(f)
+        scene_scale = scene_info.get('final_scale', 1.0)
+        print(f"Loaded scene scale: {scene_scale}")
+    else:
+        print("Warning: No scene info file found, using default scale 1.0")
     
     # 加载相机位姿和内参
     poses = []
@@ -35,8 +46,14 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
         # 假设文件中包含K和camtoworld
         K = pose_data['K']  # 相机内参矩阵 [3, 3]
         camtoworld = pose_data['camtoworld']  # 相机外参矩阵 [4, 4]
+        
+        # 应用场景尺度修正到相机位姿
+        camtoworld[:3, 3] /= scene_scale
+        
         poses.append(camtoworld)
         intrinsics.append(K)
+    
+    print(f"Applied scene scale {scene_scale} to camera poses")
     
     # 获取图像尺寸（从内参矩阵推断）
     K = intrinsics[0]
@@ -44,7 +61,7 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
     height = int(K[1, 2] * 2)  # cy * 2
     image_size = (width, height)
     
-    # 加载masks（如果提供）
+    # 加载masks（如果提供）并获取正确的图像尺寸
     masks = []
     if masks_folder and os.path.exists(masks_folder):
         print(f"正在加载masks从: {masks_folder}")
@@ -58,6 +75,12 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
                     mask = mask[:, :, 0]  # 取第一个通道
                 mask = (mask > 127).astype(np.uint8)  # 二值化
                 masks.append(mask)
+                
+                # 使用第一个mask的尺寸作为标准
+                if i == 0:
+                    height, width = mask.shape
+                    image_size = (width, height)
+                    print(f"使用mask尺寸作为图像尺寸: {image_size}")
             else:
                 print(f"警告: mask文件不存在 {mask_file}，使用全1mask")
                 masks.append(np.ones((height, width), dtype=np.uint8))
@@ -135,6 +158,13 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
         # 应用mask（如果可用）
         if masks is not None and i < len(masks):
             mask = masks[i].astype(np.float32)  # 预先转换类型
+            
+            # 检查mask和rgb的尺寸是否匹配，如果不匹配则调整mask大小
+            if mask.shape[:2] != rgb.shape[:2]:
+                print(f"警告: mask尺寸 {mask.shape[:2]} 与RGB图像尺寸 {rgb.shape[:2]} 不匹配，正在调整mask大小")
+                from skimage.transform import resize
+                mask = resize(mask, rgb.shape[:2], order=0, preserve_range=True).astype(np.float32)
+            
             rgb *= mask[..., None]  # 广播mask到3个通道 [H, W, 3]
             depth *= mask           # 直接应用到2D深度图 [H, W]
         
@@ -193,7 +223,7 @@ def generate_video_from_images(image_dir, video_path, fps=30):
 
 def load_model_and_classifier(ckpt_path):
     """加载训练好的模型和分类器"""
-    gs_path = os.path.join(ckpt_path, "ckpt_19999.pt")
+    gs_path = os.path.join(ckpt_path, "ckpt_9999.pt")
     classifier_path = os.path.join(ckpt_path, "classifier.pt")
     gs_ckpt = torch.load(gs_path, map_location='cuda')
     classifier_ckpt = torch.load(classifier_path, map_location='cuda')
@@ -250,10 +280,15 @@ def save_gaussians(splats, save_path):
 
 def main():
     # 设置路径
-    save_dir = "3d_result/jam_4"
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--save_dir', type=str, required=True, help='保存结果的目录')
+    args = parser.parse_args()
+    save_dir = args.save_dir
     cam_pose_folder = os.path.join(save_dir, "camera_pose")
     ckpt_folder = os.path.join(save_dir, "3d/ckpts")
     masks_folder = os.path.join(save_dir, "3d/masks")  # 添加masks文件夹路径
+    scene_info_path = os.path.join(save_dir, "scene_info.json")  # 添加场景信息文件路径
     
     # 加载模型和分类器
     print("正在加载模型和分类器...")
@@ -280,7 +315,8 @@ def main():
         foreground_splats=foreground_splats,
         cam_pose_folder=cam_pose_folder,
         masks_folder=masks_folder,  # 传递masks文件夹路径
-        output_dir=output_dir
+        output_dir=output_dir,
+        scene_info_path=scene_info_path  # 传递场景信息文件路径
     )
     print(f"RGB-D图像生成完成！共生成 {len(rgb_images)} 张图像")
 
