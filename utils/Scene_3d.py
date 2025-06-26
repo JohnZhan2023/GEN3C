@@ -1,6 +1,6 @@
 import torch
 import os
-from utils.gaussian2mesh import get_gaussian_mesh_mapping, gs_to_pt3d, tsdf_reconstruction_from_saved_data, find_mesh_bottom_surface, get_gaussian_point_mapping
+from utils.gaussian2mesh import get_gaussian_mesh_mapping, get_gaussian_mesh_mapping_v2, gs_to_pt3d, tsdf_reconstruction_from_saved_data, find_mesh_bottom_surface, get_gaussian_point_mapping
 import torch.nn.functional as F
 import imageio
 import numpy as np

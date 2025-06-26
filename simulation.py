@@ -90,7 +90,7 @@ plane = scene.add_entity(gs.morphs.Plane(
 
 cam = scene.add_camera(
     res    = (576, 576),
-    pos    = (0.0, -1.5, -0.0),
+    pos    = (1.5, 0.0, 0.0),
     lookat = (0, 0, 0.0),
     fov    = 30,
     GUI    = False

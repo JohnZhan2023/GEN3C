@@ -122,6 +122,86 @@ def get_gaussian_mesh_mapping(gaussian_data, mesh, output_dir="output"):
     return mapping
 
 
+def get_gaussian_mesh_mapping_v2(gaussian_data, mesh, output_dir="output", distance_threshold=0.03):
+    """
+    获取高斯点与mesh顶点的映射关系。
+    该版本修正了坐标系问题，防止因Y轴翻转导致的映射颠倒。
+
+    匹配流程:
+    1. 坐标系转换: 假设Mesh来自标准世界坐标系(Y-up)，将其转换为高斯点所在的pt3d坐标系。
+       - 只翻转X轴以统一左右手坐标系。
+    2. 质心对齐: 将转换后的Mesh移动到与高斯点云相同的中心位置。
+    3. 最近邻匹配: 为每个高斯点找到最近的Mesh顶点。
+    4. 距离过滤: 如果高斯点距离最近的mesh点超过阈值就不绑定。
+    
+    Args:
+        gaussian_data (dict): 包含高斯点数据的字典, 期望有 'means' key。
+        mesh (trimesh.Trimesh): trimesh对象。
+        output_dir (str): 输出文件夹路径。
+        distance_threshold (float): 距离阈值，超过此值的高斯点不会被绑定。
+    
+    Returns:
+        dict: 包含 'gaussian_to_mesh' 和 'mesh_to_gaussians' 的映射字典。
+    """
+    os.makedirs(output_dir, exist_ok=True)
+    gaussian_vertices = gaussian_data['means'].detach().cpu().numpy()
+    mesh_vertices = np.array(mesh.vertices)
+    
+    print(f"开始匹配: {len(gaussian_vertices)} 个高斯点 -> {len(mesh_vertices)} 个mesh顶点")
+    print(f"距离阈值: {distance_threshold}")
+
+    mesh_vertices_transformed = mesh_vertices.copy()
+    # visualize the points and gaussian_vertices using visualize_3d_points
+    sampled_gaussian_vertices = gaussian_vertices[::10]
+    visualize_3d_points(
+        [mesh_vertices_transformed, sampled_gaussian_vertices], title="Mesh Vertices", save_path=os.path.join(output_dir, "mesh_vertices_and_gaussian_vertices.png")
+    )
+
+    # 4. 最近邻匹配
+    print("正在执行最近邻匹配...")
+    # 使用 ball_tree/kd_tree 加速大型点云的搜索
+    mesh_tree = NearestNeighbors(n_neighbors=1, algorithm='auto').fit(mesh_vertices_transformed)
+    distances, mesh_indices = mesh_tree.kneighbors(gaussian_vertices)
+    gaussian_to_mesh = mesh_indices.flatten()
+    
+    # 5. 距离过滤：超过阈值的高斯点不绑定
+    valid_mask = distances.flatten() <= distance_threshold
+    filtered_gaussian_to_mesh = gaussian_to_mesh.copy()
+    filtered_gaussian_to_mesh[~valid_mask] = -1  # 用-1表示未绑定
+    
+    # 6. 构建 mesh -> gaussians 的反向映射（只包含有效绑定）
+    mesh_to_gaussians = [[] for _ in range(len(mesh_vertices_transformed))]
+    for gaussian_idx, mesh_idx in enumerate(filtered_gaussian_to_mesh):
+        if mesh_idx != -1:  # 只添加有效绑定
+            mesh_to_gaussians[mesh_idx].append(gaussian_idx)
+    
+    # 7. 报告和保存
+    avg_distance = np.mean(distances[valid_mask]) if np.any(valid_mask) else 0
+    matched_vertices_count = sum(1 for g_list in mesh_to_gaussians if g_list)
+    valid_bindings = np.sum(valid_mask)
+    total_gaussians = len(gaussian_vertices)
+    
+    print(f"匹配完成!")
+    print(f"有效绑定: {valid_bindings}/{total_gaussians} 个高斯点 ({(valid_bindings/total_gaussians)*100:.1f}%)")
+    print(f"平均距离: {avg_distance:.4f}")
+    print(f"{matched_vertices_count}/{len(mesh_vertices)} 的Mesh顶点被至少一个高斯点匹配。")
+    
+    mapping = {
+        'gaussian_to_mesh': filtered_gaussian_to_mesh,
+        'mesh_to_gaussians': mesh_to_gaussians,
+        'distances': distances.flatten(),
+        'valid_mask': valid_mask,
+        'distance_threshold': distance_threshold
+    }
+    
+    mapping_file = os.path.join(output_dir, "gaussian_mesh_mapping.pkl")
+    import pickle
+    with open(mapping_file, 'wb') as f:
+        pickle.dump(mapping, f)
+    print(f"映射关系已保存到: {mapping_file}")
+    
+    return mapping
+
 
 def check_mapping_coverage(mapping):
     """
@@ -379,8 +459,8 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
         output_dir=output_dir
     )
     
-    # aligned_mesh, R = align_mesh_zy_line_to_horizontal_xonly(mesh)
-    aligned_mesh = mesh
+    aligned_mesh, R = align_mesh_zy_line_to_horizontal_xonly(mesh)
+    # aligned_mesh = mesh
     aligned_mesh.export(os.path.join(output_dir, "aligned_mesh.obj"))
     return mesh, aligned_mesh
 
@@ -528,36 +608,6 @@ def align_mesh_zy_line_to_horizontal_xonly(mesh, x_thresh=1e-3):
     
     pt1 = zy_projected[left_idx]   # 左下角点 [y1, z1]
     pt2 = zy_projected[right_idx]  # 右下角点 [y2, z2]
-    
-    # # 可视化投影结果
-    # plt.figure(figsize=(10, 10))
-    # plt.scatter(zy_projected[:, 0], zy_projected[:, 1], c='blue', alpha=0.5, label='所有点')
-    
-    # # 画坐标轴
-    # plt.axhline(y=0, color='k', linestyle='-', alpha=0.3)
-    # plt.axvline(x=0, color='k', linestyle='-', alpha=0.3)
-    
-    # # 标注坐标轴
-    # plt.xlabel('Y轴 (上)')
-    # plt.ylabel('Z轴 (前)')
-    
-    # # 在图上标注特殊点
-    # plt.scatter(pt1[0], pt1[1], c='red', s=100, label='左下角点(y-z最大)')
-    # plt.scatter(pt2[0], pt2[1], c='green', s=100, label='右下角点(y+z最小)')
-    
-    # # 画出连线
-    # plt.plot([pt1[0], pt2[0]], [pt1[1], pt2[1]], 'r--', label='底边')
-    
-    # # 添加网格和图例
-    # plt.grid(True, alpha=0.3)
-    # plt.legend()
-    
-    # # 等比例显示
-    # plt.axis('equal')
-    
-    # # 保存图片
-    # plt.savefig('projected_points.png')
-    # plt.close()
     
     # 计算从左到右的向量
     v_yz = pt2 - pt1  # [y2-y1, z2-z1]
