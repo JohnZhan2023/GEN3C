@@ -8,6 +8,20 @@ import trimesh
 import pickle
 from depth_diff_gaussian_rasterization_min import GaussianRasterizationSettings, GaussianRasterizer
 from gsplat.rendering import rasterization_2dgs
+from gaussian_renderer import render_w_shit_flow, render_w_shit_da, render_w_shit
+from typing import List
+from scene.gaussian_model_4d import GaussianModel4D
+from arguments import GSParams
+from utils.general import build_rotation
+from PIL import Image
+from torchvision.transforms import ToPILImage, ToTensor
+from toolkit.camera import Camera
+import shutil
+import math
+import cv2
+from toolkit.flow_visualization import process_image_sequence
+
+
 class Scene_3d:
     def __init__(self, 
                  work_dir: str,
@@ -21,6 +35,7 @@ class Scene_3d:
         self.simulation_dir = os.path.join(work_dir, "simulation")
         self.render_dir = os.path.join(work_dir, "render_output")
         self.scene_info_path = os.path.join(work_dir, "scene_info.json")  # 添加场景信息路径
+        self.mesh_path = os.path.join(self.mesh_dir, "aligned_mesh.obj")
         self.frame_gs = []
         # ensure the directory exists
         os.makedirs(self.mesh_dir, exist_ok=True)
@@ -32,22 +47,21 @@ class Scene_3d:
         os.makedirs(self.render_dir, exist_ok=True)
         # 2. generate the mesh
         self.setup_scene()
+        self.camera_list = []
+        self.depth_list = []
 
     def setup_scene(self):
-        self.mesh_path = os.path.join(self.mesh_dir, "aligned_mesh.obj")
+        # 1. load the foreground gs and build the mesh
         foreground_gs = None
-
-        # load the mesh
         foreground_gs = torch.load(self.foreground_path)
         foreground_gs = foreground_gs['splats']
-        # mesh = gaussian2mesh_alpha_shape(foreground_gs, alpha=0.1, output_dir=self.mesh_dir)
         mesh, aligned_mesh = tsdf_reconstruction_from_saved_data(
             work_dir=self.work_dir,
             output_dir=self.mesh_dir,
         )
         analysis = find_mesh_bottom_surface(aligned_mesh)
         self.mesh_bottom_z = analysis[0]
-        # import ipdb; ipdb.set_trace()
+
         # 2. get the mapping
         if foreground_gs is None:
             foreground_gs = torch.load(self.foreground_path)
@@ -58,76 +72,28 @@ class Scene_3d:
         gs_data = torch.load(self.foreground_path)
         gs_data = gs_data['splats']
         self.device = "cuda"
+        self.gs_data = gs_data
+        self.background_gs = torch.load(self.background_path)['splats']
         for key in gs_data:
             if isinstance(gs_data[key], torch.Tensor):
                 gs_data[key] = gs_data[key].to(self.device)
-        self.gs_data = gs_data
+        for key in self.background_gs:
+            if isinstance(self.background_gs[key], torch.Tensor):
+                self.background_gs[key] = self.background_gs[key].to(self.device)
         self.mesh = mesh
         self.mesh_mapping = mapping
-
     def init_mesh_pos(self, mesh_pos):
         # 确保mesh_pos是torch tensor并且在正确的设备上
         if isinstance(mesh_pos, np.ndarray):
             self.mesh_pos = torch.from_numpy(mesh_pos).to(self.device)
         else:
             self.mesh_pos = mesh_pos.clone().to(self.device)
-    def init_points_pos(self, points_pos):
-        """
-        初始化点云位置
-        Args:
-            points_pos: numpy数组或torch张量，形状为(N, 3)
-        """
-        import torch
-        if isinstance(points_pos, np.ndarray):
-            # 如果输入是numpy数组，转换为torch张量
-            points_pos = torch.from_numpy(points_pos)
-        
-        self.points_pos = points_pos.clone().to(self.device)
-        mapping = get_gaussian_point_mapping(self.gs_data, points_pos, output_dir=self.mesh_dir)
-        self.mesh_mapping = mapping
-
-    def update_gs_pos_from_points(self, points_pos):
-        # 1. 获取映射关系
-        gaussian_to_points = self.mesh_mapping['gaussian_to_points']
-        distances = self.mesh_mapping['distances']
-        
-        # 2. 计算points的位移
-        points_displacement = points_pos - self.points_pos  # [N, 3]
-        
-        # 3. 坐标系转换
-        displacement_transformed = gs_to_pt3d(points_displacement)[:, [0,2,1]]
-        displacement_transformed[:, 0] *= -1
-        
-        # 4. 遍历每个高斯点,计算加权平均位移
-        for gaussian_idx, point_indices in enumerate(gaussian_to_points):
-            # 获取当前高斯点对应的10个最近点的距离
-            point_distances = distances[gaussian_idx]  # [10]
-            
-            # 计算权重 (使用距离的倒数作为权重)
-            weights = 1.0 / (point_distances + 1e-6)  # 避免除零
-            weights = weights / weights.sum()  # 归一化权重
-            
-            # 计算加权平均位移
-            weighted_displacement = torch.zeros(3, device=self.device)
-            for i, point_idx in enumerate(point_indices):
-                weighted_displacement += weights[i] * displacement_transformed[point_idx]
-                
-            # 更新高斯点位置
-            self.gs_data['means'][gaussian_idx] += weighted_displacement
-
-        # 更新points位置记录
-        self.points_pos = points_pos
-        self.frame_gs.append(self.gs_data)
 
     def update_gs_pos(self, mesh_pos):
+        prev = self.gs_data.copy()
+        self.frame_gs.append(prev)
         # 1. get the mapping
         mesh_to_gaussians = self.mesh_mapping['mesh_to_gaussians']
-        
-        # 确保mesh_pos是torch tensor并且在正确的设备上
-        if isinstance(mesh_pos, np.ndarray):
-            mesh_pos = torch.from_numpy(mesh_pos).to(self.device)
-        else:
-            mesh_pos = mesh_pos.to(self.device)
             
         # 2. calculate mesh displacement and update the gs pos
         mesh_displacement = mesh_pos - self.mesh_pos  # 计算网格点的位移
@@ -143,56 +109,15 @@ class Scene_3d:
 
         # 更新网格点位置
         self.mesh_pos = mesh_pos
-        self.frame_gs.append(self.gs_data)
-    
-    def save_combined_gs(self, save_name: str = "final_ckpt.pt"):
-        # 1. 加载前景和背景的高斯数据
-        foreground = torch.load(self.foreground_path)
-        background = torch.load(self.background_path)
-        foreground_gs = self.gs_data
-        background_gs = background['splats']
-        
-        # 2. 将数据移动到GPU
-        for key in foreground_gs:
-            if isinstance(foreground_gs[key], torch.Tensor):
-                foreground_gs[key] = foreground_gs[key].to(self.device)
-        for key in background_gs:
-            if isinstance(background_gs[key], torch.Tensor):
-                background_gs[key] = background_gs[key].to(self.device)
-        
-        # 2. 合并前景和背景数据
-        merged_splats = {
-            'means': torch.cat([foreground_gs['means'], background_gs['means']], dim=0),
-            'quats': torch.cat([foreground_gs['quats'], background_gs['quats']], dim=0),
-            'scales': torch.cat([foreground_gs['scales'], background_gs['scales']], dim=0),
-            'opacities': torch.cat([foreground_gs['opacities'], background_gs['opacities']], dim=0),
-            'sh0': torch.cat([foreground_gs['sh0'], background_gs['sh0']], dim=0),
-            'shN': torch.cat([foreground_gs['shN'], background_gs['shN']], dim=0)
-        }
-        merged_gs ={
-            'step': foreground['step'],
-            'splats': merged_splats
-        }
-
-        # 3. 保存合并后的数据 name: final_ckpt.pt
-        torch.save(merged_gs, os.path.join(self.simulation_dir, save_name))
 
 
-    def render_combined_scene(self, worldtocam: torch.Tensor, K: torch.Tensor, width: int, height: int):
+    def render_simulation(self, sid):
         """渲染组合场景（前景+背景）"""
         # 1. 加载前景和背景的高斯数据
         foreground_gs = self.gs_data
-        background_gs = torch.load(self.background_path)['splats']
+        background_gs = self.background_gs
         
-        # 2. 将数据移动到GPU
-        for key in foreground_gs:
-            if isinstance(foreground_gs[key], torch.Tensor):
-                foreground_gs[key] = foreground_gs[key].to(self.device)
-        for key in background_gs:
-            if isinstance(background_gs[key], torch.Tensor):
-                background_gs[key] = background_gs[key].to(self.device)
-        
-        # 3. 合并前景和背景数据
+        # 2. 合并前景和背景数据
         merged_gs = {
             'means': torch.cat([foreground_gs['means'], background_gs['means']], dim=0),
             'quats': torch.cat([foreground_gs['quats'], background_gs['quats']], dim=0),
@@ -201,21 +126,18 @@ class Scene_3d:
             'sh0': torch.cat([foreground_gs['sh0'], background_gs['sh0']], dim=0),
             'shN': torch.cat([foreground_gs['shN'], background_gs['shN']], dim=0)
         }
-        
-        # 4. 保存合并后的数据
         self.merged_gs = merged_gs
-        
-        # 5. 渲染组合场景
-        return self.render_gs(worldtocam, K, width, height)
+        for cam in self.camera_list:
+            self.render_gs(cam, sid)
 
-    def render_gs(self, worldtocam: torch.Tensor, K: torch.Tensor, width: int, height: int):
+    def render_gs(self, cam, sid):
         """渲染3D高斯球"""
         # 确保输入是float32类型
-        worldtocam = worldtocam.float()
-        K = K.float()
+        worldtocam = torch.linalg.inv(cam.camtoworld).float()
+        K = cam.K.float()
         # 确保在正确的设备上
         worldtocam = worldtocam.to(self.device)
-        K = K.to(self.device)
+        K = cam.K.to(self.device)
 
         # unsqueeze the first dimension
         worldtocam = worldtocam.unsqueeze(0)
@@ -251,8 +173,8 @@ class Scene_3d:
             colors=colors,
             viewmats=worldtocam,
             Ks=K,
-            width=width,
-            height=height,
+            width=cam.width,
+            height=cam.height,
             packed=False,
             absgrad=False,
             sparse_grad=False,
@@ -263,20 +185,6 @@ class Scene_3d:
             radius_clip=0.0,
         )
 
-        results = {
-            "render": render_colors
-        }
-        
-        return results
-    
-    def save_renders(self, camera_id, results, save_name):
-        """保存渲染结果
-
-        Args:
-            results: 渲染结果字典
-            save_name: 保存文件的名称前缀
-        """
-        # 将tensor转换为numpy数组并确保值在[0,1]范围内
         def process_image(img):
             if torch.is_tensor(img):
                 img = img.detach().cpu().numpy()
@@ -285,82 +193,72 @@ class Scene_3d:
             if img.shape[-1] == 1:
                 img = np.repeat(img, 3, axis=-1)
             return np.clip(img, 0, 1)
-
-        # 保存RGB图像
-        rgb = process_image(results['render'].squeeze(0))
+        rgb = process_image(render_colors.squeeze(0))
         imageio.imwrite(
-            os.path.join(self.render_dir, f"camera_{camera_id}_{save_name}_rgb.png"),
+            os.path.join(self.render_dir, f"camera_{cam.img_id}/{sid}_rgb.png"),
             (rgb * 255).astype(np.uint8)
         )
-    def save_4dgs(self, save_name):
-        # save the frame_gs in one file
-        #turn the frame_gs to a np for a npz file
-        frame_gs = np.array(self.frame_gs)
-        np.savez(os.path.join(self.simulation_dir, f"{save_name}.npz"), frame_gs=frame_gs)
 
-    def load_camera_params(self, img_id=0, load_dir=None, scene_info_path=None):
+        # depth = render_median.squeeze().detach().cpu().numpy()
+        # self.depth_list.append(depth)
+        # if sid > 0:
+        #     # compute the optical flow
+        #     flow = self._compute_optical_flow(cam, cam, self.depth_list[-2], depth)
+        #     # flow_path = os.path.join(self.render_dir, f"camera_{cam.img_id}/{sid}_{sid-1}_flow.npy")
+        #     # np.save(flow_path, flow)
+        #     flow_vis = self._flow_to_rgb(flow)
+        #     flow_vis_path = os.path.join(self.render_dir, f"camera_{cam.img_id}/{sid}_flow.png")
+        #     imageio.imwrite(flow_vis_path, flow_vis)
+
+        # if depth.ndim == 3:
+        #     depth = depth.squeeze(-1)
+        
+        # depth_normalized = (depth - depth.min()) / (depth.max() - depth.min() + 1e-8)
+        # depth_vis = (depth_normalized * 255).astype(np.uint8)
+        # depth_vis = np.repeat(depth_vis[..., None], 3, axis=-1)
+        # depth_vis_path = os.path.join(self.render_dir, f"camera_{cam.img_id}/{sid}_depth.png")
+        # imageio.imwrite(depth_vis_path, depth_vis)
+
+
+    def load_camera_params(self, img_ids: List[int]):
         """
         加载相机参数，支持相机ID匹配和场景尺度修正
         
         Args:
-            img_id: 图像ID
-            load_dir: 相机位姿文件夹路径
-            scene_info_path: 场景信息文件路径，用于获取相机ID和场景尺度
-            
-        Returns:
-            tuple: (K, camtoworld) 相机内参和外参
+            img_ids: 图像ID列表
+            width: 图像宽度
+            height: 图像高度
         """
-        if load_dir is None:
-            load_dir = os.path.join(self.work_dir, "camera_pose")
+        load_dir = os.path.join(self.work_dir, "camera_pose")
+        camera_list = []
+        for img_id in img_ids:
+            load_path = os.path.join(load_dir, f"camera_{img_id:04d}.npz")  
+            cam = Camera(img_id, load_path)
+            camera_list.append(cam)
+            os.makedirs(os.path.join(self.render_dir, f"camera_{img_id}"), exist_ok=True)
         
-        # 使用默认场景信息路径（如果未提供）
-        if scene_info_path is None:
-            scene_info_path = self.scene_info_path
-        
-        # 加载场景信息（如果提供）
-        scene_scale = 1.0
-        camera_ids = []
-        if scene_info_path and os.path.exists(scene_info_path):
-            import json
-            with open(scene_info_path, 'r') as f:
-                scene_info = json.load(f)
-            scene_scale = scene_info.get('final_scale', 1.0)
-            camera_ids = scene_info.get('camera_ids', [])
-            print(f"Loaded scene scale: {scene_scale}")
-            if camera_ids and img_id < len(camera_ids):
-                print(f"Image {img_id} corresponds to camera ID: {camera_ids[img_id]}")
-        
-        # 加载相机参数
-        load_path = os.path.join(load_dir, f"camera_{img_id:04d}.npz")
-        if not os.path.exists(load_path):
-            raise FileNotFoundError(f"Camera file not found: {load_path}")
-        
-        data = np.load(load_path)
-        K = data["K"]
-        camtoworld = data["camtoworld"]
-        
-        # 应用场景尺度修正到相机位姿
-        # if scene_scale != 1.0:
-        #     camtoworld[:3, 3] /= scene_scale
-        #     print(f"Applied scene scale {scene_scale} to camera pose")
-        
-        return K, camtoworld
+        self.camera_list = camera_list
+      
 
-    def imgs2video(self, camera_id=0, fps=30):
-        # 获取当前目录下的所有png文件
-        png_files = [f for f in os.listdir(self.render_dir) if f.endswith('.png') and f.startswith(f"camera_{camera_id}_")]
-        # 按文件名排序
-        png_files.sort()
-        # 创建视频写入器
-        video_path = os.path.join(self.render_dir, f"camera_{camera_id}_render.mp4")
-        with imageio.get_writer(video_path, fps=fps) as writer:
-            for png_file in png_files:
-                img_path = os.path.join(self.render_dir, png_file)
-                img = imageio.imread(img_path)
-                writer.append_data(img)
-                # 删除已处理的图片
-                os.remove(img_path)
-        print(f"Saved video to {video_path}")
+    def imgs2video(self, fps=30):
+        for cam in self.camera_list:
+            # 获取当前目录下的所有png文件
+            png_files = [f for f in os.listdir(os.path.join(self.render_dir, f"camera_{cam.img_id}")) if f.endswith('rgb.png')]
+            # 按帧号数字排序
+            png_files.sort(key=lambda x: int(x.split('_')[0]))
+            # 创建视频写入器
+            video_path = os.path.join(self.render_dir, f"camera_{cam.img_id}_render.mp4")
+            with imageio.get_writer(video_path, fps=fps) as writer:
+                for png_file in png_files:
+                    img_path = os.path.join(os.path.join(self.render_dir, f"camera_{cam.img_id}"), png_file)
+                    img = imageio.imread(img_path)
+                    writer.append_data(img)
+            print(f"Saved video to {video_path}")
+            process_image_sequence(os.path.join(self.render_dir, f"camera_{cam.img_id}"), os.path.join(self.render_dir, f"camera_{cam.img_id}_flow"))
+
+    def save_4d_gs(self):
+        # save the self.frame_gs under the simulation_dir in one file with ending .npz
+        np.savez(os.path.join(self.simulation_dir, "frame_gs.npz"), frame_gs=self.frame_gs)
 
 if __name__ == "__main__":
     import torch

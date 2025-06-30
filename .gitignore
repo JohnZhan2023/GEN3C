@@ -12,6 +12,7 @@ xml/
 tmp/
 !gsplat/examples/datasets/colmap.py
 !gsplat/examples/simple_trainer_2dgs.py
+video_models/lora_models
 
 __pycache__/
 *.pyc

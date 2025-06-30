@@ -1,6 +1,6 @@
 cd stable-virtual-camera
 python demo.py \
-    --data_path ../examples/imgs/jam-5 \
+    --data_path ../examples/imgs/boat \
     --task img2trajvid_s-prob \
     --traj_prior orbit \
     --num_targets 49 \
