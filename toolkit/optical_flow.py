@@ -239,7 +239,7 @@ def render_optical_flow(camera, gs):
 
 if __name__ == "__main__":
     scene_3d = Scene_3d(work_dir="3d_result/jam_4")
-    scene_3d.load_camera_params([20])
+    scene_3d.load_camera_params([0])
     cam = scene_3d.camera_list[0]
     render_optical_flow(cam, scene_3d.gs_data)
     # rendered_image, depth, flow = render_optical_flow_test()

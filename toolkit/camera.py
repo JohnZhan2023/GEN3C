@@ -13,8 +13,8 @@ class Camera:
         
         self.worldtocam = torch.linalg.inv(self.camtoworld)
         self.img_id = img_id
-        self.width = 576
-        self.height = 576
+        self.width = 720
+        self.height = 480
         self.znear = 0.2
         self.zfar = 200.0
         # 保存原始的内参矩阵，用于后续缩放
@@ -66,22 +66,22 @@ class Camera:
         return self
 
     def get_graphics_camera(self):
-        fx, fy, cx, cy = self.K[0, 0], self.K[1, 1], self.K[0, 2], self.K[1, 2]
-        fovx = 2 * np.arctan(self.width / (2 * fx))
-        fovy = 2 * np.arctan(self.height / (2 * fy))
+        self.fx, self.fy, self.cx, self.cy = self.K[0, 0], self.K[1, 1], self.K[0, 2], self.K[1, 2]
+        self.fovx = 2 * np.arctan(self.width / (2 * self.fx))
+        self.fovy = 2 * np.arctan(self.height / (2 * self.fy))
         
         # 按照标准3DGS方式提取R和T
         # R和T应该从world-to-camera矩阵中提取
         w2c = self.worldtocam.cpu().numpy()
-        R = np.transpose(w2c[:3, :3])  # R需要转置，这是3DGS的标准做法
-        T = w2c[:3, 3]
+        self.R = np.transpose(w2c[:3, :3])  # R需要转置，这是3DGS的标准做法
+        self.T = w2c[:3, 3]
         
-        viewmatrix = torch.tensor(getWorld2View2(R, T)).transpose(0, 1).cuda()
+        viewmatrix = torch.tensor(getWorld2View2(self.R, self.T)).transpose(0, 1).cuda()
         
         # 使用标准的投影矩阵构建
-        projmatrix = getProjectionMatrix(znear=self.znear, zfar=self.zfar, fovX=fovx, fovY=fovy).transpose(0,1).cuda()
+        projmatrix = getProjectionMatrix(znear=self.znear, zfar=self.zfar, fovX=self.fovx, fovY=self.fovy).transpose(0,1).cuda()
         
         full_proj_transform = (viewmatrix.unsqueeze(0).bmm(projmatrix.unsqueeze(0))).squeeze(0)
         campos = viewmatrix.inverse()[3, :3]
 
-        return viewmatrix, full_proj_transform, fovx, fovy, campos
+        return viewmatrix, full_proj_transform, self.fovx, self.fovy, campos

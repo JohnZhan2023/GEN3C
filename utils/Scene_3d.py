@@ -5,8 +5,11 @@ import torch.nn.functional as F
 import imageio
 import numpy as np
 import trimesh
+from torchvision.utils import flow_to_image
 import pickle
 from depth_diff_gaussian_rasterization_min import GaussianRasterizationSettings, GaussianRasterizer
+# this is the own customed in HUGS paper
+from diff_gaussian_rasterization import GaussianRasterizer as GaussianRasterizer_hugs
 from gsplat.rendering import rasterization_2dgs
 from gaussian_renderer import render_w_shit_flow, render_w_shit_da, render_w_shit
 from typing import List
@@ -20,6 +23,23 @@ import shutil
 import math
 import cv2
 from toolkit.flow_visualization import process_image_sequence
+
+def proj_uv(xyz, cam):
+    device = xyz.device
+    intr = torch.eye(3).float().to(device)
+    intr[0, 0] = cam.fx
+    intr[1, 1] = cam.fy
+    intr[0, 2] = cam.cx
+    intr[1, 2] = cam.cy
+    w2c = torch.eye(4).float().to(device)
+    w2c[:3, :3] = torch.tensor(cam.R.T).to(device)
+    w2c[:3, 3] = torch.tensor(cam.T).to(device)
+
+    c_xyz = (w2c[:3, :3] @ xyz.T).T + w2c[:3, 3]
+    i_xyz = (intr @ c_xyz.mT).mT  # (N, 3)
+    uv = i_xyz[:, :2] / i_xyz[:, -1:].clip(1e-3) # (N, 2)
+    return uv
+
 
 
 class Scene_3d:
@@ -82,6 +102,7 @@ class Scene_3d:
                 self.background_gs[key] = self.background_gs[key].to(self.device)
         self.mesh = mesh
         self.mesh_mapping = mapping
+        self.merged_gs = None
     def init_mesh_pos(self, mesh_pos):
         # 确保mesh_pos是torch tensor并且在正确的设备上
         if isinstance(mesh_pos, np.ndarray):
@@ -90,8 +111,6 @@ class Scene_3d:
             self.mesh_pos = mesh_pos.clone().to(self.device)
 
     def update_gs_pos(self, mesh_pos):
-        prev = self.gs_data.copy()
-        self.frame_gs.append(prev)
         # 1. get the mapping
         mesh_to_gaussians = self.mesh_mapping['mesh_to_gaussians']
             
@@ -126,9 +145,107 @@ class Scene_3d:
             'sh0': torch.cat([foreground_gs['sh0'], background_gs['sh0']], dim=0),
             'shN': torch.cat([foreground_gs['shN'], background_gs['shN']], dim=0)
         }
+        self.prev_merged_gs = self.merged_gs['means'].clone() if self.merged_gs is not None else None
         self.merged_gs = merged_gs
         for cam in self.camera_list:
-            self.render_gs(cam, sid)
+            self.render_gs_flow(cam, sid)
+        # prev = merged_gs.copy()
+        # self.frame_gs.append(prev)
+        # print("frame_gs", len(self.frame_gs))
+        
+
+
+    def render_gs_flow(self, cam, sid):
+        viewmatrix, full_proj_transform, fovx, fovy, campos = cam.get_graphics_camera()
+        height, width = cam.height, cam.width
+        tanfovx = math.tan(fovx * 0.5)
+        tanfovy = math.tan(fovy * 0.5)
+        bg_color = torch.zeros(3, device="cuda:0", dtype=torch.float32)
+        
+        raster_settings = GaussianRasterizationSettings(
+            image_height=height,
+            image_width=width,
+            tanfovx=tanfovx,
+            tanfovy=tanfovy,
+            bg=bg_color,
+            scale_modifier=1.0,
+            viewmatrix=viewmatrix,
+            projmatrix=full_proj_transform,
+            sh_degree=3,  # 使用3阶球谐函数
+            campos=campos,
+            prefiltered=False,
+            debug=True  # 开启调试模式
+        )
+        rasterizer = GaussianRasterizer_hugs(raster_settings=raster_settings)
+
+        # 1. 位置处理
+        means3D = self.merged_gs['means']
+        
+        # 2. 不透明度处理
+        raw_opacities = self.merged_gs['opacities']
+        opacity = torch.sigmoid(raw_opacities).unsqueeze(1)
+        
+        # 3. 缩放处理
+        raw_scales = self.merged_gs['scales']
+        scales = torch.exp(raw_scales)
+        
+        # 4. 旋转处理
+        raw_rotations = self.merged_gs['quats']
+        rotations = F.normalize(raw_rotations, dim=1)
+        
+        # 5. 球谐函数系数处理
+        sh0 = self.merged_gs['sh0']
+        shN = self.merged_gs['shN']
+        shs = torch.cat([sh0, shN], dim=1)
+
+        # 基本设置
+        means2D = torch.zeros(means3D.shape[0], 3, device=means3D.device, dtype=torch.float32, requires_grad=True)
+        feats3D = torch.zeros(means3D.shape[0], 20, device=means3D.device, dtype=torch.float32)
+        if sid == 0:
+            delta_uv = torch.zeros_like(means2D)
+        else:
+            uv = proj_uv(means3D, cam)
+            uv_prev = proj_uv(self.prev_merged_gs, cam)
+            delta_uv = uv - uv_prev
+            assert delta_uv.device == means2D.device, "delta_uv and means2D are not on the same device"
+        
+        rendered_image, _, feats, depth, flow = rasterizer(
+            means3D=means3D,
+            means2D=means2D,
+            shs=shs,
+            colors_precomp=None,
+            opacities=opacity,
+            scales=scales,
+            rotations=rotations,
+            cov3D_precomp=None,
+            feats3D=feats3D,
+            delta=delta_uv
+        )
+        del feats, depth
+        # 渲染结果处理
+        rendered_image = torch.clamp(rendered_image, 0.0, 1.0)
+        
+        # 保存图像
+        image_pil = ToPILImage()(rendered_image)
+        image_pil.save(os.path.join(self.render_dir, f"camera_{cam.img_id}/{sid}_rgb.png"))
+
+        flow = flow[:2, :, :]
+        flow_actual = flow / 512.0
+        flow_actual = (1 + flow_actual) * 0.5
+        flow_actual = flow_actual.clamp(0, 1)
+        
+        # 先进行可视化（需要torch tensor）
+        flow_frame = flow_to_image(flow)
+        flow_pil = ToPILImage()(flow_frame)
+        flow_pil.save(os.path.join(self.render_dir, f"camera_{cam.img_id}_flow/flow_{sid}.png"))
+        
+        # 然后转换为numpy进行保存
+        flow_actual_np = flow_actual.detach().cpu().numpy()
+        np.save(os.path.join(self.render_dir, f"camera_{cam.img_id}_flow/flow_{sid}.npy"), flow_actual_np)
+        return rendered_image
+
+
+
 
     def render_gs(self, cam, sid):
         """渲染3D高斯球"""
@@ -236,6 +353,7 @@ class Scene_3d:
             cam = Camera(img_id, load_path)
             camera_list.append(cam)
             os.makedirs(os.path.join(self.render_dir, f"camera_{img_id}"), exist_ok=True)
+            os.makedirs(os.path.join(self.render_dir, f"camera_{img_id}_flow"), exist_ok=True)
         
         self.camera_list = camera_list
       
@@ -254,7 +372,7 @@ class Scene_3d:
                     img = imageio.imread(img_path)
                     writer.append_data(img)
             print(f"Saved video to {video_path}")
-            process_image_sequence(os.path.join(self.render_dir, f"camera_{cam.img_id}"), os.path.join(self.render_dir, f"camera_{cam.img_id}_flow"))
+            # process_image_sequence(os.path.join(self.render_dir, f"camera_{cam.img_id}"), os.path.join(self.render_dir, f"camera_{cam.img_id}_flow"))
 
     def save_4d_gs(self):
         # save the self.frame_gs under the simulation_dir in one file with ending .npz
