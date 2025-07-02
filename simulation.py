@@ -104,7 +104,7 @@ scene_3d.load_camera_params(camera_list)
 start_mesh_pos = jam.solver.vverts_render.pos.to_numpy()
 scene_3d.init_mesh_pos(start_mesh_pos)
 
-for i in range(393):
+for i in range(392):
     scene.step()
     render_out = cam.render()
     if i % vis_frequency == 0:
