@@ -79,13 +79,13 @@ def seeding(seed):
     print(f"running with seed: {seed}.")
 
 
-def run():
+def run(args):
     global client_id, view_matrix, scene_name, latest_frame, keep_rendering, kf_gen, latest_viz, gaussians, opt, background, scene_dict, style_prompt, pt_gen, change_scene_name_by_user
     global sim, movement, exist_obj_names
 
     ###### ------------------ Path loading ------------------ ######
-    video_path = "3d_result/jam_4_flow/sdedit_0.850/without_mask"
-    work_dir = "3d_result/jam_4"
+    video_path = args.video_path
+    work_dir = args.work_dir
     
     gaussians = GaussianModel(sh_degree=0)
     gaussians.load_from_work_dir(work_dir)
@@ -112,13 +112,11 @@ def run():
         frame_image = frame_image / 255.0
         frames_this_traj.append(frame_image)
 
-    optimize_iterations = 100
+    optimize_iterations = args.optimize_iterations
     gaussians.training_4d_setup(T)
 
     # 设置输出目录
-    output_base_dir = './3d_result/'
-    output_name = 'jam_4_optimize_3d'
-    output_dir = os.path.join(output_base_dir, output_name)
+    output_dir = args.output_dir
     gaussians_dir = os.path.join(output_dir, "gaussians")  # 高斯数据保存目录
     images_dir = os.path.join(output_dir, "images")  # 添加图像保存目录
 
@@ -135,9 +133,41 @@ def run():
     scene_3d.load_camera_params(camera_id)
 
     ###### ------------------ Optimize ------------------ ######
+    # 初始化梯度累积
+    grad_accums = {}
+    denoms = {}
+    for tid in range(T):
+        xyz = getattr(gaussians, f"xyz_{tid:03d}")
+        grad_accums[tid] = torch.zeros_like(xyz, device="cuda")
+        denoms[tid] = torch.zeros((xyz.shape[0], 1), device="cuda")
+
+    # 设置requires_grad
+    for tid in range(T):
+        xyz = getattr(gaussians, f"xyz_{tid:03d}")
+        xyz.requires_grad_(True)
+        rotation = getattr(gaussians, f"rotation_{tid:03d}")
+        rotation.requires_grad_(True)
+
+    # 创建优化器
+    gaussians.training_4d_setup(T)
+
     for iter_idx in tqdm(range(optimize_iterations)):
-        # 不再需要在这里重置统计信息，因为每个帧都有自己的统计信息
-        # 统计信息的重置已经移到densify_and_prune函数中
+        # 每隔50次迭代执行一次基于梯度的分裂操作
+        if  iter_idx > 0 and iter_idx < 150 and iter_idx % 50 == 0:
+            print(f"\n执行基于梯度的分裂操作 at iteration {iter_idx}")
+            total_splits = 0
+            for tid in range(T//2, T):
+                # 更新gaussians中的梯度累
+                num_splits = gaussians.split_and_clone(grad_accums[tid], denoms[tid], tid, grad_threshold=0.001)
+                if num_splits > 0:
+                    print(f"Frame {tid}: 分裂了 {num_splits} 个高梯度点")
+                    # 如果发生了分裂，需要重新初始化对应帧的梯度累积
+                    xyz = getattr(gaussians, f"xyz_{tid:03d}")
+                    grad_accums[tid] = torch.zeros_like(xyz, device="cuda")
+                    denoms[tid] = torch.zeros((xyz.shape[0], 1), device="cuda")
+                total_splits += num_splits
+            if total_splits == 0:
+                print("没有点需要分裂")
 
         for tid in range(T):
             # 使用与render_dynamic_scene相同的相机设置方式
@@ -150,64 +180,43 @@ def run():
             opacities = gaussians.get_opacity_all(tid)
             colors = gaussians.get_features_all(tid)
 
-            render_image = render_gs(cam, means, quats, scales, opacities, colors)[..., :3].squeeze(0).permute(2, 0, 1)
-            gt_image = frames_this_traj[tid].cuda()
-            
-            # 只在tid=40时保存图像
-            if tid == 40:
-                # 将tensor转换为numpy数组并调整到0-255范围
-                render_np = (render_image.detach().cpu().permute(1, 2, 0).numpy() * 255).astype(np.uint8)
-                gt_np = (gt_image.detach().cpu().permute(1, 2, 0).numpy() * 255).astype(np.uint8)
-                
-                # 创建对比图
-                plt.figure(figsize=(12, 6))
-                
-                # 渲染图像
-                plt.subplot(1, 2, 1)
-                plt.imshow(render_np)
-                plt.title('Rendered Image')
-                plt.axis('off')
-                
-                # GT图像
-                plt.subplot(1, 2, 2)
-                plt.imshow(gt_np)
-                plt.title('Ground Truth')
-                plt.axis('off')
-                
-                # 添加总标题，包含迭代次数
-                plt.suptitle(f'Iteration {iter_idx}')
-                
-                # 保存对比图
-                plt.savefig(os.path.join(images_dir, f"comparison_{iter_idx:04d}.png"), 
-                           bbox_inches='tight', dpi=150)
-                plt.close()
-            
+            render_image = render_gs(cam, means, quats, scales, opacities, colors)[..., :3]  # [1, H, W, 3]
+            render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
+
+            if tid == 48 and False:
+                # 保存图像时转换回[H, W, 3]格式
+                save_image = render_image.permute(1, 2, 0)  # [H, W, 3]
+                save_image = save_image.detach().cpu().numpy()  # 转换为numpy数组
+                save_image = (save_image * 255).astype(np.uint8)  # 转换到0-255范围
+                imageio.imsave(os.path.join(output_dir, f"render_{iter_idx:04d}_{tid:04d}.png"), save_image)
+
+                # 保存gt图像
+                gt_image = frames_this_traj[tid].cuda()
+                gt_image_np = gt_image.detach().cpu().numpy().transpose(1, 2, 0)  # [H, W, 3]
+                gt_image_np = (gt_image_np * 255).astype(np.uint8)
+                imageio.imsave(os.path.join(output_dir, f"gt_{iter_idx:04d}_{tid:04d}.png"), gt_image_np)
+            else:
+                gt_image = frames_this_traj[tid].cuda()
+
             # 计算损失
             l1_loss_val = l1_loss(render_image, gt_image)
             loss = l1_loss_val
             loss.backward()
 
+            # 获取并累积梯度
+            xyz = getattr(gaussians, f"xyz_{tid:03d}")  # 获取当前帧的xyz
+            grad_accums[tid] += xyz.grad.clone()  # 直接累积3维梯度
+            denoms[tid] += 1.0
+
             # 优化步骤
             gaussians.optimizer.step()
             gaussians.optimizer.zero_grad(set_to_none=True)
 
-            # 在每个时间帧的迭代次数达到一定值时执行densify_and_prune
-            if iter_idx > 0 and iter_idx % 20 == 0:  # 每20次迭代执行一次
-                # 计算当前时间帧的场景范围
-                means = gaussians.get_xyz_at_frame(tid)
-                scene_extent = torch.max(torch.abs(means)).item()
-                
-                # 执行densify_and_prune操作，注意传入当前的时间帧tid
-                gaussians.densify_and_prune(
-                    max_grad=0.0001,  # 降低梯度阈值，使更多点可以被选中
-                    min_opacity=0.001,  # 降低不透明度阈值，使更多点可以被保留
-                    extent=scene_extent,  # 场景范围
-                    max_screen_size=4,  # 增加最大屏幕大小，使更容易触发分裂
-                    t=tid  # 传入当前时间帧
-                )
+        if iter_idx % 100 == 0:
+            render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=True)
 
-        if iter_idx % 30 == 0:
-            render_final_result(scene_3d, gaussians, output_dir, iter_idx)
+        if iter_idx == 500:
+            render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=False)
 
     # 优化结束后保存最终结果
     # final_gaussians_dir = os.path.join(output_dir, "final_gaussians")
@@ -216,15 +225,16 @@ def run():
 
     ###### ------------------ render final result ------------------ ######
 
-    print("Optimization completed and results saved.")
-
-def render_final_result(scene_3d, gaussians, output_dir, iter_idx):
+def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=True):
     T = 49
     camera_id = [i for i in range(T)]
     scene_3d.load_camera_params(camera_id)
 
     for tid in range(T):
-        cam = scene_3d.get_camera_by_id(0)  # 使用对应帧的相机
+        if fix_camera:
+            cam = scene_3d.get_camera_by_id(0)  # 使用对应帧的相机
+        else:
+            cam = scene_3d.get_camera_by_id(tid)  # 使用对应帧的相机
         means = gaussians.get_xyz_at_frame(tid)
         means_bg = gaussians.get_xyz_bg()
         means = torch.cat([means_bg, means], dim=0)
@@ -255,7 +265,7 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx):
         os.remove(img_path)
     
     # 保存视频
-    imageio.mimsave(os.path.join(output_dir, f"render_video_{iter_idx:04d}.mp4"), images, fps=24)
+    imageio.mimsave(os.path.join(output_dir, f"render_video_{iter_idx:04d}_{fix_camera}.mp4"), images, fps=24)
 
 def start_server():
     socketio.run(app, host="0.0.0.0", port=7776)
@@ -397,6 +407,11 @@ def render_dynamic_scene():
 
 if __name__ == "__main__":
     parser = ArgumentParser()
+    parser.add_argument("--work_dir", type=str, default="3d_result/jam_4")
+    parser.add_argument("--video_path", type=str, default="3d_result/jam_4_flow/sdedit_0.850/without_mask")
+    parser.add_argument("--output_dir", type=str, default="3d_result/jam_4_optimize_3d")
+    parser.add_argument("--optimize_iterations", type=int, default=501)
+    args = parser.parse_args()
 
     # Start the server on a separate thread
     server_thread = threading.Thread(target=start_server)
@@ -410,7 +425,7 @@ if __name__ == "__main__":
 
     try:
         # 运行主要的优化循环
-        run()
+        run(args)
     except KeyboardInterrupt:
         print("\nReceived keyboard interrupt, shutting down...")
     except Exception as e:

@@ -148,7 +148,7 @@ class Scene_3d:
         }
         self.prev_merged_gs = self.merged_gs['means'].clone() if self.merged_gs is not None else None
         self.merged_gs = merged_gs
-        self._save_frame_gaussians_ply(sid)
+        self._save_frame_gaussian(sid)
         # self.frame_gs.append(merged_gs.copy())
         for cam in self.camera_list:
             # self.render_gs_flow(cam, sid)
@@ -380,58 +380,10 @@ class Scene_3d:
         # print("Saved 4d gs")
         process_image_sequence(os.path.join(self.render_dir, f"camera_{cam.img_id}"), os.path.join(self.render_dir, f"camera_{cam.img_id}_flow"))
 
-    def _save_4d_gs(self):
-        # save the self.frame_gs under the simulation_dir in one file with ending .npz
-        np.savez(os.path.join(self.simulation_dir, "frame_gs.npz"), frame_gs=self.frame_gs)
+    def _save_frame_gaussian(self, sid):
+        # save as the pt
+        torch.save({'splats': self.gs_data}, os.path.join(self.simulation_dir, f"frame_gs_{sid:04d}.pt"))
 
-            
-    def _save_frame_gaussians_ply(self, frame_id):
-        """
-        保存指定帧的高斯数据为PLY格式（包含完整的球谐函数系数）
-        """
-        if self.gs_data is None:
-            print(f"Warning: No gaussian data to save for frame {frame_id}")
-            return
-        
-
-        xyz = self.gs_data['means'].detach().cpu().numpy()  # [N, 3]
-        quats = self.gs_data['quats'].detach().cpu().numpy()  # [N, 4]
-        scales = self.gs_data['scales'].detach().cpu().numpy()  # [N, 3]
-        opacities = self.gs_data['opacities'].detach().cpu().numpy()  # [N, 1] or [N]
-        sh0 = self.gs_data['sh0'].detach().cpu().numpy()  # [N, 3]
-        shN = self.gs_data['shN'].detach().cpu().numpy()  # [N, 3, K]
-        N = sh0.shape[0]
-        sh0 = sh0.reshape(N, -1)
-        shN = shN.reshape(N, -1)
-        all_sh_coeffs = np.concatenate([sh0, shN], axis=1)  # [N, 3+K]
-
-        # 保证opacities是[N, 1]
-        if opacities.ndim == 1:
-            opacities = opacities[:, None]
-
-        normals = np.zeros_like(xyz)
-
-        dtype_full = [
-            ('x', 'f4'), ('y', 'f4'), ('z', 'f4'),
-            ('nx', 'f4'), ('ny', 'f4'), ('nz', 'f4'),
-        ]
-        for i in range(all_sh_coeffs.shape[1]):
-            dtype_full.append((f'f_dc_{i}', 'f4'))
-        dtype_full.extend([
-            ('opacity', 'f4'),
-            ('scale_0', 'f4'), ('scale_1', 'f4'), ('scale_2', 'f4'),
-            ('rot_0', 'f4'), ('rot_1', 'f4'), ('rot_2', 'f4'), ('rot_3', 'f4')
-        ])
-
-        attributes = np.concatenate([
-            xyz, normals, all_sh_coeffs, opacities, scales, quats
-        ], axis=1)
-        elements = np.empty(xyz.shape[0], dtype=dtype_full)
-        elements[:] = list(map(tuple, attributes))
-        el = PlyElement.describe(elements, 'vertex')
-        ply_path = os.path.join(self.gaussians_dir, f"frame_{frame_id:04d}.ply")
-        PlyData([el]).write(ply_path)
-    
     def get_camera_by_id(self, img_id):
         return self.camera_list[img_id]
 
