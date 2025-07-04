@@ -15,6 +15,7 @@ from depth_diff_gaussian_rasterization_min import GaussianRasterizationSettings,
 # this is the own customed in HUGS paper
 from diff_gaussian_rasterization import GaussianRasterizer as GaussianRasterizer_hugs
 from scene.gaussian_model import GaussianModel
+from scene.gaussian_model_4d import GaussianModel as GaussianModel_4d
 from utils.sh import eval_sh
 import torch.nn.functional as F
 from utils.general import build_rotation, rotation2normal
@@ -801,10 +802,9 @@ def render_dynamic(
             "median_depth": median_depth,}
 
 
-def render_dynamic_4d(
+def render_dynamic_4d_single_frame(
     viewpoint_camera,
-    pc: GaussianModel, 
-    opt, 
+    pc: GaussianModel_4d, 
     bg_color: torch.Tensor, 
     scaling_modifier=1.0, 
     override_color=None, 
@@ -814,173 +814,59 @@ def render_dynamic_4d(
     dynamic_xyz=None,
     frame_id=None
 ):
-    # frame_id = 0 also needs to be optimized
-    screenspace_points = torch.zeros_like(pc.get_xyz_all, dtype=pc.get_xyz_all.dtype, requires_grad=True, device="cuda") + 0
-    try:
-        screenspace_points.retain_grad()
-    except:
-        pass
-    
-    frame_obj_id = frame_id
-    frame_base_id = frame_id # 0 # frame_id, use shared information for all timestep for background
-    frame_emit_id = frame_id
-    try:
-        with_emit = pc.optim_4d_emit
-    except:
-        with_emit = False
-    # frame_base_id = frame_id
-
-    # Set up rasterization configuration
-    tanfovx = math.tan(viewpoint_camera.FoVx * 0.5)
-    tanfovy = math.tan(viewpoint_camera.FoVy * 0.5)
-
-    full_proj_matrix = viewpoint_camera.full_proj_transform
+    viewmatrix, full_proj_transform, fovx, fovy, campos = viewpoint_camera.get_graphics_camera()
+    height, width = viewpoint_camera.height, viewpoint_camera.width
+    tanfovx = math.tan(fovx * 0.5)
+    tanfovy = math.tan(fovy * 0.5)
+    bg_color = torch.zeros(3, device="cuda:0", dtype=torch.float32)
 
     raster_settings = GaussianRasterizationSettings(
-        image_height=int(viewpoint_camera.image_height),
-        image_width=int(viewpoint_camera.image_width),
+        image_height=height,
+        image_width=width,
         tanfovx=tanfovx,
         tanfovy=tanfovy,
         bg=bg_color,
         scale_modifier=scaling_modifier,
-        viewmatrix=viewpoint_camera.world_view_transform,
-        projmatrix=full_proj_matrix,
+        viewmatrix=viewmatrix,
+        projmatrix=full_proj_transform,
         sh_degree=pc.active_sh_degree,
-        campos=viewpoint_camera.camera_center,
+        campos=campos,
         prefiltered=False,
-        debug=opt.debug
+        debug=True
     )
     
     
     rasterizer = GaussianRasterizer(raster_settings=raster_settings)
 
-    means3D = pc.get_xyz_all
-    dynamic_means_3D = torch.tensor(dynamic_xyz, dtype=torch.float, device=means3D.device)
-
-    obj_xyz_deform = getattr(pc, f"obj_xyz_{frame_id:03d}")
-    # in a range
-    obj_xyz_deform = torch.tanh(obj_xyz_deform) * 0.01
-    dynamic_means_3D = dynamic_means_3D + obj_xyz_deform
-
-    # assume object is always at the beginning
-    num_object_gaussians = dynamic_means_3D.shape[0]
-    means3D[:num_object_gaussians] = dynamic_means_3D
-    # means3D = means3D.detach()
-
-    means2D = screenspace_points
-
-    if with_emit:
-        emit_base_xyz = getattr(pc, f"emit_base_xyz_{frame_emit_id:03d}")
-        emit_optim_xyz = getattr(pc, f"emit_optim_xyz_{frame_emit_id:03d}")
-        emit_optim_xyz = torch.tanh(emit_optim_xyz) * 0.01
-        emit_xyz = emit_base_xyz + emit_optim_xyz
-        num_emit_gaussians = emit_xyz.shape[0]
-        # just pad to the last
-        means3D = torch.cat([means3D, emit_xyz], dim=0)
-        means2D = torch.cat([means2D, torch.zeros_like(emit_xyz)], dim=0)
-    else:
-        num_emit_gaussians = 0
+    means3D = pc.get_xyz_at_frame(frame_id)
+    # turn to tensor
+    means3D = torch.tensor(means3D, dtype=torch.float32, device="cuda")
+ 
+    means2D = torch.zeros_like(means3D, dtype=means3D.dtype, requires_grad=True, device="cuda") + 0
+    try:
+        means2D.retain_grad()
+    except:
+        pass
     
     # get optimizable opacity
-    obj_opacity = getattr(pc, f"obj_opacity_{frame_obj_id:03d}")
-    base_opacity = getattr(pc, f"base_opacity_{frame_base_id:03d}")
-    num_base_gaussians = base_opacity.shape[0]
-    sky_opacity = pc.get_opacity_all
-    sky_opacity = sky_opacity[(num_object_gaussians + num_base_gaussians):]
+    opacity = pc.get_opacity_all()
 
-    opacity = torch.cat([
-        pc.opacity_activation(obj_opacity),
-        pc.opacity_activation(base_opacity),
-        sky_opacity
-    ], dim=0)
-
-    if with_emit:
-        emit_optim_opacity = getattr(pc, f"emit_optim_opacity_{frame_emit_id:03d}")
-        emit_optim_opacity = pc.opacity_activation(emit_optim_opacity)
-        opacity = torch.cat([opacity, emit_optim_opacity], dim=0)
 
     cov3D_precomp = None
 
     # get optimizable scaling
-    obj_scaling = getattr(pc, f"obj_scaling_{frame_obj_id:03d}")
-    base_scaling = getattr(pc, f"base_scaling_{frame_base_id:03d}")
-    sky_scaling = pc.get_scaling_all
-    sky_scaling = sky_scaling[(num_object_gaussians + num_base_gaussians):]
-    scales = torch.cat([
-        pc.scaling_activation(obj_scaling),
-        pc.scaling_activation(base_scaling),
-        sky_scaling
-    ], dim=0)
-
-    if with_emit:
-        emit_optim_scaling = getattr(pc, f"emit_optim_scaling_{frame_emit_id:03d}")
-        emit_optim_scaling = pc.scaling_activation(emit_optim_scaling)
-        scales = torch.cat([scales, emit_optim_scaling], dim=0)
+    scales = pc.get_scaling_all()
 
     # get optimizable rotation
-    obj_rotation = getattr(pc, f"obj_rotation_{frame_obj_id:03d}")
-    base_rotation = getattr(pc, f"base_rotation_{frame_base_id:03d}")
-    sky_rotation = pc.get_rotation_all
-    sky_rotation = sky_rotation[(num_object_gaussians + num_base_gaussians):]
-    rotations = torch.cat([
-        pc.rotation_activation(obj_rotation),
-        pc.rotation_activation(base_rotation),
-        sky_rotation
-    ], dim=0)
-
-    if with_emit:
-        emit_optim_rotation = getattr(pc, f"emit_optim_rotation_{frame_emit_id:03d}")
-        emit_optim_rotation = pc.rotation_activation(emit_optim_rotation)
-        rotations = torch.cat([rotations, emit_optim_rotation], dim=0)
-
-    shs = None
-    colors_precomp = None
+    rotations = pc.get_rotation_all()
 
     # get optimizable features
-    obj_features = getattr(pc, f"obj_features_dc_{frame_obj_id:03d}")
-    base_features = getattr(pc, f"base_features_dc_{frame_base_id:03d}")
-    sky_features = pc.get_features_all
-    sky_features = sky_features[(num_object_gaussians + num_base_gaussians):]
-    features = torch.cat([
-        obj_features,
-        base_features,
-        sky_features
-    ], dim=0)
-    features = features.transpose(1, 2).view(-1, 3)
+    shs = pc.get_features_all()
 
-    if with_emit:
-        emit_optim_features = getattr(pc, f"emit_optim_features_dc_{frame_emit_id:03d}")
-        emit_optim_features = pc.color_activation(emit_optim_features)
-        features = torch.cat([features, emit_optim_features], dim=0)
+    colors_precomp = None
 
-    colors_precomp = pc.color_activation(features)
-
-    if render_visible:
-        visibility_filter_all = pc.visibility_filter_all  # Seen in screen
-    else:
-        visibility_filter_all = torch.ones_like(pc.visibility_filter_all, dtype=torch.bool)
-
-    if exclude_sky:
-        visibility_filter_all = visibility_filter_all & ~pc.is_sky_filter
-    else:
-        visibility_filter_all = visibility_filter_all
-    
-    if render_mask is not None:
-        visibility_filter_all = torch.logical_and(visibility_filter_all, render_mask)
-    
-    # we must visualize the emit gaussians
-    if with_emit:
-        visibility_filter_emit = torch.ones(num_emit_gaussians, dtype=torch.bool, device="cuda")
-        visibility_filter_all = torch.cat([visibility_filter_all, visibility_filter_emit], dim=0)
-
-    means3D = means3D[visibility_filter_all]
-    means2D = means2D[visibility_filter_all]
-    shs = None if shs is None else shs[visibility_filter_all]
-    colors_precomp = None if colors_precomp is None else colors_precomp[visibility_filter_all]
-    opacity = opacity[visibility_filter_all]
-    scales = scales[visibility_filter_all]
-    rotations = rotations[visibility_filter_all]
-    cov3D_precomp = None if cov3D_precomp is None else cov3D_precomp[visibility_filter_all]
+    # get optimizable opacity
+    opacity = pc.get_opacity_all()
 
     # Rasterize visible Gaussians to image, obtain their radii (on screen). 
     rendered_image, radii, depth, median_depth, final_opacity = rasterizer(
@@ -993,14 +879,7 @@ def render_dynamic_4d(
         rotations = rotations,
         cov3D_precomp = cov3D_precomp)
 
-    return {"render": rendered_image,
-            "viewspace_points": screenspace_points,
-            "visibility_filter" : radii > 0,
-            "radii": radii,
-            "final_opacity": final_opacity,
-            "depth": depth,
-            "median_depth": median_depth,}
-
+    return rendered_image
 
 def render(viewpoint_camera, pc: GaussianModel, opt, bg_color: torch.Tensor, scaling_modifier=1.0, override_color=None, render_visible=False, exclude_sky=False,
            timestep=None, movement_sim=None, render_mask=None):
@@ -1153,3 +1032,5 @@ def render(viewpoint_camera, pc: GaussianModel, opt, bg_color: torch.Tensor, sca
             "final_opacity": final_opacity,
             "depth": depth,
             "median_depth": median_depth,}
+
+

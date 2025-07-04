@@ -13,7 +13,6 @@ from diff_gaussian_rasterization import GaussianRasterizer as GaussianRasterizer
 from gsplat.rendering import rasterization_2dgs
 from gaussian_renderer import render_w_shit_flow, render_w_shit_da, render_w_shit
 from typing import List
-from scene.gaussian_model_4d import GaussianModel4D
 from arguments import GSParams
 from utils.general import build_rotation
 from PIL import Image
@@ -23,6 +22,7 @@ import shutil
 import math
 import cv2
 from toolkit.flow_visualization import process_image_sequence
+from plyfile import PlyElement, PlyData
 
 def proj_uv(xyz, cam):
     device = xyz.device
@@ -53,13 +53,14 @@ class Scene_3d:
         self.merged_gs = os.path.join(work_dir, "final_ckpt.pt")
         self.mesh_dir = os.path.join(work_dir, "mesh_output")
         self.simulation_dir = os.path.join(work_dir, "simulation")
+        self.gaussians_dir = os.path.join(work_dir, "gaussians")
         self.render_dir = os.path.join(work_dir, "render_output")
         self.scene_info_path = os.path.join(work_dir, "scene_info.json")  # 添加场景信息路径
         self.mesh_path = os.path.join(self.mesh_dir, "aligned_mesh.obj")
-        self.frame_gs = []
         # ensure the directory exists
         os.makedirs(self.mesh_dir, exist_ok=True)
         os.makedirs(self.simulation_dir, exist_ok=True)
+        os.makedirs(self.gaussians_dir, exist_ok=True)
         # 0. delete the old render_dir
         import shutil
         if os.path.exists(self.render_dir):
@@ -147,8 +148,11 @@ class Scene_3d:
         }
         self.prev_merged_gs = self.merged_gs['means'].clone() if self.merged_gs is not None else None
         self.merged_gs = merged_gs
+        self._save_frame_gaussians_ply(sid)
+        # self.frame_gs.append(merged_gs.copy())
         for cam in self.camera_list:
-            self.render_gs_flow(cam, sid)
+            # self.render_gs_flow(cam, sid)
+            self.render_gs(cam, sid)
         # prev = merged_gs.copy()
         # self.frame_gs.append(prev)
         # print("frame_gs", len(self.frame_gs))
@@ -161,7 +165,7 @@ class Scene_3d:
         tanfovx = math.tan(fovx * 0.5)
         tanfovy = math.tan(fovy * 0.5)
         bg_color = torch.zeros(3, device="cuda:0", dtype=torch.float32)
-        
+
         raster_settings = GaussianRasterizationSettings(
             image_height=height,
             image_width=width,
@@ -174,7 +178,7 @@ class Scene_3d:
             sh_degree=3,  # 使用3阶球谐函数
             campos=campos,
             prefiltered=False,
-            debug=True  # 开启调试模式
+            debug=False  # 开启调试模式
         )
         rasterizer = GaussianRasterizer_hugs(raster_settings=raster_settings)
 
@@ -222,12 +226,12 @@ class Scene_3d:
             delta=delta_uv
         )
         del feats, depth
-        # 渲染结果处理
-        rendered_image = torch.clamp(rendered_image, 0.0, 1.0)
+        # # 渲染结果处理
+        # rendered_image = torch.clamp(rendered_image, 0.0, 1.0)
         
-        # 保存图像
-        image_pil = ToPILImage()(rendered_image)
-        image_pil.save(os.path.join(self.render_dir, f"camera_{cam.img_id}/{sid}_rgb.png"))
+        # # 保存图像
+        # image_pil = ToPILImage()(rendered_image)
+        # image_pil.save(os.path.join(self.render_dir, f"camera_{cam.img_id}/{sid}_rgb.png"))
 
         flow = flow[:2, :, :]
         flow_actual = flow / 512.0
@@ -372,11 +376,65 @@ class Scene_3d:
                     img = imageio.imread(img_path)
                     writer.append_data(img)
             print(f"Saved video to {video_path}")
-            # process_image_sequence(os.path.join(self.render_dir, f"camera_{cam.img_id}"), os.path.join(self.render_dir, f"camera_{cam.img_id}_flow"))
+        # self._save_4d_gs()
+        # print("Saved 4d gs")
+        process_image_sequence(os.path.join(self.render_dir, f"camera_{cam.img_id}"), os.path.join(self.render_dir, f"camera_{cam.img_id}_flow"))
 
-    def save_4d_gs(self):
+    def _save_4d_gs(self):
         # save the self.frame_gs under the simulation_dir in one file with ending .npz
         np.savez(os.path.join(self.simulation_dir, "frame_gs.npz"), frame_gs=self.frame_gs)
+
+            
+    def _save_frame_gaussians_ply(self, frame_id):
+        """
+        保存指定帧的高斯数据为PLY格式（包含完整的球谐函数系数）
+        """
+        if self.gs_data is None:
+            print(f"Warning: No gaussian data to save for frame {frame_id}")
+            return
+        
+
+        xyz = self.gs_data['means'].detach().cpu().numpy()  # [N, 3]
+        quats = self.gs_data['quats'].detach().cpu().numpy()  # [N, 4]
+        scales = self.gs_data['scales'].detach().cpu().numpy()  # [N, 3]
+        opacities = self.gs_data['opacities'].detach().cpu().numpy()  # [N, 1] or [N]
+        sh0 = self.gs_data['sh0'].detach().cpu().numpy()  # [N, 3]
+        shN = self.gs_data['shN'].detach().cpu().numpy()  # [N, 3, K]
+        N = sh0.shape[0]
+        sh0 = sh0.reshape(N, -1)
+        shN = shN.reshape(N, -1)
+        all_sh_coeffs = np.concatenate([sh0, shN], axis=1)  # [N, 3+K]
+
+        # 保证opacities是[N, 1]
+        if opacities.ndim == 1:
+            opacities = opacities[:, None]
+
+        normals = np.zeros_like(xyz)
+
+        dtype_full = [
+            ('x', 'f4'), ('y', 'f4'), ('z', 'f4'),
+            ('nx', 'f4'), ('ny', 'f4'), ('nz', 'f4'),
+        ]
+        for i in range(all_sh_coeffs.shape[1]):
+            dtype_full.append((f'f_dc_{i}', 'f4'))
+        dtype_full.extend([
+            ('opacity', 'f4'),
+            ('scale_0', 'f4'), ('scale_1', 'f4'), ('scale_2', 'f4'),
+            ('rot_0', 'f4'), ('rot_1', 'f4'), ('rot_2', 'f4'), ('rot_3', 'f4')
+        ])
+
+        attributes = np.concatenate([
+            xyz, normals, all_sh_coeffs, opacities, scales, quats
+        ], axis=1)
+        elements = np.empty(xyz.shape[0], dtype=dtype_full)
+        elements[:] = list(map(tuple, attributes))
+        el = PlyElement.describe(elements, 'vertex')
+        ply_path = os.path.join(self.gaussians_dir, f"frame_{frame_id:04d}.ply")
+        PlyData([el]).write(ply_path)
+    
+    def get_camera_by_id(self, img_id):
+        return self.camera_list[img_id]
+
 
 if __name__ == "__main__":
     import torch

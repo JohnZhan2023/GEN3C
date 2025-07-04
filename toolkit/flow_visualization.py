@@ -71,9 +71,6 @@ def process_image_sequence(input_dir: str, output_dir: str):
         input_dir: 输入图像目录
         output_dir: 输出目录
     """
-    # 创建输出目录
-    os.makedirs(output_dir, exist_ok=True)
-    
     # 获取所有图像文件
     image_files = []
     for ext in ['*.png', '*.jpg', '*.jpeg']:

@@ -19,7 +19,8 @@ class Camera:
         self.zfar = 200.0
         # 保存原始的内参矩阵，用于后续缩放
         self.K_original = self.K.clone()
-        # self.set_resolution(self.width, self.height)
+        self.set_resolution(self.width, self.height)
+        self.device = torch.device("cuda")
 
 
     def set_resolution(self, width, height):

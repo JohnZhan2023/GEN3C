@@ -539,14 +539,8 @@ def render_dynamic_scene():
     while True:
         time.sleep(0.1)
 
-        if exist_obj_names is not None and movement is not None:
-            dynamic_xyz_this = []
-            for obj_name in exist_obj_names:
-                xyz_this = movement[obj_name][i_frame]
-                dynamic_xyz_this.append(xyz_this)
-            dynamic_xyz_this = np.concatenate(dynamic_xyz_this, axis=0)
-        else:
-            dynamic_xyz_this = None
+
+        dynamic_xyz_this = None
 
         try:
             with torch.no_grad():
