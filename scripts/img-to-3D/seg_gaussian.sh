@@ -1,2 +1,2 @@
-python segment_gaussians.py --save_dir 3d_result/jam_4
+python segment_gaussians.py --save_dir 3d_result/boat2
 

@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 import json
 import argparse
-
+import yaml
 from utils.graphics import getWorld2View2, getProjectionMatrix
 
 sys.path.append("segment_anything")
@@ -130,7 +130,7 @@ def save_results(video_path, masks_dict, output_dir):
             
             # 创建二值mask
             foreground_mask = (mask > 0).astype(np.uint8) * 255  # 前景mask
-            erode_pixels = 1  # 腐蚀像素数
+            erode_pixels = 0  # 腐蚀像素数
             # 对前景mask进行腐蚀操作
             kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (erode_pixels*2+1, erode_pixels*2+1))
             foreground_mask = cv2.erode(foreground_mask, kernel, iterations=1)
@@ -369,11 +369,17 @@ def filter_gaussians_by_mask(gaussian_model, masks_dict, cameras, video_path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--video_path", type=str, required=True, help="输入视频路径")
-    parser.add_argument("--output_dir", type=str, required=True, help="输出目录")
+    parser.add_argument("--config_path", type=str, required=False, help="输入视频路径")
+    parser.add_argument("--video_path", type=str, required=False, help="输入视频路径")
+    parser.add_argument("--output_dir", type=str, required=False, help="输出目录")
     parser.add_argument("--checkpoint", type=str, default="./segment_anything/checkpoints/sam2.1_hiera_large.pt", help="SAM2模型检查点路径")
     parser.add_argument("--model_cfg", type=str, default="configs/sam2.1/sam2.1_hiera_l.yaml", help="SAM2模型配置文件路径")
     args = parser.parse_args()
+    if args.config_path is not None:
+        with open(args.config_path, "r") as f:
+            config = yaml.safe_load(f)
+        args.video_path = config["segment_config"]["video_path"]
+        args.output_dir = config["work_dir"]
     
     # 初始化SAM2
     sam2_predictor = build_sam2_video_predictor(args.model_cfg, args.checkpoint)

@@ -192,11 +192,13 @@ def main_cut_and_drag(args):
 
 def main():
     parser = argparse.ArgumentParser(description='Process video and generate warped noise.')
+    parser.add_argument('--config', type=str, required=False,
+                      help='Path to config file')
     # parser.add_argument('--video', type=str, required=True,
     #                   help='Video URL or filepath')
-    parser.add_argument('--input_folder', type=str, required=True,
+    parser.add_argument('--input_folder', type=str, required=False,
                       help='Path to input folder, for the entire simulation output')
-    parser.add_argument('--output_folder', type=str, required=True,
+    parser.add_argument('--output_folder', type=str, required=False,
                       help='Path to output folder')
     parser.add_argument('--crop_start', type=int, default=0,
                       help='Where to start cropping (default: 120)')
@@ -207,6 +209,13 @@ def main():
     parser.add_argument('--sdedit_strengths', type=float, nargs='+', default=[0.75, 0.8, 0.85],
                       help='SDEdit strength value(s). Can be a single float or list of floats.')
     args = parser.parse_args()
+    if args.config is not None:
+        with open(args.config, 'r') as f:
+            import yaml
+            config = yaml.safe_load(f)
+        args.input_folder = config["work_dir"]
+        args.output_folder = config["work_dir"]
+        args.sdedit_strengths = config["video_config"]["sdedit_strengths"]
     main_warp_noise(args)
     main_cut_and_drag(args)
 

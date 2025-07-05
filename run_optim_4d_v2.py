@@ -12,7 +12,7 @@ from flask_socketio import SocketIO, emit
 from flask_cors import CORS
 import matplotlib.pyplot as plt
 
-from transformers import OneFormerForUniversalSegmentation, OneFormerProcessor
+# from transformers import OneFormerForUniversalSegmentation, OneFormerProcessor
 import numpy as np
 import torch
 from tqdm import tqdm
@@ -28,6 +28,10 @@ import cv2
 import warnings
 from utils.Scene_3d import Scene_3d
 from toolkit.render import render_gs
+import sys
+sys.path.append("segment_anything")
+from sam2.build_sam import build_sam2_video_predictor
+from seg_video import load_video, generate_masks, save_results
 
 warnings.filterwarnings("ignore")
 
@@ -86,6 +90,9 @@ def run(args):
     ###### ------------------ Path loading ------------------ ######
     video_path = args.video_path
     work_dir = args.work_dir
+
+    sam2_predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml", "segment_anything/checkpoints/sam2.1_hiera_large.pt")
+    masks_dict = generate_masks(video_path+"/output.mp4", sam2_predictor)
     
     gaussians = GaussianModel(sh_degree=0)
     gaussians.load_from_work_dir(work_dir)
@@ -199,7 +206,24 @@ def run(args):
                 gt_image = frames_this_traj[tid].cuda()
 
             # 计算损失
-            l1_loss_val = l1_loss(render_image, gt_image)
+            # 获取 mask
+            mask_np = masks_dict.get(tid)
+            if mask_np is not None:
+                # mask: [H, W]，背景是0，前景是255
+                # 转换为bool mask：True表示不计算loss的区域（背景），False表示计算loss的区域（前景）
+                mask_tensor = torch.from_numpy(mask_np).to(render_image.device)
+                mask_tensor = (mask_tensor == 0)  # 背景(0)为True，前景(255)为False
+                if mask_tensor.ndim == 2:
+                    mask_tensor = mask_tensor.unsqueeze(0)  # [1, H, W]
+                # 确保尺寸一致
+                if mask_tensor.shape != render_image.shape:
+                    mask_tensor = torch.nn.functional.interpolate(mask_tensor.float().unsqueeze(0), size=render_image.shape[1:], mode='nearest').squeeze(0).bool()
+                # 使用mask约束loss：只在前景区域计算loss
+                l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=mask_tensor)
+            else:
+                l1_loss_val = l1_loss(render_image, gt_image)
+            
+            # mask loss
             loss = l1_loss_val
             loss.backward()
 
@@ -407,11 +431,21 @@ def render_dynamic_scene():
 
 if __name__ == "__main__":
     parser = ArgumentParser()
-    parser.add_argument("--work_dir", type=str, default="3d_result/jam_4")
-    parser.add_argument("--video_path", type=str, default="3d_result/jam_4_flow/sdedit_0.850/without_mask")
-    parser.add_argument("--output_dir", type=str, default="3d_result/jam_4_optimize_3d")
-    parser.add_argument("--optimize_iterations", type=int, default=501)
+    # parser.add_argument("--work_dir", type=str, default="3d_result/jam_4")
+    # parser.add_argument("--video_path", type=str, default="3d_result/jam_4_flow/sdedit_0.850/without_mask")
+    # parser.add_argument("--output_dir", type=str, default="3d_result/jam_4_optimize_3d")
+    # parser.add_argument("--optimize_iterations", type=int, default=501)
+    parser.add_argument("--config", type=str, required=False,
+                      help='Path to config file')
     args = parser.parse_args()
+    if args.config is not None:
+        with open(args.config, 'r') as f:
+            import yaml
+            config = yaml.safe_load(f)
+        args.work_dir = config["work_dir"]
+        args.video_path = config["optimization_config"]["video_with_flow"]
+        args.output_dir = config["optimization_config"]["output_folder"]
+        args.optimize_iterations = config["optimization_config"]["num_inference_steps"]
 
     # Start the server on a separate thread
     server_thread = threading.Thread(target=start_server)

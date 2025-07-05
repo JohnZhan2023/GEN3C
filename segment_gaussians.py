@@ -6,6 +6,7 @@ import numpy as np
 import math
 import imageio
 from tqdm import tqdm
+import yaml
 from gsplat.rendering import rasterization_2dgs
 
 def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, masks_folder=None, output_dir="img_and_depth", scene_info_path=None):
@@ -295,8 +296,12 @@ def main():
     # 设置路径
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('--save_dir', type=str, required=True, help='保存结果的目录')
+    parser.add_argument('--config_path', type=str, required=False, help='保存结果的目录')
     args = parser.parse_args()
+    if args.config_path is not None:
+        with open(args.config_path, "r") as f:
+            config = yaml.safe_load(f)
+        args.save_dir = config["work_dir"]
     save_dir = args.save_dir
     cam_pose_folder = os.path.join(save_dir, "camera_pose")
     ckpt_folder = os.path.join(save_dir, "3d/ckpts")
