@@ -48,6 +48,14 @@ class GaussianModel:
         self._scaling_bg = torch.empty(0)
         self._rotation_bg = torch.empty(0)
         self._opacity_bg = torch.empty(0)
+
+        # foreground gs
+        self._xyz = torch.empty(0)
+        self._sh0 = torch.empty(0)
+        self._shN = torch.empty(0)
+        self._scaling = torch.empty(0)
+        self._rotation = torch.empty(0)
+        self._opacity = torch.empty(0)
         
         self.setup_functions()
 
@@ -70,49 +78,56 @@ class GaussianModel:
         # load background gs
         background_gs_dir = os.path.join(work_dir, "background/background.pt")
         background_gs = torch.load(background_gs_dir)['splats']
-        self._xyz_bg = background_gs['means'].cuda()
-        self._shs_bg = torch.cat([background_gs['sh0'], background_gs['shN']], dim=1).cuda()
-        self._scaling_bg = background_gs['scales'].cuda()
-        self._rotation_bg = background_gs['quats'].cuda()
-        self._opacity_bg = background_gs['opacities'].cuda().unsqueeze(1)
+        self._xyz_bg = background_gs['means'].cuda().requires_grad_(False)
+        self._shs_bg = torch.cat([background_gs['sh0'], background_gs['shN']], dim=1).cuda().requires_grad_(False)
+        self._scaling_bg = background_gs['scales'].cuda().requires_grad_(False)
+        self._rotation_bg = background_gs['quats'].cuda().requires_grad_(False)
+        self._opacity_bg = background_gs['opacities'].cuda().unsqueeze(1).requires_grad_(False)
 
         # load foreground gs
         gaussians_dir = os.path.join(work_dir, "simulation")
         # 获取所有PT文件并按帧号排序
         pt_files = [f for f in os.listdir(gaussians_dir) if f.endswith('.pt')]
         pt_files.sort()  # 确保按帧号顺序排序
-        
+
+        self.num_frames = len(pt_files)
         num_frames = len(pt_files)
         
-        # 加载每一帧的完整信息
-        for frame_id in range(num_frames):
-            frame_path = os.path.join(gaussians_dir, pt_files[frame_id])
-            print(f"Loading complete data from frame {frame_id}: {frame_path}")
-            
-            # 加载PT文件
-            frame_data = torch.load(frame_path)['splats']
-            
-            # 提取所有属性
-            xyz = frame_data['means']
-            sh0 = frame_data['sh0'].reshape(-1, 1, 3)  # [N, 1, 3]
-            shN = frame_data['shN']  # [N, K, 3]
-            scales = frame_data['scales']
-            rots = frame_data['quats']
-            opacities = frame_data['opacities'].reshape(-1, 1)
-            
-            # 使用setattr存储该帧数据
-            setattr(self, f"xyz_{frame_id:03d}", xyz.cuda())
-            setattr(self, f"sh0_{frame_id:03d}", sh0.cuda())
-            setattr(self, f"shN_{frame_id:03d}", shN.cuda())
-            setattr(self, f"scaling_{frame_id:03d}", scales.cuda())
-            setattr(self, f"rotation_{frame_id:03d}", rots.cuda())
-            setattr(self, f"opacity_{frame_id:03d}", opacities.cuda())
-        
-        print(f"Successfully loaded {num_frames} frames")
-        print(f"Background points: {self._xyz_bg.shape[0]}")
-        print(f"Foreground points per frame: {xyz.shape[0]}")
+        # set the foreground gs using the first frame
+        first_frame_gs = torch.load(os.path.join(gaussians_dir, pt_files[0]))['splats']
+        setattr(self, f"t_xyz_{0:03d}", first_frame_gs['means'].cuda())
+        setattr(self, f"t_rotation_{0:03d}", first_frame_gs['quats'].cuda())
+        setattr(self, f"opacity_{0:03d}", first_frame_gs['opacities'].cuda().unsqueeze(1))
+        setattr(self, f"scaling_{0:03d}", first_frame_gs['scales'].cuda())
+        setattr(self, f"sh0_{0:03d}", first_frame_gs['sh0'].cuda())
+        setattr(self, f"shN_{0:03d}", first_frame_gs['shN'].cuda())
+
+        for frame_id in range(1, num_frames):
+            # for the later frames, we only need to store the means and rotation
+            frame_gs = torch.load(os.path.join(gaussians_dir, pt_files[frame_id]))['splats']
+            setattr(self, f"t_xyz_{frame_id:03d}", frame_gs['means'].cuda())
+            setattr(self, f"t_rotation_{frame_id:03d}", frame_gs['quats'].cuda())
+            setattr(self, f"opacity_{frame_id:03d}", torch.empty(0, device="cuda"))
+            setattr(self, f"scaling_{frame_id:03d}", torch.empty(0, device="cuda"))
+            setattr(self, f"sh0_{frame_id:03d}", torch.empty(0, device="cuda"))
+            setattr(self, f"shN_{frame_id:03d}", torch.empty(0, device="cuda"))
         
         return True
+    def save_all_frames(self, work_dir):
+        """
+        保存所有帧的高斯数据。
+        """
+        simulation_dir = os.path.join(work_dir, "gaussians")
+        os.makedirs(simulation_dir, exist_ok=True)
+        for t in range(self.num_frames):
+            xyz = getattr(self, f"t_xyz_{t:03d}")
+            sh0 = getattr(self, f"sh0_{0:03d}")
+            shN = getattr(self, f"shN_{0:03d}")
+            scaling = getattr(self, f"scaling_{0:03d}")
+            rotation = getattr(self, f"t_rotation_{t:03d}")
+            opacity = getattr(self, f"opacity_{0:03d}")
+
+            torch.save({'splats': {'means': xyz, 'sh0': sh0, 'shN': shN, 'scales': scaling, 'quats': rotation, 'opacities': opacity}}, os.path.join(simulation_dir, f"frame_gs_{t:03d}.pt"))
 
 
     ###### ------------------ Basic Gaussian Model ------------------ ######
@@ -125,21 +140,12 @@ class GaussianModel:
             t (int): 时间帧索引
             grad_threshold (float): 梯度阈值,超过此阈值的点将被分裂
         """
-        # 获取当前帧的高斯点属性
-        xyz = getattr(self, f"xyz_{t:03d}")
-        sh0 = getattr(self, f"sh0_{t:03d}")
-        shN = getattr(self, f"shN_{t:03d}")
-        scaling = getattr(self, f"scaling_{t:03d}")
-        rotation = getattr(self, f"rotation_{t:03d}")
-        opacity = getattr(self, f"opacity_{t:03d}")
-        
         # 计算归一化的梯度
         grads = xyz_grad_accum / (denom + 1e-6)
         grad_vals = grads.norm(dim=-1)  # [N]
 
         # 选择梯度大于阈值的点进行分裂
         split_mask = grad_vals > grad_threshold
-        
         if not split_mask.any():
             return 0  # 如果没有点需要分裂,直接返回
             
@@ -216,90 +222,98 @@ class GaussianModel:
         """
         self.percent_dense = 0.01
         
-        # 为每一帧创建独立的统计信息
-        for t_idx in range(frames_num):
-            # 获取当前帧的点数
-            xyz = getattr(self, f"xyz_{t_idx:03d}")
-            num_points = xyz.shape[0]
-            
-            # 为每一帧设置独立的统计信息
-            setattr(self, f"xyz_gradient_accum_{t_idx:03d}", torch.zeros((num_points, 1), device="cuda"))
-            setattr(self, f"denom_{t_idx:03d}", torch.zeros((num_points, 1), device="cuda"))
-            setattr(self, f"max_radii2D_{t_idx:03d}", torch.zeros((num_points), device="cuda"))
-
         optimize_params = []
-        
+        # set all background gs to be fixed no requires_grad
+        self._xyz_bg.requires_grad_(False)
+        self._shs_bg.requires_grad_(False)
+        self._scaling_bg.requires_grad_(False)
+        self._rotation_bg.requires_grad_(False)
+        self._opacity_bg.requires_grad_(False)
+
+
+
         # 为每一帧设置参数
         for t_idx in range(frames_num):
             # 位置参数
-            xyz = getattr(self, f"xyz_{t_idx:03d}")
+            xyz = getattr(self, f"t_xyz_{t_idx:03d}")
             optimize_params.append({
                 "params": xyz,
-                "lr": 5e-4,
+                "lr": 1e-4,
                 "name": f"xyz_{t_idx:03d}",
             })
+            # requires_grad
+            xyz.requires_grad_(True)
             # 旋转参数
-            rotation = getattr(self, f"rotation_{t_idx:03d}")
+            rotation = getattr(self, f"t_rotation_{t_idx:03d}")
             optimize_params.append({
                 "params": rotation,
-                "lr": 5e-4,
+                "lr": 1e-4,
                 "name": f"rotation_{t_idx:03d}",
             })
+            # requires_grad
+            rotation.requires_grad_(True)
             # 缩放参数
             scaling = getattr(self, f"scaling_{t_idx:03d}")
             optimize_params.append({
                 "params": scaling,
-                "lr": 5e-4,
+                "lr": 1e-4,
                 "name": f"scaling_{t_idx:03d}",
             })
+            # requires_grad
+            scaling.requires_grad_(True)
             # 不透明度参数
             opacity = getattr(self, f"opacity_{t_idx:03d}")
             optimize_params.append({
                 "params": opacity,
-                "lr": 5e-4,
+                "lr": 1e-4,
                 "name": f"opacity_{t_idx:03d}",
             })
+            # requires_grad
+            opacity.requires_grad_(True)
             # 球谐系数参数
             sh0 = getattr(self, f"sh0_{t_idx:03d}")
             shN = getattr(self, f"shN_{t_idx:03d}")
             optimize_params.append({
                 "params": sh0,
-                "lr": 5e-4,
+                "lr": 1e-4,
                 "name": f"sh0_{t_idx:03d}",
             })
             optimize_params.append({
                 "params": shN,
-                "lr": 5e-4,
+                "lr": 1e-4,
                 "name": f"shN_{t_idx:03d}",
             })
-
+            # requires_grad
+            sh0.requires_grad_(True)
+            shN.requires_grad_(True)
         self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
 
 ###### ------------------ Getters ------------------ ######
 
-    def get_xyz_at_frame(self, tid):
-        """
-        获取指定帧的所有高斯点位置
-        
-        Args:
-            tid (int): 时间戳/帧号
-            
-        Returns:
-            torch.Tensor: 所有高斯点的位置，形状为[N, 3]
-        """
-        # 直接返回tensor，不转换为numpy
-        xyz = getattr(self, f"xyz_{tid:03d}")
-        return xyz
-
+    def get_rotation(self, t=0):
+        """获取指定帧的旋转"""
+        rotation = getattr(self, f"t_rotation_{t:03d}")
+        return rotation
+    
     def get_xyz(self, t=0):
         """获取指定帧的高斯点位置"""
-        return getattr(self, f"xyz_{t:03d}")
+        xyz = getattr(self, f"t_xyz_{t:03d}")
+        return xyz
     
     def get_features(self, t=0):
         """获取指定帧的特征（球谐系数）"""
-        sh0 = getattr(self, f"sh0_{t:03d}")
-        shN = getattr(self, f"shN_{t:03d}")
-        return torch.cat([sh0, shN], dim=1)
+        sh0_list = []
+        shN_list = []
+        for i in range(t+1):
+            sh0 = getattr(self, f"sh0_{i:03d}")
+            shN = getattr(self, f"shN_{i:03d}")
+            sh0_list.append(sh0)
+            shN_list.append(shN)
+        sh0_list = torch.cat(sh0_list, dim=0)
+        shN_list = torch.cat(shN_list, dim=0)
+        # concat
+        features = torch.cat([sh0_list, shN_list], dim=1)
+        return features
     
     def get_opacity(self, t=0):
         """获取指定帧的不透明度
@@ -307,7 +321,11 @@ class GaussianModel:
         Args:
             t: 时间帧
         """
-        return getattr(self, f"opacity_{t:03d}")
+        opacity_list = []
+        for i in range(t+1):
+            opacity = getattr(self, f"opacity_{i:03d}")
+            opacity_list.append(opacity)
+        return torch.cat(opacity_list, dim=0).squeeze(1)
     
     def get_scaling(self, t=0):
         """获取指定帧的缩放
@@ -315,24 +333,20 @@ class GaussianModel:
         Args:
             t: 时间帧
         """
-        return getattr(self, f"scaling_{t:03d}")
-    
-    def get_rotation(self, t=0):
-        """获取指定帧的旋转
-        
-        Args:
-            t: 时间帧
-        """
-        return getattr(self, f"rotation_{t:03d}")
-    
+        scaling_list = []
+        for i in range(t+1):
+            scaling = getattr(self, f"scaling_{i:03d}")
+            scaling_list.append(scaling)
+        return torch.cat(scaling_list, dim=0)
+
     def get_xyz_bg(self):
         """获取背景高斯点位置"""
-        return self._xyz_bg
+        return self._xyz_bg.detach()
     
     def get_features_all(self, t=0):
         """获取指定帧的所有特征（包括背景）"""
         features = self.get_features(t)
-        return torch.cat([self._shs_bg, features], dim=0)
+        return torch.cat([self._shs_bg.detach(), features], dim=0)
     
     def get_opacity_all(self, t=0):
         """获取指定帧的所有不透明度（包括背景点）
@@ -340,9 +354,9 @@ class GaussianModel:
         Args:
             t: 时间帧
         """
-        opacity_bg = self._opacity_bg
+        opacity_bg = self._opacity_bg.squeeze(1)
         opacity = self.get_opacity(t)
-        return torch.cat([opacity_bg, opacity], dim=0).squeeze(1)
+        return torch.cat([opacity_bg.detach(), opacity], dim=0)
     
     def get_scaling_all(self, t=0):
         """获取指定帧的所有缩放（包括背景点）
@@ -352,7 +366,7 @@ class GaussianModel:
         """
         scaling_bg = self._scaling_bg
         scaling = self.get_scaling(t)
-        return torch.cat([scaling_bg, scaling], dim=0)
+        return torch.cat([scaling_bg.detach(), scaling], dim=0)
     
     def get_rotation_all(self, t=0):
         """获取指定帧的所有旋转（包括背景点）
@@ -362,4 +376,4 @@ class GaussianModel:
         """
         rotation_bg = self._rotation_bg
         rotation = self.get_rotation(t)
-        return torch.cat([rotation_bg, rotation], dim=0)
+        return torch.cat([rotation_bg.detach(), rotation], dim=0)

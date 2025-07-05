@@ -71,7 +71,6 @@ def empty_cache():
     torch.cuda.empty_cache()
     gc.collect()
 
-
 def seeding(seed):
     if seed == -1:
         seed = np.random.randint(2**32)
@@ -81,7 +80,6 @@ def seeding(seed):
     np.random.seed(seed)
     random.seed(seed)
     print(f"running with seed: {seed}.")
-
 
 def run(args):
     global client_id, view_matrix, scene_name, latest_frame, keep_rendering, kf_gen, latest_viz, gaussians, opt, background, scene_dict, style_prompt, pt_gen, change_scene_name_by_user
@@ -93,6 +91,11 @@ def run(args):
 
     sam2_predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml", "segment_anything/checkpoints/sam2.1_hiera_large.pt")
     masks_dict = generate_masks(video_path+"/output.mp4", sam2_predictor)
+    from toolkit.imaging import process_mask_dict, save_mask_comparison
+    # original_mask = masks_dict[0].copy()
+    masks_dict = process_mask_dict(masks_dict, operation='erode', kernel_size=10, iterations=1, kernel_type='ellipse')
+    # save_mask_comparison(original_mask, masks_dict[0], "comparison.png")
+
     
     gaussians = GaussianModel(sh_degree=0)
     gaussians.load_from_work_dir(work_dir)
@@ -135,53 +138,26 @@ def run(args):
     os.makedirs(images_dir, exist_ok=True)  # 创建图像保存目录
 
     ###### ------------------ Load Scene ------------------ ######
-    scene_3d = Scene_3d("3d_result/jam_4")
+    scene_3d = Scene_3d(work_dir)
     camera_id = [i for i in range(T)]
     scene_3d.load_camera_params(camera_id)
-
-    ###### ------------------ Optimize ------------------ ######
-    # 初始化梯度累积
-    grad_accums = {}
-    denoms = {}
-    for tid in range(T):
-        xyz = getattr(gaussians, f"xyz_{tid:03d}")
-        grad_accums[tid] = torch.zeros_like(xyz, device="cuda")
-        denoms[tid] = torch.zeros((xyz.shape[0], 1), device="cuda")
-
-    # 设置requires_grad
-    for tid in range(T):
-        xyz = getattr(gaussians, f"xyz_{tid:03d}")
-        xyz.requires_grad_(True)
-        rotation = getattr(gaussians, f"rotation_{tid:03d}")
-        rotation.requires_grad_(True)
 
     # 创建优化器
     gaussians.training_4d_setup(T)
 
     for iter_idx in tqdm(range(optimize_iterations)):
-        # 每隔50次迭代执行一次基于梯度的分裂操作
-        if  iter_idx > 0 and iter_idx < 150 and iter_idx % 50 == 0:
-            print(f"\n执行基于梯度的分裂操作 at iteration {iter_idx}")
-            total_splits = 0
-            for tid in range(T//2, T):
-                # 更新gaussians中的梯度累
-                num_splits = gaussians.split_and_clone(grad_accums[tid], denoms[tid], tid, grad_threshold=0.001)
-                if num_splits > 0:
-                    print(f"Frame {tid}: 分裂了 {num_splits} 个高梯度点")
-                    # 如果发生了分裂，需要重新初始化对应帧的梯度累积
-                    xyz = getattr(gaussians, f"xyz_{tid:03d}")
-                    grad_accums[tid] = torch.zeros_like(xyz, device="cuda")
-                    denoms[tid] = torch.zeros((xyz.shape[0], 1), device="cuda")
-                total_splits += num_splits
-            if total_splits == 0:
-                print("没有点需要分裂")
+        if iter_idx % 100 == 0:
+            render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=True)
+        if iter_idx == 500:
+            gaussians.save_all_frames(output_dir)
 
         for tid in range(T):
-            # 使用与render_dynamic_scene相同的相机设置方式
+
             cam = scene_3d.get_camera_by_id(0)
-            means = gaussians.get_xyz_at_frame(tid)
+            means = gaussians.get_xyz(tid)
             means_bg = gaussians.get_xyz_bg()
             means = torch.cat([means_bg, means], dim=0)
+
             quats = gaussians.get_rotation_all(tid)
             scales = gaussians.get_scaling_all(tid)
             opacities = gaussians.get_opacity_all(tid)
@@ -189,25 +165,12 @@ def run(args):
 
             render_image = render_gs(cam, means, quats, scales, opacities, colors)[..., :3]  # [1, H, W, 3]
             render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
-
-            if tid == 48 and False:
-                # 保存图像时转换回[H, W, 3]格式
-                save_image = render_image.permute(1, 2, 0)  # [H, W, 3]
-                save_image = save_image.detach().cpu().numpy()  # 转换为numpy数组
-                save_image = (save_image * 255).astype(np.uint8)  # 转换到0-255范围
-                imageio.imsave(os.path.join(output_dir, f"render_{iter_idx:04d}_{tid:04d}.png"), save_image)
-
-                # 保存gt图像
-                gt_image = frames_this_traj[tid].cuda()
-                gt_image_np = gt_image.detach().cpu().numpy().transpose(1, 2, 0)  # [H, W, 3]
-                gt_image_np = (gt_image_np * 255).astype(np.uint8)
-                imageio.imsave(os.path.join(output_dir, f"gt_{iter_idx:04d}_{tid:04d}.png"), gt_image_np)
-            else:
-                gt_image = frames_this_traj[tid].cuda()
+            gt_image = frames_this_traj[tid].cuda()
 
             # 计算损失
             # 获取 mask
-            mask_np = masks_dict.get(tid)
+            # mask_np = masks_dict.get(tid)
+            mask_np = None
             if mask_np is not None:
                 # mask: [H, W]，背景是0，前景是255
                 # 转换为bool mask：True表示不计算loss的区域（背景），False表示计算loss的区域（前景）
@@ -226,21 +189,10 @@ def run(args):
             # mask loss
             loss = l1_loss_val
             loss.backward()
-
-            # 获取并累积梯度
-            xyz = getattr(gaussians, f"xyz_{tid:03d}")  # 获取当前帧的xyz
-            grad_accums[tid] += xyz.grad.clone()  # 直接累积3维梯度
-            denoms[tid] += 1.0
-
             # 优化步骤
             gaussians.optimizer.step()
             gaussians.optimizer.zero_grad(set_to_none=True)
 
-        if iter_idx % 100 == 0:
-            render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=True)
-
-        if iter_idx == 500:
-            render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=False)
 
     # 优化结束后保存最终结果
     # final_gaussians_dir = os.path.join(output_dir, "final_gaussians")
@@ -259,7 +211,7 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=Tr
             cam = scene_3d.get_camera_by_id(0)  # 使用对应帧的相机
         else:
             cam = scene_3d.get_camera_by_id(tid)  # 使用对应帧的相机
-        means = gaussians.get_xyz_at_frame(tid)
+        means = gaussians.get_xyz(tid)
         means_bg = gaussians.get_xyz_bg()
         means = torch.cat([means_bg, means], dim=0)
         quats = gaussians.get_rotation_all(tid)
