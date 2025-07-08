@@ -10,6 +10,7 @@ svc_config:
   L_short: 576
   use_traj_prior: True
   chunk_strategy: interp
+  tilt_angle: 30.0
 
 vggt_config:
   image_dir: "3d_result/jam/img2trajvid_s-prob/jam/samples-rgb"
@@ -34,13 +35,16 @@ simulator_config:
     viscous: True
     mu: 20000.0
 
+  camera_list: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]
+
 video_config:
   sdedit_strengths: [0.75]
+  output_folder: "3d_result/jam/go_with_flow"
 
 
 optimization_config:
   num_inference_steps: 501
-  video_with_flow: 3d_result/jam/sdedit_0.750/without_mask
+  video_with_flow: 3d_result/jam/go_with_flow
   output_folder: 3d_result/jam_optimize_4d
 
 

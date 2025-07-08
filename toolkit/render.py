@@ -67,8 +67,7 @@ if __name__ == "__main__":
     work_dir = "3d_result/jam"
     optimize_dir = "3d_result/jam_optimize_4d"
     scene = Scene_3d(work_dir)
-    scene.load_camera_params([0])
-    cam = scene.get_camera_by_id(0)
+    scene.load_camera_params([i for i in range(49)])
     # fix the camera and load every frame gs and render
     output_dir = "tmp"
     gaussian_back_path = "3d_result/jam/background/background.pt"
@@ -86,6 +85,8 @@ if __name__ == "__main__":
     all_images = []
     
     for t in range(49):
+        cam = scene.get_camera_by_id(t)
+
         print(f"渲染第 {t} 帧...")
         gaussians_dir = os.path.join(optimize_dir, "gaussians")
         gaussians = torch.load(os.path.join(gaussians_dir, f"frame_gs_{t:03d}.pt"))['splats']

@@ -451,7 +451,7 @@ def run_pipe(
 
     export_to_video(video, output_mp4_path, fps=8)
 
-    frames_dir = os.path.join(os.path.dirname(output_mp4_path.replace(".mp4", "")), "frames")
+    frames_dir = os.path.join(os.path.dirname(output_mp4_path.replace(".mp4", "")), os.path.basename(output_mp4_path).replace(".mp4", ""))
     os.makedirs(frames_dir, exist_ok=True)
           
     for i, frame in enumerate(video):

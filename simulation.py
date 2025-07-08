@@ -96,7 +96,7 @@ def main(config_path):
 
     scene.build()
     cam.start_recording()
-    camera_list = [10]
+    camera_list = config['simulator_config']['camera_list']
     scene_3d.load_camera_params(camera_list)
 
     start_mesh_pos = jam.solver.vverts_render.pos.to_numpy()

@@ -25,9 +25,6 @@ from sam2.build_sam import build_sam2_video_predictor
 
 def load_video(video_path):
     """加载视频文件"""
-    if not os.path.exists(video_path):
-        raise FileNotFoundError(f"视频文件不存在: {video_path}")
-    
     # 检查视频是否可以打开
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
@@ -40,9 +37,15 @@ def load_video(video_path):
     cap.release()
     return video_path
 
-def generate_masks(video_path, sam2_predictor):
+def generate_masks(video_path, sam2_predictor, args=None):
     """使用SAM2生成masks"""
     print("正在生成masks...")
+    if not video_path.endswith(".mp4"):
+        from toolkit.utils import images_to_mp4
+        images_to_mp4(video_path, os.path.join(os.path.dirname(video_path), "multiview.mp4"), fps=24)
+        video_path = os.path.join(os.path.dirname(video_path), "multiview.mp4")
+        if args is not None:
+            args.video_path = video_path
     
     # 初始化SAM2（使用视频文件模式）
     with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
@@ -385,7 +388,8 @@ def main():
     sam2_predictor = build_sam2_video_predictor(args.model_cfg, args.checkpoint)
     
     # 生成masks
-    masks_dict = generate_masks(args.video_path, sam2_predictor)
+    masks_dict = generate_masks(args.video_path, sam2_predictor, args)
+    print(args.video_path)
     save_results(args.video_path, masks_dict, args.output_dir)
  
 

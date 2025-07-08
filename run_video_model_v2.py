@@ -64,7 +64,7 @@ def main_warp_noise(args):
     LATENT = 8
 
     input_flow = False
-    video = os.path.join(input_folder, 'render_output', 'camera_0_flow')
+    video = args.input_flow_path
     if rp.is_a_folder(video):
         FRAME = 1
         FLOW = 2 ** 2
@@ -120,7 +120,8 @@ def main_warp_noise(args):
     print("Output folder:",output.output_folder)
 
     # Link to render_video.mp4
-    video_src = os.path.join(input_folder, "render_output", "camera_0_render.mp4")
+    video_src = args.input_video_path
+    video_name = os.path.basename(video_src)
     video_dst = os.path.join(output_folder, "input.mp4")
     shutil.copy(video_src, video_dst)
 
@@ -149,7 +150,7 @@ def main_cut_and_drag(args):
     print("Running without mask (mask_strength_gap: -1)")
     
     # 使用第一帧作为输入图像
-    input_image = os.path.join(output_folder, f"input.mp4")
+    input_image = os.path.join(output_folder, os.path.basename(args.input_video_path))
     
     for sdedit_strength in sdedit_strengths:
         # 只运行不使用mask的情况
@@ -157,7 +158,7 @@ def main_cut_and_drag(args):
         exp_output_folder = os.path.join(output_folder, f"sdedit_{sdedit_strength:.03f}", f"without_mask")
         print(f"Running with sdedit_strength={sdedit_strength} and no mask")
         os.makedirs(exp_output_folder, exist_ok=True)
-        output_mp4_path = os.path.join(exp_output_folder, f"output.mp4")
+        output_mp4_path = os.path.join(exp_output_folder, f"output_{sdedit_strength:.03f}_{os.path.basename(args.input_video_path)}.mp4")
 
         sample_path = output_folder
         noise_downtemp_interp = "nearest"
@@ -209,15 +210,26 @@ def main():
     parser.add_argument('--sdedit_strengths', type=float, nargs='+', default=[0.75, 0.8, 0.85],
                       help='SDEdit strength value(s). Can be a single float or list of floats.')
     args = parser.parse_args()
+    input_flow_list = []
+    input_video_list = []
     if args.config is not None:
         with open(args.config, 'r') as f:
             import yaml
             config = yaml.safe_load(f)
         args.input_folder = config["work_dir"]
-        args.output_folder = config["work_dir"]
+        output_folder = config["video_config"]["output_folder"]
         args.sdedit_strengths = config["video_config"]["sdedit_strengths"]
-    main_warp_noise(args)
-    main_cut_and_drag(args)
+        camera_list = config["simulator_config"]["camera_list"]
+        for camera_id in camera_list:
+            input_flow_list.append(os.path.join(args.input_folder, 'render_output', f'camera_{camera_id}_flow'))
+            input_video_list.append(os.path.join(args.input_folder, 'render_output', f'camera_{camera_id}_render.mp4'))
+    for input_flow, input_video in zip(input_flow_list, input_video_list):
+        args.input_flow_path = input_flow
+        args.input_video_path = input_video
+        args.output_folder = os.path.join(output_folder, os.path.basename(input_flow))
+        main_warp_noise(args)
+        
+        main_cut_and_drag(args)
 
 if __name__ == "__main__":
     main()

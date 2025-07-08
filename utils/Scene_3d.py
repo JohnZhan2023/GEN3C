@@ -23,6 +23,8 @@ import math
 import cv2
 from toolkit.flow_visualization import process_image_sequence
 from plyfile import PlyElement, PlyData
+from scipy.spatial.transform import Rotation as R, Slerp
+import copy
 
 def proj_uv(xyz, cam):
     device = xyz.device
@@ -129,8 +131,11 @@ class Scene_3d:
 
         # 更新网格点位置
         self.mesh_pos = mesh_pos
-
-
+    def _get_frontview_camera(self, img_id):
+        # construct a lot of frontview camera
+        camera_list_front = []
+        key_cams = self.camera_list[45:49]+self.camera_list[0:5]
+        return key_cams
     def render_simulation(self, sid):
         """渲染组合场景（前景+背景）"""
         # 1. 加载前景和背景的高斯数据
@@ -150,9 +155,11 @@ class Scene_3d:
         self.merged_gs = merged_gs
         self._save_frame_gaussian(sid)
         # self.frame_gs.append(merged_gs.copy())
-        for cam in self.camera_list:
-            # self.render_gs_flow(cam, sid)
-            self.render_gs(cam, sid)
+        # for cam in self.camera_list:
+        #     # self.render_gs_flow(cam, sid)
+        #     self.render_gs(cam, sid)
+        self.render_gs(self.frontview_camera_list[sid//8], sid)
+            
         # prev = merged_gs.copy()
         # self.frame_gs.append(prev)
         # print("frame_gs", len(self.frame_gs))
@@ -360,6 +367,9 @@ class Scene_3d:
             os.makedirs(os.path.join(self.render_dir, f"camera_{img_id}_flow"), exist_ok=True)
         
         self.camera_list = camera_list
+
+        self.frontview_key_camera_list = self._get_frontview_camera(img_ids)
+        self.frontview_camera_list = interpolate_cams(self.frontview_key_camera_list, 49)
       
 
     def imgs2video(self, fps=30):
@@ -378,7 +388,7 @@ class Scene_3d:
             print(f"Saved video to {video_path}")
         # self._save_4d_gs()
         # print("Saved 4d gs")
-        process_image_sequence(os.path.join(self.render_dir, f"camera_{cam.img_id}"), os.path.join(self.render_dir, f"camera_{cam.img_id}_flow"))
+            process_image_sequence(os.path.join(self.render_dir, f"camera_{cam.img_id}"), os.path.join(self.render_dir, f"camera_{cam.img_id}_flow"))
 
     def _save_frame_gaussian(self, sid):
         # save as the pt
@@ -388,6 +398,49 @@ class Scene_3d:
         return self.camera_list[img_id]
 
 
+def interpolate_cams(key_cams, num=49):
+    # key_cams: 10个Camera对象
+    # num: 需要插值的总数
+    key_num = len(key_cams)
+    segs = key_num - 1
+    cams = []
+    # 提取所有camtoworld
+    camtoworlds = [cam.camtoworld.cpu().numpy() for cam in key_cams]
+    # 提取R和T
+    Rs = [ctw[:3, :3] for ctw in camtoworlds]
+    Ts = [ctw[:3, 3] for ctw in camtoworlds]
+    quats = [R.from_matrix(r).as_quat() for r in Rs]
+    Ts = np.array(Ts)
+    # 计算每段插值点数
+    points_per_seg = [num // segs] * segs
+    for i in range(num % segs):
+        points_per_seg[i] += 1
+    idx = 0
+    for seg in range(segs):
+        n = points_per_seg[seg]
+        # r0, r1 是四元数
+        rotations = R.from_quat([quats[seg], quats[seg+1]])
+        t0 = Ts[seg]
+        t1 = Ts[seg+1]
+        slerp = Slerp([0, 1], rotations)
+        for j in range(n):
+            alpha = j / n
+            r_interp = slerp([alpha])[0].as_matrix()
+            t_interp = (1 - alpha) * t0 + alpha * t1
+            # 构造新的camtoworld
+            camtoworld_interp = np.eye(4)
+            camtoworld_interp[:3, :3] = r_interp
+            camtoworld_interp[:3, 3] = t_interp
+            # 构造新Camera对象
+            cam = copy.deepcopy(key_cams[0])
+            cam.camtoworld = torch.from_numpy(camtoworld_interp).float()
+            cam.worldtocam = torch.linalg.inv(cam.camtoworld)
+            cams.append(cam)
+            idx += 1
+    # 补最后一个
+    cam = copy.deepcopy(key_cams[-1])
+    cams.append(cam)
+    return cams[:num]
 if __name__ == "__main__":
     import torch
     work_dir = "3d_result/jam"

@@ -1,0 +1,52 @@
+scene_name: sandcastle
+work_dir: "3d_result/sandcastle"
+data_path: "examples/imgs/sandcastle"
+seed: 49
+
+
+svc_config:
+  task: img2trajvid_s-prob
+  traj_prior: orbit
+  num_targets: 49
+  L_short: 576
+  use_traj_prior: True
+  chunk_strategy: interp
+  tilt_angle: 0.0
+
+vggt_config:
+  image_dir: "3d_result/sandcastle/img2trajvid_s-prob/sandcastle/samples-rgb"
+  scene_dir: "3d_result/sandcastle/3d"
+
+
+segment_config:
+  video_path: "3d_result/sandcastle/img2trajvid_s-prob/sandcastle/samples-rgb.mp4"
+
+simulator_config:
+  min_bound: [-0.600, -0.388, -0.288]
+  max_bound: [0.448, 0.561, 0.394]
+  dt: 8e-4
+  substeps: 10
+  particle_size: 0.01
+  grid_density: 32
+  material:
+    type: "MPM"
+    E: 5e4
+    nu: 0.45
+    rho: 1000.0
+    viscous: True
+    mu: 20000.0
+
+  camera_list: [0, 10, 20, 30, 40]
+
+video_config:
+  sdedit_strengths: [0.75]
+  output_folder: "3d_result/sandcastle/go_with_flow"
+
+
+optimization_config:
+  num_inference_steps: 501
+  video_with_flow: 3d_result/sandcastle/go_with_flow
+  output_folder: 3d_result/sandcastle_optimize_4d
+
+
+

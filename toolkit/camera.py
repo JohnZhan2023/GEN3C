@@ -4,29 +4,31 @@ import struct
 from utils.graphics import getWorld2View2, getProjectionMatrix
 
 class Camera:
-    def __init__(self, img_id, load_path):
-        data = np.load(load_path)
-        self.K = torch.from_numpy(data["K"]).float()
-        self.camtoworld = torch.from_numpy(data["camtoworld"]).float()
-        
-        # === COLMAP到3DGS坐标系转换：对y、z轴取反 ===
-        
+    def __init__(self, img_id, load_path=None, camtoworld=None, K=None, width=720, height=480):
+        if load_path is not None:
+            data = np.load(load_path)
+            self.K = torch.from_numpy(data["K"]).float()
+            self.camtoworld = torch.from_numpy(data["camtoworld"]).float()
+        elif camtoworld is not None and K is not None:
+            self.K = K.clone() if isinstance(K, torch.Tensor) else torch.from_numpy(K).float()
+            self.camtoworld = camtoworld.clone() if isinstance(camtoworld, torch.Tensor) else torch.from_numpy(camtoworld).float()
+        else:
+            raise ValueError("Camera必须提供load_path，或camtoworld和K")
         self.worldtocam = torch.linalg.inv(self.camtoworld)
         self.img_id = img_id
-        self.width = 720
-        self.height = 480
+        self.width = width
+        self.height = height
         self.znear = 0.2
         self.zfar = 200.0
-        # 保存原始的内参矩阵，用于后续缩放
         self.K_original = self.K.clone()
         self.set_resolution(self.width, self.height)
         self.device = torch.device("cuda")
 
 
     def set_resolution(self, width, height):
-        # 原始分辨率是576x576
-        original_width = 576
-        original_height = 576
+        # original resolution from K
+        original_width = self.K[0, 2] * 2
+        original_height = self.K[1, 2] * 2
         
         # 计算缩放比例 - 使用统一的缩放因子避免变形
         scale_x = width / original_width
