@@ -114,6 +114,7 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
     opacities = 1.0 / (1.0 + np.exp(-foreground_splats['opacities'].cpu().numpy()))
 
     # 处理球谐函数系数
+
     sh0 = foreground_splats['sh0'].cpu().numpy()
     shN = foreground_splats['shN'].cpu().numpy()
     colors = np.concatenate([sh0, shN], axis=1)

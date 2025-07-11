@@ -1,0 +1,51 @@
+scene_name: Monet_venice
+work_dir: "3d_result/Monet_venice"
+data_path: "examples/imgs/Monet_venice"
+
+
+svc_config:
+  task: img2trajvid_s-prob
+  traj_prior: orbit
+  num_targets: 49
+  L_short: 576
+  use_traj_prior: True
+  chunk_strategy: interp
+  tilt_angle: 30.0
+
+vggt_config:
+  image_dir: "3d_result/Monet_venice/Monet_360_2.mp4"
+  scene_dir: "3d_result/Monet_venice/3d"
+
+
+segment_config:
+  video_path: "3d_result/Monet_venice/Monet_360_2.mp4"
+
+simulator_config:
+  min_bound: [-0.600, -0.388, -0.288]
+  max_bound: [0.448, 0.561, 0.394]
+  dt: 8e-4
+  substeps: 10
+  particle_size: 0.01
+  grid_density: 32
+  material:
+    type: "MPM"
+    E: 5e4
+    nu: 0.45
+    rho: 1000.0
+    viscous: True
+    mu: 20000.0
+
+  camera_list: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]
+
+video_config:
+  sdedit_strengths: [0.75]
+  output_folder: "3d_result/Monet_venice/go_with_flow"
+
+
+optimization_config:
+  num_inference_steps: 501
+  video_with_flow: 3d_result/Monet_venice/go_with_flow
+  output_folder: 3d_result/Monet_venice_optimize_4d
+
+
+

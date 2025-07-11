@@ -88,3 +88,18 @@ class Camera:
         campos = viewmatrix.inverse()[3, :3]
 
         return viewmatrix, full_proj_transform, self.fovx, self.fovy, campos
+
+def transform_matrix_to_str(matrix):
+    # input is the camtoworld matrix
+    matrix[:3, 3] *= 100
+    matrix[:3, 1] *= -1.
+    matrix = matrix[:, [2, 0, 1, 3]].T
+    # turn to string
+    matrix_str = ""
+    for i in range(4):
+        row = matrix[i]
+        row_str = "[" + " ".join([f"{val:.6f}" for val in row]) + "] "
+        matrix_str += row_str
+    return matrix_str
+
+

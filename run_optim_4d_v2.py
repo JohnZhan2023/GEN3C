@@ -151,10 +151,6 @@ def run(args):
     for iter_idx in tqdm(range(optimize_iterations)):
         if iter_idx % 100 == 0 and iter_idx != 0:
             render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=0)
-            render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=10)
-            render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=20)
-            render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=30)
-            render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=40)
         if iter_idx == 500:
             gaussians.save_all_frames(output_dir)
         for i, cam_id in enumerate(args.camera_list):

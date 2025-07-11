@@ -49,14 +49,6 @@ class GaussianModel:
         self._rotation_bg = torch.empty(0)
         self._opacity_bg = torch.empty(0)
 
-        # foreground gs
-        self._xyz = torch.empty(0)
-        self._sh0 = torch.empty(0)
-        self._shN = torch.empty(0)
-        self._scaling = torch.empty(0)
-        self._rotation = torch.empty(0)
-        self._opacity = torch.empty(0)
-        
         self.setup_functions()
 
     def setup_functions(self):

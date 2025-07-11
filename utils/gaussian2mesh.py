@@ -6,6 +6,7 @@ from sklearn.neighbors import NearestNeighbors
 import os
 from scipy.spatial import ConvexHull
 import imageio
+import cv2
 # from oriented_pbd.diff_simulator_v3 import PRESET_Z_VALUE, gs_to_pt3d, pt3d_to_gs
 PRESET_Z_VALUE = 0.0 # 10.0
 
@@ -396,27 +397,24 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
     depth_dir = os.path.join(work_dir, "rgbd", "depth")
     camera_pose_dir = os.path.join(work_dir, "camera_pose")
     
-    # 检查路径是否存在
-    if not os.path.exists(rgb_dir):
-        raise ValueError(f"RGB目录不存在: {rgb_dir}")
-    if not os.path.exists(depth_dir):
-        raise ValueError(f"深度目录不存在: {depth_dir}")
-    if not os.path.exists(camera_pose_dir):
-        raise ValueError(f"相机位姿目录不存在: {camera_pose_dir}")
-    
-    # 获取所有RGB图像文件
+    # 1. load the rgb images
+    rgb_dir = os.path.join(work_dir, "3d", "images")
     rgb_files = sorted(glob.glob(os.path.join(rgb_dir, "*.png")))
-    if not rgb_files:
-        raise ValueError(f"在 {rgb_dir} 中没有找到PNG文件")
-    
-    print(f"找到 {len(rgb_files)} 张RGB图像")
-    
-    # 加载RGB图像
+    mask_dir = os.path.join(work_dir, "3d", "masks")
+    mask_files = sorted(glob.glob(os.path.join(mask_dir, "*.png")))
     rgb_images = []
-    for rgb_file in rgb_files:
+    for i, rgb_file in enumerate(rgb_files):
         rgb = imageio.imread(rgb_file)
-        rgb_images.append(rgb)
-    
+        mask = imageio.imread(mask_files[i])
+        # apply the mask - expand mask to 3 channels if needed
+        if mask.ndim == 2:
+            mask = np.expand_dims(mask, axis=-1)  # (H, W) -> (H, W, 1)
+        if mask.shape[-1] == 1 and rgb.shape[-1] == 3:
+            mask = np.repeat(mask, 3, axis=-1)  # (H, W, 1) -> (H, W, 3)
+        # normalize mask to 0-1 range
+        mask = mask.astype(np.float32) / 255.0
+        rgb_images.append(rgb * mask)
+
     # 加载深度图像
     depth_images = []
     for i in range(len(rgb_files)):
@@ -425,16 +423,21 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
             raise ValueError(f"深度文件不存在: {depth_file}")
         depth = np.load(depth_file)
         depth_images.append(depth)
-    
-    print(f"加载了 {len(depth_images)} 张深度图像")
+
+
+    # # turn to np
+    # depth_images = np.array(depth_images)
+    # # 计算得到均值和标准差
+    # depth_mean = np.mean(depth_images)
+    # depth_std = np.std(depth_images)
+    # print("the mean and std of depth_images is: ", depth_mean, depth_std)
+
     
     # 加载相机位姿和内参
     poses = []
     intrinsics = []
     for i in range(len(rgb_files)):
         pose_file = os.path.join(camera_pose_dir, f"camera_{i:04d}.npz")
-        if not os.path.exists(pose_file):
-            raise ValueError(f"相机位姿文件不存在: {pose_file}")
         
         pose_data = np.load(pose_file)
         K = pose_data['K']  # 相机内参矩阵 [3, 3]
@@ -442,11 +445,6 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
         
         poses.append(camtoworld)
         intrinsics.append(K)
-    
-    print(f"加载了 {len(poses)} 个相机位姿")
-    
-    # 使用现有的RGB-D到Mesh函数进行重建
-    print("开始TSDF重建...")
     mesh = rgbd_to_mesh(
         rgb_images=rgb_images,
         depth_images=depth_images,
@@ -460,6 +458,7 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
     )
     
     aligned_mesh, R = align_mesh_zy_line_to_horizontal_xonly(mesh)
+    
     # aligned_mesh = mesh
     aligned_mesh.export(os.path.join(output_dir, "aligned_mesh.obj"))
     return mesh, aligned_mesh
@@ -855,11 +854,12 @@ if __name__ == "__main__":
     
     # 基础TSDF重建
     print("正在进行基础TSDF重建...")
-    tsdf_mesh = tsdf_reconstruction_from_saved_data(
+    tsdf_mesh, aligned_mesh = tsdf_reconstruction_from_saved_data(
         work_dir=work_dir,
         output_dir=os.path.join(output_dir, "tsdf_basic")
     )
     print(f"基础TSDF重建完成: {len(tsdf_mesh.vertices)} 个顶点, {len(tsdf_mesh.faces)} 个面")
+    print(f"对齐后的mesh: {len(aligned_mesh.vertices)} 个顶点, {len(aligned_mesh.faces)} 个面")
     
     # # 高级TSDF重建
     # print("正在进行高级TSDF重建...")
