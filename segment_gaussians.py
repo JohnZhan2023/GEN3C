@@ -155,7 +155,7 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
             packed=False,
             absgrad=False,
             sparse_grad=False,
-            sh_degree=3,
+            sh_degree=0,
             render_mode="RGB+ED",
             near_plane=0.2,
             far_plane=200.0,

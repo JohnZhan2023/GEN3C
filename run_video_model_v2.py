@@ -158,7 +158,7 @@ def main_cut_and_drag(args):
         exp_output_folder = os.path.join(output_folder, f"sdedit_{sdedit_strength:.03f}", f"without_mask")
         print(f"Running with sdedit_strength={sdedit_strength} and no mask")
         os.makedirs(exp_output_folder, exist_ok=True)
-        output_mp4_path = os.path.join(exp_output_folder, f"output_{sdedit_strength:.03f}_{os.path.basename(args.input_video_path)}.mp4")
+        output_mp4_path = os.path.join(exp_output_folder, f"output.mp4")
 
         sample_path = output_folder
         noise_downtemp_interp = "nearest"

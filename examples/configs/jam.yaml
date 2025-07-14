@@ -1,7 +1,8 @@
 scene_name: jam
 work_dir: "3d_result/jam"
 data_path: "examples/imgs/jam"
-
+prompt: "Jam spreading on the table"
+seed: 23
 
 svc_config:
   task: img2trajvid_s-prob
@@ -35,17 +36,26 @@ simulator_config:
     viscous: True
     mu: 20000.0
 
-  camera_list: [0]
+  camera_list: [0, 10, 20, 30, 40]
 
 video_config:
-  sdedit_strengths: [0.75]
+  sdedit_strengths: [0.65, 0.75, 0.85]
   output_folder: "3d_result/jam/go_with_flow"
 
 
 optimization_config:
   num_inference_steps: 501
+  sdedit_strength: 0.75
+  camera_list: [0, 10, 20, 30, 40]
   video_with_flow: 3d_result/jam/go_with_flow
   output_folder: 3d_result/jam_optimize_4d
+
+side_view_config:
+  camera_list: [10, 20, 30, 40]
+  sdedit_strength: 0.75
+  num_inference_steps: 50
+  guidance_scale: 7.5
+  seed: 42
 
 
 

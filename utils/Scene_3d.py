@@ -59,10 +59,12 @@ class Scene_3d:
         self.render_dir = os.path.join(work_dir, "render_output")
         self.scene_info_path = os.path.join(work_dir, "scene_info.json")  # 添加场景信息路径
         self.mesh_path = os.path.join(self.mesh_dir, "aligned_mesh.obj")
+        self.physical_params_dir = os.path.join(work_dir, "physical_params")
         # ensure the directory exists
         os.makedirs(self.mesh_dir, exist_ok=True)
         os.makedirs(self.simulation_dir, exist_ok=True)
         os.makedirs(self.gaussians_dir, exist_ok=True)
+        os.makedirs(self.physical_params_dir, exist_ok=True)
         # 0. delete the old render_dir
         import shutil
         if os.path.exists(self.render_dir):
@@ -131,11 +133,7 @@ class Scene_3d:
 
         # 更新网格点位置
         self.mesh_pos = mesh_pos
-    def _get_frontview_camera(self, img_id):
-        # construct a lot of frontview camera
-        camera_list_front = []
-        key_cams = self.camera_list[0:5]
-        return key_cams
+
     def render_simulation(self, sid):
         """渲染组合场景（前景+背景）"""
         # 1. 加载前景和背景的高斯数据
@@ -155,109 +153,10 @@ class Scene_3d:
         self.merged_gs = merged_gs
         self._save_frame_gaussian(sid)
         # self.frame_gs.append(merged_gs.copy())
-        # for cam in self.camera_list:
-        #     # self.render_gs_flow(cam, sid)
-        #     self.render_gs(cam, sid)
-        self.render_gs(self.frontview_camera_list[sid//8], sid)
-        # self.render_gs(self.camera_list[0], sid)
-        # prev = merged_gs.copy()
-        # self.frame_gs.append(prev)
-        # print("frame_gs", len(self.frame_gs))
+        for cam in self.camera_list:
+            # self.render_gs_flow(cam, sid)
+            self.render_gs(cam, sid)
         
-
-
-    def render_gs_flow(self, cam, sid):
-        viewmatrix, full_proj_transform, fovx, fovy, campos = cam.get_graphics_camera()
-        height, width = cam.height, cam.width
-        tanfovx = math.tan(fovx * 0.5)
-        tanfovy = math.tan(fovy * 0.5)
-        bg_color = torch.zeros(3, device="cuda:0", dtype=torch.float32)
-
-        raster_settings = GaussianRasterizationSettings(
-            image_height=height,
-            image_width=width,
-            tanfovx=tanfovx,
-            tanfovy=tanfovy,
-            bg=bg_color,
-            scale_modifier=1.0,
-            viewmatrix=viewmatrix,
-            projmatrix=full_proj_transform,
-            sh_degree=3,  # 使用3阶球谐函数
-            campos=campos,
-            prefiltered=False,
-            debug=False  # 开启调试模式
-        )
-        rasterizer = GaussianRasterizer_hugs(raster_settings=raster_settings)
-
-        # 1. 位置处理
-        means3D = self.merged_gs['means']
-        
-        # 2. 不透明度处理
-        raw_opacities = self.merged_gs['opacities']
-        opacity = torch.sigmoid(raw_opacities).unsqueeze(1)
-        
-        # 3. 缩放处理
-        raw_scales = self.merged_gs['scales']
-        scales = torch.exp(raw_scales)
-        
-        # 4. 旋转处理
-        raw_rotations = self.merged_gs['quats']
-        rotations = F.normalize(raw_rotations, dim=1)
-        
-        # 5. 球谐函数系数处理
-        sh0 = self.merged_gs['sh0']
-        shN = self.merged_gs['shN']
-        shs = torch.cat([sh0, shN], dim=1)
-
-        # 基本设置
-        means2D = torch.zeros(means3D.shape[0], 3, device=means3D.device, dtype=torch.float32, requires_grad=True)
-        feats3D = torch.zeros(means3D.shape[0], 20, device=means3D.device, dtype=torch.float32)
-        if sid == 0:
-            delta_uv = torch.zeros_like(means2D)
-        else:
-            uv = proj_uv(means3D, cam)
-            uv_prev = proj_uv(self.prev_merged_gs, cam)
-            delta_uv = uv - uv_prev
-            assert delta_uv.device == means2D.device, "delta_uv and means2D are not on the same device"
-        
-        rendered_image, _, feats, depth, flow = rasterizer(
-            means3D=means3D,
-            means2D=means2D,
-            shs=shs,
-            colors_precomp=None,
-            opacities=opacity,
-            scales=scales,
-            rotations=rotations,
-            cov3D_precomp=None,
-            feats3D=feats3D,
-            delta=delta_uv
-        )
-        del feats, depth
-        # # 渲染结果处理
-        # rendered_image = torch.clamp(rendered_image, 0.0, 1.0)
-        
-        # # 保存图像
-        # image_pil = ToPILImage()(rendered_image)
-        # image_pil.save(os.path.join(self.render_dir, f"camera_{cam.img_id}/{sid}_rgb.png"))
-
-        flow = flow[:2, :, :]
-        flow_actual = flow / 512.0
-        flow_actual = (1 + flow_actual) * 0.5
-        flow_actual = flow_actual.clamp(0, 1)
-        
-        # 先进行可视化（需要torch tensor）
-        flow_frame = flow_to_image(flow)
-        flow_pil = ToPILImage()(flow_frame)
-        flow_pil.save(os.path.join(self.render_dir, f"camera_{cam.img_id}_flow/flow_{sid}.png"))
-        
-        # 然后转换为numpy进行保存
-        flow_actual_np = flow_actual.detach().cpu().numpy()
-        np.save(os.path.join(self.render_dir, f"camera_{cam.img_id}_flow/flow_{sid}.npy"), flow_actual_np)
-        return rendered_image
-
-
-
-
     def render_gs(self, cam, sid):
         """渲染3D高斯球"""
         # 确保输入是float32类型
@@ -306,7 +205,7 @@ class Scene_3d:
             packed=False,
             absgrad=False,
             sparse_grad=False,
-            sh_degree = 3,
+            sh_degree = 0,
             render_mode="RGB+ED",
             near_plane=0.2,
             far_plane=200.0,
@@ -328,26 +227,6 @@ class Scene_3d:
         )
 
 
-        # depth = render_median.squeeze().detach().cpu().numpy()
-        # self.depth_list.append(depth)
-        # if sid > 0:
-        #     # compute the optical flow
-        #     flow = self._compute_optical_flow(cam, cam, self.depth_list[-2], depth)
-        #     # flow_path = os.path.join(self.render_dir, f"camera_{cam.img_id}/{sid}_{sid-1}_flow.npy")
-        #     # np.save(flow_path, flow)
-        #     flow_vis = self._flow_to_rgb(flow)
-        #     flow_vis_path = os.path.join(self.render_dir, f"camera_{cam.img_id}/{sid}_flow.png")
-        #     imageio.imwrite(flow_vis_path, flow_vis)
-
-        # if depth.ndim == 3:
-        #     depth = depth.squeeze(-1)
-        
-        # depth_normalized = (depth - depth.min()) / (depth.max() - depth.min() + 1e-8)
-        # depth_vis = (depth_normalized * 255).astype(np.uint8)
-        # depth_vis = np.repeat(depth_vis[..., None], 3, axis=-1)
-        # depth_vis_path = os.path.join(self.render_dir, f"camera_{cam.img_id}/{sid}_depth.png")
-        # imageio.imwrite(depth_vis_path, depth_vis)
-
     def load_camera_params(self, img_ids: List[int]):
         """
         加载相机参数，支持相机ID匹配和场景尺度修正
@@ -367,10 +246,6 @@ class Scene_3d:
             os.makedirs(os.path.join(self.render_dir, f"camera_{img_id}_flow"), exist_ok=True)
         
         self.camera_list = camera_list
-
-        self.frontview_key_camera_list = self._get_frontview_camera(img_ids)
-        self.frontview_camera_list = interpolate_cams(self.frontview_key_camera_list, 81)
-      
 
     def imgs2video(self, fps=30):
         for cam in self.camera_list:
@@ -397,81 +272,17 @@ class Scene_3d:
     def get_camera_by_id(self, img_id):
         return self.camera_list[img_id]
 
+    def save_physical_params(self, sid, jam):
+        particles_xyzs = jam.get_particles() # [N, 3]
 
-def interpolate_cams(key_cams, num):
-    """
-    一次性生成所有插值相机
-    
-    Args:
-        key_cams: 关键帧相机列表
-        num: 总帧数
-    
-    Returns:
-        list: 插值后的相机列表，长度严格等于num
-    """
-    cams = []
-    segs = len(key_cams) - 1
-    
-    # 提取所有camtoworld
-    camtoworlds = [cam.camtoworld.cpu().numpy() for cam in key_cams]
-    # 提取R和T
-    Rs = [ctw[:3, :3] for ctw in camtoworlds]
-    Ts = [ctw[:3, 3] for ctw in camtoworlds]
-    quats = [R.from_matrix(r).as_quat() for r in Rs]
-    Ts = np.array(Ts)
-    
-    # 计算每段插值点数（减1是为了留出最后一帧的位置）
-    remaining_frames = num - 1
-    points_per_seg = [remaining_frames // segs] * segs
-    for i in range(remaining_frames % segs):
-        points_per_seg[i] += 1
-    
-    # 一次性生成所有相机
-    for seg in range(segs):
-        n = points_per_seg[seg]
-        # r0, r1 是四元数
-        rotations = R.from_quat([quats[seg], quats[seg+1]])
-        t0 = Ts[seg]
-        t1 = Ts[seg+1]
-        slerp = Slerp([0, 1], rotations)
-        
-        for j in range(n):
-            alpha = j / n
-            r_interp = slerp([alpha])[0].as_matrix()
-            t_interp = (1 - alpha) * t0 + alpha * t1
-            # 构造新的camtoworld
-            camtoworld_interp = np.eye(4)
-            camtoworld_interp[:3, :3] = r_interp
-            camtoworld_interp[:3, 3] = t_interp
-            # 构造新Camera对象
-            cam = copy.deepcopy(key_cams[0])
-            cam.camtoworld = torch.from_numpy(camtoworld_interp).float()
-            cam.worldtocam = torch.linalg.inv(cam.camtoworld)
-            cams.append(cam)
-    
-    # 添加最后一个关键帧
-    cam = copy.deepcopy(key_cams[-1])
-    cams.append(cam)
-    
-    # 一次性保存所有相机参数
-    all_frames_data = {}
-    for i, cam in enumerate(cams):
-        from toolkit.camera import transform_matrix_to_str
-        import json
-        matrix_str = transform_matrix_to_str(cam.camtoworld)
-        json_path = "3d_result/recam_jam/cameras/camera_extrinsics.json"
-        
-        frame_key = f"frame{i}"
-        if frame_key not in all_frames_data:
-            all_frames_data[frame_key] = {}
-        all_frames_data[frame_key][f"cam{1:02d}"] = matrix_str
-    
-    # 保存JSON文件
-    with open(json_path, 'w') as f:
-        json.dump(all_frames_data, f, indent=4)
-    
-    assert len(cams) == num, f"Generated {len(cams)} cameras but requested {num}"
-    return cams
+        np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), particles_xyzs)
+
+    def update(self, sid, jam):
+        current_mesh_pos = jam.solver.vverts_render.pos.to_numpy()
+        current_mesh_pos = torch.from_numpy(current_mesh_pos).to(self.device)
+        self.save_physical_params(sid, jam)
+        self.update_gs_pos(current_mesh_pos) 
+        self.render_simulation(sid)
 
 
 if __name__ == "__main__":

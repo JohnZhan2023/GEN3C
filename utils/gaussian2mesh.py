@@ -398,7 +398,7 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
     camera_pose_dir = os.path.join(work_dir, "camera_pose")
     
     # 1. load the rgb images
-    rgb_dir = os.path.join(work_dir, "3d", "images")
+    # rgb_dir = os.path.join(work_dir, "3d", "images")
     rgb_files = sorted(glob.glob(os.path.join(rgb_dir, "*.png")))
     mask_dir = os.path.join(work_dir, "3d", "masks")
     mask_files = sorted(glob.glob(os.path.join(mask_dir, "*.png")))

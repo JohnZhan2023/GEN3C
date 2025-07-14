@@ -106,11 +106,8 @@ def main(config_path):
         scene.step()
         render_out = cam.render()
         if i % vis_frequency == 0:
-            current_mesh_pos = jam.solver.vverts_render.pos.to_numpy()
-            current_points = jam.get_particles()
-            current_mesh_pos = torch.from_numpy(current_mesh_pos).to(scene_3d.device)
-            scene_3d.update_gs_pos(current_mesh_pos)
-            scene_3d.render_simulation(i)
+            scene_3d.update(i, jam)
+
 
     scene_3d.imgs2video(fps=24)
     cam.stop_recording(save_to_filename = scene_3d.simulation_dir + '/object.mp4', fps = 90)

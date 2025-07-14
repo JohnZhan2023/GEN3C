@@ -51,18 +51,17 @@ def render_gs(cam, means, quats, scales, opacities, colors):
         packed=False,
         absgrad=False,
         sparse_grad=False,
-        sh_degree = 3,
+        sh_degree = 0,
         render_mode="RGB+ED",
         near_plane=0.2,
         far_plane=200.0,
         radius_clip=0.0,
     )
-    return render_colors
+    return render_colors, render_alphas
 
 if __name__ == "__main__":
     import sys
     sys.path.append("/viscam/projects/neural_wind_tunnel/Wonderplay2/")
-    from scene.gaussian_model_4d import GaussianModel
     from utils.Scene_3d import Scene_3d
     work_dir = "3d_result/jam"
     optimize_dir = "3d_result/jam_optimize_4d"
@@ -85,7 +84,7 @@ if __name__ == "__main__":
     all_images = []
     
     for t in range(49):
-        cam = scene.get_camera_by_id(t)
+        cam = scene.get_camera_by_id(25)
 
         print(f"渲染第 {t} 帧...")
         gaussians_dir = os.path.join(optimize_dir, "gaussians")
@@ -102,7 +101,7 @@ if __name__ == "__main__":
         scales = torch.cat([scales_back, scales], dim=0)
         opacities = torch.cat([opacities_back, opacities], dim=0)
         colors = torch.cat([colors_back, colors], dim=0)
-        render_image = render_gs(cam, means, quats, scales, opacities, colors)[..., :3]
+        render_image = render_gs(cam, means, quats, scales, opacities, colors)[0][..., :3]
         # 调整维度：从 [1, H, W, 3] 到 [H, W, 3]
         render_image = render_image.squeeze(0)  # 移除batch维度
         render_image_np = render_image.cpu().detach().numpy()

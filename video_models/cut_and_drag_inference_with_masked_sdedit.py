@@ -10,8 +10,8 @@ from icecream import ic
 from diffusers import DPMSolverMultistepScheduler
 from diffusers import AutoencoderKLCogVideoX, CogVideoXTransformer3DModel 
 from transformers import T5EncoderModel
-from cogvideox_ddim import CogVideoXDDIMScheduler
-from cogvideox_image2video_pipeline import CogVideoXImageToVideoPipeline
+from video_models.cogvideox_ddim import CogVideoXDDIMScheduler
+from video_models.cogvideox_image2video_pipeline import CogVideoXImageToVideoPipeline
 import os
 from PIL import Image
 from torch.nn.functional import interpolate as F_interpolate
