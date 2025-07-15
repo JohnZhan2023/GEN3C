@@ -6,7 +6,7 @@ python submodules/Depth-Anything/run_video.py --encoder vitl --video-path 3d_res
 python gsplat/examples/simple_trainer_2dgs.py --config examples/configs/jam.yaml
 python segment_gaussians.py --config_path examples/configs/jam.yaml
 
-python gsplat/examples/simple_trainer_2dgs_binding.py --config examples/configs/jam.yaml
+python simple_trainer_2dgs_dev.py --config examples/configs/jam.yaml
 
 python simulation.py --config examples/configs/jam.yaml
 python run_video_model_v2.py --config examples/configs/jam.yaml

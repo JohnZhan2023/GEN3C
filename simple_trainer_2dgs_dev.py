@@ -226,7 +226,7 @@ def create_splats_with_optimizers(
 
     params = [
         # name, value, lr
-        ("means", torch.nn.Parameter(points), 1.6e-4 * scene_scale),
+        ("means", torch.nn.Parameter(points), 0 * scene_scale),
         ("scales", torch.nn.Parameter(scales), 5e-3),
         ("quats", torch.nn.Parameter(quats), 1e-3),
         ("opacities", torch.nn.Parameter(opacities), 5e-2),
@@ -927,7 +927,7 @@ class Runner:
                         "splats": self.splats.state_dict(),
                         "classifier": self.classifier.state_dict(),  # 保存classifier的状态
                     },
-                    f"{self.ckpt_dir}/ckpt_{step}.pt",
+                    f"{self.ckpt_dir}/reconstruction_ckpt_{step}.pt",
                 ) 
 
             # eval the full set
