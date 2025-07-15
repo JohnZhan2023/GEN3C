@@ -75,7 +75,9 @@ class GaussianModel:
 
         # set the foreground gs using the first frame
         gs_dir = os.path.join(work_dir, "3d", "ckpts")
-        first_frame_gs = torch.load(os.path.join(gs_dir, "bingding_gsplat_ckpt_9999.pt"))['splats']
+        first_frame_gs = torch.load(os.path.join(gs_dir, "reconstruction_ckpt_9999.pt"))['splats']
+        # load the visual_redundancy_mask
+        self.visual_redundancy_mask = first_frame_gs['visual_redundancy_mask'].cuda().squeeze()
         setattr(self, f"t_xyz_{0:03d}", first_frame_gs['means'].cuda())
         setattr(self, f"t_rotation_{0:03d}", first_frame_gs['quats'].cuda())
         setattr(self, f"opacity_{0:03d}", first_frame_gs['opacities'].cuda().unsqueeze(1))
@@ -91,13 +93,15 @@ class GaussianModel:
         self.num_frames = len(physical_params_files)
 
         first_genesis_points = load_physical_params(work_dir, 0)
+        self.visual_bone_num = first_genesis_points.shape[0]
         for frame_id in range(1, len(physical_params_files)):
             # for the later frames, we only need to store the means and rotation
             genesis_points = load_physical_params(work_dir, frame_id*8)
             delta_xyz = genesis_points - first_genesis_points
             delta_xyz = delta_xyz.cuda()
             inital_gs_means = first_frame_gs['means'].cuda().clone()
-            setattr(self, f"t_xyz_{frame_id:03d}", inital_gs_means + delta_xyz)
+            inital_gs_means[:self.visual_bone_num] = inital_gs_means[:self.visual_bone_num] + delta_xyz
+            setattr(self, f"t_xyz_{frame_id:03d}", inital_gs_means)
             inital_gs_quats = first_frame_gs['quats'].cuda().clone()
             setattr(self, f"t_rotation_{frame_id:03d}", inital_gs_quats)
 
@@ -139,60 +143,66 @@ class GaussianModel:
         self._scaling_bg.requires_grad_(False)
         self._rotation_bg.requires_grad_(False)
         self._opacity_bg.requires_grad_(False)
-        # set all foreground gs to be fixed no requires_grad
+        
+        # 根据physical_bone_mask设置前景高斯点的优化策略
         for t_idx in range(frames_num):
             xyz = getattr(self, f"t_xyz_{t_idx:03d}")
-            xyz.requires_grad_(False)
-
-
-
-
-        # 为每一帧设置参数
-        for t_idx in range(frames_num):
             rotation = getattr(self, f"t_rotation_{t_idx:03d}")
+            
+            # 对于physical_bone_mask为1的点，不能优化xyz，其他参数可以优化
+            # 对于physical_bone_mask为0的点，所有参数都可以优化
+            if t_idx == 0:  # 只在第一帧设置其他参数
+                scaling = getattr(self, f"scaling_{t_idx:03d}")
+                opacity = getattr(self, f"opacity_{t_idx:03d}")
+                sh0 = getattr(self, f"sh0_{t_idx:03d}")
+                shN = getattr(self, f"shN_{t_idx:03d}")
+                
+                # 缩放参数 - 所有点都可以优化
+                optimize_params.append({
+                    "params": scaling,
+                    "lr": 5e-3,
+                    "name": f"scaling_{t_idx:03d}",
+                })
+                scaling.requires_grad_(True)
+                
+                # 不透明度参数 - 所有点都可以优化
+                optimize_params.append({
+                    "params": opacity,
+                    "lr": 5e-2,
+                    "name": f"opacity_{t_idx:03d}",
+                })
+                opacity.requires_grad_(True)
+                
+                # 球谐系数参数 - 所有点都可以优化
+                optimize_params.append({
+                    "params": sh0,
+                    "lr": 2.5e-3,
+                    "name": f"sh0_{t_idx:03d}",
+                })
+                optimize_params.append({
+                    "params": shN,
+                    "lr": 8e-3,
+                    "name": f"shN_{t_idx:03d}",
+                })
+                sh0.requires_grad_(True)
+                shN.requires_grad_(True)
+            
+            # 旋转参数 - 所有点都可以优化
             optimize_params.append({
                 "params": rotation,
-                "lr": 5e-4,
+                "lr": 1e-3,
                 "name": f"rotation_{t_idx:03d}",
             })
-            # requires_grad
             rotation.requires_grad_(True)
+            
 
-        # 缩放参数
-        t_idx = 0
-        scaling = getattr(self, f"scaling_{t_idx:03d}")
-        optimize_params.append({
-            "params": scaling,
-            "lr": 5e-4,
-            "name": f"scaling_{t_idx:03d}",
-        })
-        # requires_grad
-        scaling.requires_grad_(True)
-        # 不透明度参数
-        opacity = getattr(self, f"opacity_{t_idx:03d}")
-        optimize_params.append({
-            "params": opacity,
-            "lr": 5e-4,
-            "name": f"opacity_{t_idx:03d}",
-        })
-        # requires_grad
-        opacity.requires_grad_(True)
-        # 球谐系数参数
-        sh0 = getattr(self, f"sh0_{t_idx:03d}")
-        shN = getattr(self, f"shN_{t_idx:03d}")
-        optimize_params.append({
-            "params": sh0,
-            "lr": 5e-3,
-            "name": f"sh0_{t_idx:03d}",
-        })
-        optimize_params.append({
-            "params": shN,
-            "lr": 5e-3,
-            "name": f"shN_{t_idx:03d}",
-        })
-        # requires_grad
-        sh0.requires_grad_(True)
-        shN.requires_grad_(True)
+            # add the optimizable xyz to the optimize_params
+            optimize_params.append({
+                "params": xyz[self.visual_bone_num:],
+                "lr": 8e-3,
+                "name": f"xyz_{t_idx:03d}",
+            })
+        
         self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
 
 ###### ------------------ Getters ------------------ ######

@@ -44,18 +44,12 @@ video_config:
 
 
 optimization_config:
-  num_inference_steps: 501
+  num_inference_steps: 1001
   sdedit_strength: 0.75
-  camera_list: [0, 10, 20, 30, 40]
+  camera_list: [0]
   video_with_flow: 3d_result/jam/go_with_flow
   output_folder: 3d_result/jam_optimize_4d
 
-side_view_config:
-  camera_list: [10, 20, 30, 40]
-  sdedit_strength: 0.75
-  num_inference_steps: 50
-  guidance_scale: 7.5
-  seed: 42
 
 
 

@@ -36,6 +36,62 @@ from toolkit.imaging import process_mask_dict, save_mask_comparison
 
 warnings.filterwarnings("ignore")
 
+def overlay_mask_on_image(render_image, mask_tensor, alpha=0.3, save_path=None):
+    """
+    将mask以半透明绿色覆盖在渲染图像上
+    
+    Args:
+        render_image: torch.Tensor, shape [3, H, W] 或 [H, W, 3], 值范围 [0, 1]
+        mask_tensor: torch.Tensor, shape [H, W], 值范围 [0, 1]
+        alpha: float, 透明度，默认0.3
+        save_path: str, 保存路径，如果为None则不保存
+    
+    Returns:
+        overlay_image: numpy.ndarray, shape [H, W, 3], 值范围 [0, 255]
+    """
+    # 确保render_image是numpy格式，值范围[0, 255]
+    if isinstance(render_image, torch.Tensor):
+        if render_image.shape[0] == 3:  # [3, H, W]
+            render_image = render_image.permute(1, 2, 0)
+        render_image = render_image.detach().cpu().numpy()
+        render_image = (render_image * 255).astype(np.uint8)
+    
+    # 确保mask是numpy格式
+    if isinstance(mask_tensor, torch.Tensor):
+        mask_tensor = mask_tensor.detach().cpu().numpy()
+    
+    # 创建绿色覆盖层
+    green_overlay = np.zeros_like(render_image)
+    green_overlay[:, :, 1] = 255  # 绿色通道设为255
+    
+    # 应用mask到绿色覆盖层
+    mask_3d = np.stack([mask_tensor, mask_tensor, mask_tensor], axis=2)
+    green_overlay = green_overlay * mask_3d
+    
+    # 混合原图和绿色覆盖层
+    overlay_image = render_image.astype(np.float32) * (1 - alpha * mask_3d) + green_overlay.astype(np.float32) * alpha * mask_3d
+    overlay_image = overlay_image.astype(np.uint8)
+    
+    # 保存图像（如果指定了路径）
+    if save_path is not None:
+        cv2.imwrite(save_path, cv2.cvtColor(overlay_image, cv2.COLOR_RGB2BGR))
+    
+    return overlay_image
+
+def create_mask_overlay(render_image, mask_tensor, alpha=0.3):
+    """
+    创建mask覆盖图像但不保存文件
+    
+    Args:
+        render_image: torch.Tensor, shape [3, H, W] 或 [H, W, 3], 值范围 [0, 1]
+        mask_tensor: torch.Tensor, shape [H, W], 值范围 [0, 1]
+        alpha: float, 透明度，默认0.3
+    
+    Returns:
+        overlay_image: numpy.ndarray, shape [H, W, 3], 值范围 [0, 255]
+    """
+    return overlay_mask_on_image(render_image, mask_tensor, alpha, save_path=None)
+
 app = Flask(__name__)
 CORS(app)  # Enable CORS on the Flask app
 socketio = SocketIO(app, cors_allowed_origins="*")  # Allow all origins for SocketIO
@@ -147,7 +203,7 @@ def run(args):
     gaussians.training_4d_setup(T)
 
     for iter_idx in tqdm(range(optimize_iterations)):
-        if iter_idx % 500 == 0:
+        if iter_idx % 100 == 0:
             for i, camera_id in enumerate(args.camera_list):
                 render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=i)
 
@@ -173,15 +229,26 @@ def run(args):
                 render_alpha = render_alpha.squeeze() # [H, W]
                 mask_np = masks_dicts[i].get(tid)
                 mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
+                
+                # 可视化mask覆盖效果（可选，用于调试）
+                if iter_idx % 500 == 0 and iter_idx != 0:  # 每100次迭代保存一次可视化
+                    overlay_image = overlay_mask_on_image(
+                        render_image, 
+                        mask_tensor, 
+                        alpha=0.4,
+                        save_path=os.path.join(output_dir, f"overlay_cam{i}_frame{tid}_iter{iter_idx}.png")
+                    )
+                # 每100次迭代保存一次可视化
+                if iter_idx % 100 == 0:
+                    overlay_image = overlay_mask_on_image(
+                        render_image, 
+                        mask_tensor, 
+                        alpha=0.4,
+                        save_path=os.path.join(output_dir, f"overlay_cam{i}_frame{tid}_iter{iter_idx}.png")
+                    )
                 # import ipdb; ipdb.set_trace()
                 alpha_with_mask = render_alpha * (1-mask_tensor)
-                opacity_outside = alpha_with_mask.sum() *10
-                # save the alpha
-                # alpha_uint8 = (render_alpha.detach().cpu().numpy() * 255).astype(np.uint8)
-                # alpha_uint8_with_mask = (alpha_with_mask.detach().cpu().numpy() * 255).astype(np.uint8)
-                # imageio.imsave(os.path.join(output_dir, f"alpha_{iter_idx:04d}_{tid:04d}.png"), alpha_uint8)
-                # imageio.imsave(os.path.join(output_dir, f"alpha_with_mask_{iter_idx:04d}_{tid:04d}.png"), alpha_uint8_with_mask)
-                # exit()
+                opacity_outside = alpha_with_mask.mean()
 
 
                 l1_loss_val = l1_loss(render_image, gt_image)
