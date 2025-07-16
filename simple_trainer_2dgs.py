@@ -100,7 +100,7 @@ class Config:
     far_plane: float = 200
 
     # GSs with opacity below this value will be pruned
-    prune_opa: float = 0.05
+    prune_opa: float = 0.12
     # GSs with image plane gradient above this value will be split/duplicated
     grow_grad2d: float = 0.0002
     # GSs with scale below this value will be duplicated. Above will be split
@@ -138,7 +138,7 @@ class Config:
     # Regularization for camera optimization as weight decay
     pose_opt_reg: float = 1e-6
     # Add noise to camera extrinsics. This is only to test the camera pose optimization.
-    pose_noise: float = 0.0
+    pose_noise: float = 1e-3
 
     # Enable appearance optimization. (experimental)
     app_opt: bool = False
@@ -153,6 +153,7 @@ class Config:
     depth_loss: bool = False
     # Weight for depth loss
     depth_lambda: float = 1e-2
+    depth_end_iter: int = 6000
 
     # Enable normal consistency loss. (Currently for 2DGS only)
     normal_loss: bool = False
@@ -220,7 +221,7 @@ def create_splats_with_optimizers(
     scales = torch.log(dist_avg * init_scale).unsqueeze(-1).repeat(1, 3)  # [N, 3]
     quats = torch.rand((N, 4))  # [N, 4]
     opacities = torch.logit(torch.full((N,), init_opacity))  # [N,]
-    objects_dc = torch.randn((N, 16)) * 0.01
+    objects_dc = torch.randn((N, 2)) * 0.01
 
     params = [
         # name, value, lr
@@ -228,7 +229,7 @@ def create_splats_with_optimizers(
         ("scales", torch.nn.Parameter(scales), 5e-3),
         ("quats", torch.nn.Parameter(quats), 1e-3),
         ("opacities", torch.nn.Parameter(opacities), 5e-2),
-        ("objects_dc", torch.nn.Parameter(objects_dc), 1e-3),
+        ("objects_dc", torch.nn.Parameter(objects_dc), 1e-2),
     ]
 
     if feature_dim is None:
@@ -249,7 +250,6 @@ def create_splats_with_optimizers(
     # https://www.cs.princeton.edu/~smalladi/blog/2024/01/22/SDEs-ScalingRules/
     # Note that this would not make the training exactly equivalent, see
     # https://arxiv.org/pdf/2402.18824v1
-    classifier = torch.nn.Conv2d(16, 2, kernel_size=1).to(device)
     optimizers = {
         name: (torch.optim.SparseAdam if sparse_grad else torch.optim.Adam)(
             [{"params": splats[name], "lr": lr * math.sqrt(batch_size)}],
@@ -258,7 +258,7 @@ def create_splats_with_optimizers(
         )
         for name, _, lr in params
     }
-    return splats, optimizers, classifier
+    return splats, optimizers
 
 
 class Runner:
@@ -320,14 +320,24 @@ class Runner:
         work_dir = "/".join(work_list)
         cam_pose = os.path.join(work_dir, "camera_pose")
 
-        # 修复索引匹配问题：使用正确的相机ID
-        for i in range(len(self.trainset)):
-            # 获取第i张图像对应的相机ID
-            camera_id = self.parser.camera_ids[i]
-            # 使用正确的相机ID获取内参
-            K = self.parser.Ks_dict[camera_id]
-            camtoworld = self.parser.camtoworlds[i]
+        images_order = self.parser.image_names
+        unordered_camtoworlds = self.parser.camtoworlds
+        assert len(self.parser.Ks_dict) == 1
+        K = self.parser.Ks_dict[1]
+        for i in range(len(unordered_camtoworlds)):
+            # get the index from images_order
+            idx = images_order.index(f"{i}.png")
+            camtoworld = unordered_camtoworlds[idx]
             save_camera_params(K, camtoworld, img_id=i, save_dir=cam_pose)
+
+        # # 修复索引匹配问题：使用正确的相机ID
+        # for i in range(len(self.trainset)):
+        #     # 获取第i张图像对应的相机ID
+        #     camera_id = self.parser.camera_ids[i]
+        #     # 使用正确的相机ID获取内参
+        #     K = self.parser.Ks_dict[camera_id]
+        #     camtoworld = self.parser.camtoworlds[i]
+        #     save_camera_params(K, camtoworld, img_id=i, save_dir=cam_pose)
         
         # 保存场景尺度信息
         scene_info = {
@@ -345,7 +355,7 @@ class Runner:
 
         # Model
         feature_dim = 32 if cfg.app_opt else None
-        self.splats, splat_optimizers, self.classifier = create_splats_with_optimizers(
+        self.splats, splat_optimizers = create_splats_with_optimizers(
             self.parser,
             init_type=cfg.init_type,
             init_num_pts=cfg.init_num_pts,
@@ -364,12 +374,7 @@ class Runner:
 
         # 分离优化器
         self.optimizers = splat_optimizers
-        self.classifier_optimizer = torch.optim.Adam(
-            self.classifier.parameters(),
-            lr=1e-3 * math.sqrt(cfg.batch_size),
-            eps=1e-15 / math.sqrt(cfg.batch_size),
-            betas=(1 - cfg.batch_size * (1 - 0.9), 1 - cfg.batch_size * (1 - 0.999)),
-        )
+
 
         if self.model_type == "2dgs":
             key_for_gradient = "gradient_2dgs"
@@ -460,11 +465,9 @@ class Runner:
         quats = self.splats["quats"]  # [N, 4]
         scales = torch.exp(self.splats["scales"])  # [N, 3]
         opacities = torch.sigmoid(self.splats["opacities"])  # [N,]
-        objects_dc = self.splats["objects_dc"]  # [N, 16]
+        objects_dc = self.splats["objects_dc"]  # [N, 4]
         # 使用线性层将16维特征映射到2维(前景/背景)
-        objects_dc = objects_dc.view(-1, 16)  # [N, 16]
-        objects_dc = self.classifier(objects_dc.unsqueeze(-1).unsqueeze(-1)).squeeze(-1).squeeze(-1)  # [N, 2]
-        # 应用softmax得到概率
+        objects_dc = objects_dc.view(-1, 2)  # [N, 4]
         objects_dc_cls = torch.softmax(objects_dc, dim=-1)  # [N, 2]
         # 获取分类结果(0表示背景,1表示前景)
         classification = objects_dc_cls.argmax(dim=-1)  # [N]
@@ -751,21 +754,8 @@ class Runner:
             )
             loss = l1loss * (1.0 - cfg.ssim_lambda) + ssimloss * cfg.ssim_lambda + cls_loss * 0.1
 
-            # # 添加mask regularization loss
-            if masks is not None and not SEG_FLAG:
-                mask_reg_loss = self.compute_mask_regularization_loss(
-                    camtoworlds=camtoworlds,
-                    Ks=Ks,
-                    masks=masks,
-                    height=height,
-                    width=width
-                )
-                if "background" in cfg.data_dir:
-                    loss = loss + mask_reg_loss * 0.02
-                else:
-                    loss = loss + mask_reg_loss * 0.1
 
-            if cfg.depth_loss:
+            if cfg.depth_loss and step < cfg.depth_end_iter:
                 # depths和depths_gt已经是对齐的深度图 [1, H, W, 1]
                 depths = depths.squeeze(-1)  # [1, H, W]
                 depths_gt = depths_gt.squeeze(-1)  # [1, H, W]
@@ -892,10 +882,6 @@ class Runner:
             for optimizer in self.app_optimizers:
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
-            # 更新classifier
-            if SEG_FLAG:
-                self.classifier_optimizer.step()
-                self.classifier_optimizer.zero_grad(set_to_none=True)
             for scheduler in schedulers:
                 scheduler.step()
 
@@ -914,7 +900,6 @@ class Runner:
                     {
                         "step": step,
                         "splats": self.splats.state_dict(),
-                        "classifier": self.classifier.state_dict(),  # 保存classifier的状态
                     },
                     f"{self.ckpt_dir}/ckpt_{step}.pt",
                 ) 
@@ -971,9 +956,6 @@ class Runner:
                 # Update the scene.
                 self.viewer.update(step, num_train_rays_per_step)
                 # 在最后一步，删除所有背景高斯点
-            if step == cfg.max_steps - 1 and SEG_FLAG:
-                # save the classifier
-                torch.save(self.classifier.state_dict(), f"{self.ckpt_dir}/classifier.pt")
 
 
     def check_points_in_mask(self, means: torch.Tensor, camtoworlds: torch.Tensor, Ks: torch.Tensor, masks: torch.Tensor, height: int, width: int) -> torch.Tensor:
@@ -1040,40 +1022,6 @@ class Runner:
         
         return points_in_mask
 
-    def compute_mask_regularization_loss(self, camtoworlds: torch.Tensor, Ks: torch.Tensor, masks: torch.Tensor, height: int, width: int) -> torch.Tensor:
-        """计算mask外高斯球的regularization loss"""
-        means = self.splats["means"]  # [N, 3]
-        scales = torch.exp(self.splats["scales"])  # [N, 3]
-        opacities = torch.sigmoid(self.splats["opacities"])  # [N,]
-        
-        # 检查哪些点在mask外
-        points_inside = self.check_points_in_mask(means, camtoworlds, Ks, masks, height, width)  # [N]
-        points_outside = ~points_inside  # [N]
-        
-        if not points_outside.any():
-            return torch.tensor(0.0, device=self.device)
-            
-        # 对mask外的高斯球施加惩罚
-        scale_loss = scales[points_outside].mean()  # 使用[N]的布尔索引
-        opacity_loss = opacities[points_outside].mean()
-        position_loss = torch.abs(means[points_outside]).mean()
-        
-        # 组合loss
-        reg_loss = (scale_loss + opacity_loss + position_loss) * 0.1
-        
-        return reg_loss
-
-    def reduce_outside_mask_opacity(self, camtoworlds: torch.Tensor, Ks: torch.Tensor, masks: torch.Tensor, height: int, width: int):
-        """降低mask外高斯球的opacity"""
-        with torch.no_grad():
-            means = self.splats["means"]  # [N, 3]
-            points_inside = self.check_points_in_mask(means, camtoworlds, Ks, masks, height, width)
-            points_outside = ~points_inside
-            
-            if points_outside.any():
-                # 将mask外的高斯球的opacity降低到0.01
-                target_opacity = torch.logit(torch.tensor(0.01, device=self.device))
-                self.splats["opacities"][points_outside] = target_opacity
 
     @torch.no_grad()
     def eval(self, step: int):
@@ -1213,7 +1161,17 @@ class Runner:
         cfg = self.cfg
         device = self.device
 
-        camtoworlds = self.parser.camtoworlds[5:-5]
+        images_order = self.parser.image_names
+        
+
+        unordered_camtoworlds = self.parser.camtoworlds
+        camtoworlds = []
+        for i in range(len(unordered_camtoworlds)):
+            # get the index from images_order
+            idx = images_order.index(f"{i}.png")
+            camtoworlds.append(unordered_camtoworlds[idx])
+        camtoworlds = np.stack(camtoworlds, axis=0)
+        
         camtoworlds = generate_interpolated_path(camtoworlds, 1)  # [N, 3, 4]
         camtoworlds = np.concatenate(
             [
@@ -1249,7 +1207,7 @@ class Runner:
 
             # write images
             canvas = torch.cat(
-                [colors, depths.repeat(1, 1, 3)], dim=0 if width > height else 1
+                [colors], dim=0 if width > height else 1
             )
             canvas = (canvas.cpu().numpy() * 255).astype(np.uint8)
             canvas_all.append(canvas)
@@ -1257,7 +1215,7 @@ class Runner:
         # save to video
         video_dir = f"{cfg.result_dir}/videos"
         os.makedirs(video_dir, exist_ok=True)
-        writer = imageio.get_writer(f"{video_dir}/traj_{step}.mp4", fps=30)
+        writer = imageio.get_writer(f"{video_dir}/traj_{step}.mp4", fps=12)
         for canvas in canvas_all:
             writer.append_data(canvas)
         writer.close()
@@ -1366,8 +1324,6 @@ def main(cfg: Config):
         ckpt = torch.load(cfg.ckpt, map_location=runner.device)
         for k in runner.splats.keys():
             runner.splats[k].data = ckpt["splats"][k]
-        if "classifier" in ckpt:
-            runner.classifier.load_state_dict(ckpt["classifier"])
         runner.eval(step=ckpt["step"])
         runner.render_traj(step=ckpt["step"])
     else:

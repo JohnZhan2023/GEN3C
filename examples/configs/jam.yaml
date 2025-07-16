@@ -13,6 +13,13 @@ svc_config:
   chunk_strategy: interp
   tilt_angle: 30.0
 
+gen3c_config:
+  center_depth: 2.0
+  center_depth_y: 0.01
+  x_radius: 0.2
+  y_radius: 0.02
+  z_radius: 0.03
+
 vggt_config:
   image_dir: "3d_result/jam/img2trajvid_s-prob/jam/samples-rgb"
   scene_dir: "3d_result/jam/3d"

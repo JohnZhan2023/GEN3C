@@ -1,0 +1,54 @@
+scene_name: jam_2
+work_dir: "3d_result/jam_2"
+data_path: "examples/imgs/jam_2"
+prompt: "Jam spreading on the table"
+seed: 23
+
+
+gen3c_config:
+  center_depth: 1.2
+  center_depth_y: 0.01
+  x_radius: 1.2
+  y_radius: 0.08
+  z_radius: 0.02
+
+vggt_config:
+  image_dir: "3d_result/jam_2/img2trajvid_s-prob/jam_2/samples-rgb"
+  scene_dir: "3d_result/jam_2/3d"
+
+
+segment_config:
+  video_path: "3d_result/jam_2/jam_2.mp4"
+
+simulator_config:
+  min_bound: [-0.600, -0.388, -0.288]
+  max_bound: [0.448, 0.561, 0.394]
+  dt: 8e-4
+  substeps: 10
+  particle_size: 0.01
+  grid_density: 32
+  material:
+    type: "MPM"
+    E: 5e4
+    nu: 0.45
+    rho: 1000.0
+    viscous: True
+    mu: 20000.0
+
+  camera_list: [0, 10, 20, 30, 40]
+
+video_config:
+  sdedit_strengths: [0.65, 0.75, 0.85]
+  output_folder: "3d_result/jam_2/go_with_flow"
+
+
+optimization_config:
+  num_inference_steps: 1001
+  sdedit_strength: 0.75
+  camera_list: [0]
+  video_with_flow: 3d_result/jam_2/go_with_flow
+  output_folder: 3d_result/jam_2_optimize_4d
+
+
+
+

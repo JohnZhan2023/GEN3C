@@ -30,7 +30,7 @@ colmap feature_extractor \
     --database_path "$DATABASE_PATH" \
     --image_path "$OUTPUT_IMAGES_DIR" \
     --ImageReader.single_camera 1 \
-    --ImageReader.camera_model SIMPLE_RADIAL \
+    --ImageReader.camera_model PINHOLE \
     --SiftExtraction.use_gpu 0 \
     --SiftExtraction.max_image_size 2400 \
     --SiftExtraction.max_num_features 8192 \
@@ -82,4 +82,3 @@ if [ "$points" -lt 3000 ]; then
     echo "   2. 确认图像有足够重叠"
     echo "   3. 考虑使用其他重建方法"
 fi
-
