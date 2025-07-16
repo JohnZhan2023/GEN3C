@@ -6,6 +6,7 @@ import yaml
 from dataclasses import dataclass, field, asdict
 from typing import Dict, List, Literal, Optional, Tuple, Union
 from pathlib import Path
+import cv2
 import sys
 sys.path.append("gsplat/examples")
 # 去掉当前目录
@@ -38,7 +39,6 @@ from gsplat_viewer_2dgs import GsplatViewer, GsplatRenderTabState
 from gsplat.rendering import rasterization_2dgs, rasterization_2dgs_inria_wrapper
 from gsplat.strategy import DefaultStrategy
 from nerfview import CameraState, RenderTabState, apply_float_colormap
-
 
 SEG_FLAG = True
 
@@ -728,6 +728,8 @@ class Runner:
             )
             
             masks = data["mask"].to(device) if "mask" in data else None
+            
+
             if SEG_FLAG:
                 gt_classification = self.check_points_in_mask(self.splats["means"], camtoworlds, Ks, masks, height, width).long()
                 cls_loss = F.cross_entropy(objects_dc_cls, gt_classification)
@@ -736,7 +738,7 @@ class Runner:
                 neighbor_loss = self.loss_cls_3d(
                     predictions=objects_dc_cls,  # 使用softmax后的预测
                     k=5,  # 考虑5个最近邻
-                    lambda_val=0.5,  # 权重可以调整
+                    lambda_val=1.0,  # 权重可以调整
                     max_points=100000,
                     sample_size=500
                 )
@@ -746,6 +748,19 @@ class Runner:
                 if masks is not None:
                     pixels = pixels * masks[..., None]
                     colors = colors * masks[..., None]
+
+                    # 膨胀mask
+                    masks_dilate = masks.float().unsqueeze(1)
+                    masks_dilate = F.max_pool2d(masks_dilate, kernel_size=9, stride=1, padding=1)
+                    masks_dilate = (masks_dilate > 0).squeeze(1)  # [B, H, W]
+
+                    # 计算mask外区域
+                    outside_mask = ~masks_dilate.bool()  # [B, H, W]
+                    outside_alphas = alphas.squeeze(-1) * outside_mask  # [1, H, W]
+                    alpha_loss = outside_alphas.mean()  # 增大权重以强制mask外区域为透明
+                    cls_loss = cls_loss + alpha_loss
+                    
+        
 
             # loss
             l1loss = F.l1_loss(colors, pixels)
@@ -813,7 +828,7 @@ class Runner:
             loss.backward()
             desc = f"loss={loss.item():.3f}| " f"sh degree={sh_degree_to_use}| "
             if masks is not None and not SEG_FLAG:
-                desc += f"mask_reg={mask_reg_loss.item():.6f}| "
+                desc += f"alpha_loss={alpha_loss.item():.6f}| "
             if cfg.depth_loss:
                 desc += f"depth loss={depthloss.item():.6f}| "
             if cfg.dist_loss:
@@ -1070,6 +1085,31 @@ class Runner:
 
             # write images
             canvas = torch.cat([pixels, colors], dim=2).squeeze(0).cpu().numpy()
+
+            # === 新增：mask区域叠加透明绿色 ===
+            if "mask" in data:
+                mask = data["mask"].squeeze(0).cpu().numpy()  # [H, W]
+                if mask.ndim == 3:
+                    mask = mask[..., 0]
+                # 保存mask为单独图片
+                import imageio
+                green = np.zeros_like(canvas)
+                green[..., 1] = 1.0  # G通道
+                alpha = 0.3  # 透明度
+                mask_bool = (mask > 0)
+                # 只对右半边（渲染结果）叠加绿色
+                h, w = mask.shape
+                w_half = canvas.shape[1] // 2
+                # 只对渲染部分叠加
+                render_part = canvas[:, w_half:, :]
+                green_part = green[:, w_half:, :]
+                mask_part = mask_bool
+                render_part[mask_part] = (
+                    (1 - alpha) * render_part[mask_part] + alpha * green_part[mask_part]
+                )
+                canvas[:, w_half:, :] = render_part
+            # === 结束 ===
+
             imageio.imwrite(
                 f"{self.render_dir}/val_{i:04d}.png", (canvas * 255).astype(np.uint8)
             )

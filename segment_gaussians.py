@@ -236,34 +236,15 @@ def generate_video_from_images(image_dir, video_path, fps=30):
     
     print(f"RGB视频已保存到: {video_path}")
 
-def load_model_and_classifier(ckpt_path):
-    """加载训练好的模型和分类器"""
-    gs_path = os.path.join(ckpt_path, "ckpt_9999.pt")
-    classifier_path = os.path.join(ckpt_path, "classifier.pt")
-    gs_ckpt = torch.load(gs_path, map_location='cuda')
-    classifier_ckpt = torch.load(classifier_path, map_location='cuda')
 
-    # 创建分类器
-    classifier = torch.nn.Conv2d(16, 2, kernel_size=1).cuda()
-    classifier.load_state_dict(classifier_ckpt)
-    classifier.eval()
-    
-    # 获取高斯点参数
-    splats = {}
-    for k, v in gs_ckpt['splats'].items():
-        splats[k] = v.cuda()
-    
-    return splats, classifier
-
-def segment_gaussians(splats, classifier):
+def segment_gaussians(splats):
     """对高斯点进行分割"""
     with torch.no_grad():
         # 获取object_dc特征
         objects_dc = splats['objects_dc']  # [N, 16]
         
         # 使用分类器进行预测
-        objects_dc = objects_dc.view(-1, 16)
-        objects_dc = classifier(objects_dc.unsqueeze(-1).unsqueeze(-1)).squeeze(-1).squeeze(-1)  # [N, 2]
+        objects_dc = objects_dc.view(-1, 2)
         objects_dc_cls = torch.softmax(objects_dc, dim=-1)  # [N, 2]
         classification = objects_dc_cls.argmax(dim=-1)  # [N]
         
@@ -309,13 +290,13 @@ def main():
     masks_folder = os.path.join(save_dir, "3d/masks")  # 添加masks文件夹路径
     scene_info_path = os.path.join(save_dir, "scene_info.json")  # 添加场景信息文件路径
     
-    # 加载模型和分类器
-    print("正在加载模型和分类器...")
-    splats, classifier = load_model_and_classifier(ckpt_folder)
+    # 加载模型
+    print("正在加载模型...")
+    splats = torch.load(os.path.join(ckpt_folder, "ckpt_9999.pt"))["splats"]
     
     # 进行分割
     print("正在进行分割...")
-    foreground_splats, background_splats = segment_gaussians(splats, classifier)
+    foreground_splats, background_splats = segment_gaussians(splats)
     
     # 保存分割结果
     print("正在保存分割结果...")
