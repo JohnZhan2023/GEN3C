@@ -11,19 +11,21 @@ OUTPUT_DIR_3D="${OUTPUT_DIR}/3d"
 DATABASE_PATH="${OUTPUT_DIR_3D}/database.db"
 SPARSE_DIR="${OUTPUT_DIR_3D}/sparse"
 OUTPUT_IMAGES_DIR="${OUTPUT_DIR_3D}/images"
+FPS=24
 
 export QT_QPA_PLATFORM=offscreen
 
 echo "🔍 开始Sequential COLMAP处理（适合视频序列）..."
 
 # 清理之前的结果
-mkdir -p "$OUTPUT_DIR_3D" "$SPARSE_DIR" "$OUTPUT_IMAGES_DIR"
-cp -r "$IMAGES_DIR"/* "$OUTPUT_IMAGES_DIR"/
+mkdir -p "$OUTPUT_DIR_3D" "$SPARSE_DIR" "$OUTPUT_IMAGES_DIR" "$OUTPUT_DIR/images"
 
-# 创建factor符号链接
-for factor in 2 4 8; do
-    ln -sf "images" "${OUTPUT_DIR}/images_${factor}"
-done
+ffmpeg -i "$IMAGES_DIR" \
+    -vf "fps=$FPS" \
+    -q:v 2 \
+    -frame_pts 1 \
+    "$OUTPUT_DIR/images/%d.jpg" \
+    -y
 
 echo "🔧 步骤 1/4: 特征提取（宽松参数）..."
 colmap feature_extractor \

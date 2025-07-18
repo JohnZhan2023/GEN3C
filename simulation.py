@@ -77,8 +77,9 @@ def main(config_path):
             rho = rho,
             viscous = viscous,
             mu = mu,
+            sampler = "pbs",
         ),
-        morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, -lowest_point_z-0.05), euler = (0, 0, 0))
+        morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, 0.2), euler = (0, 0, 0))
     )
 
     plane = scene.add_entity(gs.morphs.Plane(
@@ -88,9 +89,9 @@ def main(config_path):
 
     cam = scene.add_camera(
         res    = (576, 576),
-        pos    = (1.5, 0.0, 0.0),
+        pos    = (1.5, 1.0, 0.5),
         lookat = (0, 0, 0.0),
-        fov    = 30,
+        fov    = 60,
         GUI    = False
     )
 
@@ -102,7 +103,10 @@ def main(config_path):
     start_mesh_pos = jam.solver.vverts_render.pos.to_numpy()
     scene_3d.init_mesh_pos(start_mesh_pos)
 
-    for i in range(392):
+
+    T = config['simulator_config']['T']
+
+    for i in range(T):
         scene.step()
         render_out = cam.render()
         if i % vis_frequency == 0:

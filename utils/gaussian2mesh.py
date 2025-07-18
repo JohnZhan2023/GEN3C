@@ -7,6 +7,7 @@ import os
 from scipy.spatial import ConvexHull
 import imageio
 import cv2
+import json
 # from oriented_pbd.diff_simulator_v3 import PRESET_Z_VALUE, gs_to_pt3d, pt3d_to_gs
 PRESET_Z_VALUE = 0.0 # 10.0
 
@@ -358,6 +359,13 @@ def rgbd_to_mesh(rgb_images, depth_images, poses, intrinsics,
     mesh.export(mesh_path)
     print(f"Mesh已保存到: {mesh_path}")
     
+    # Mesh后处理：去除非主体、接地补全
+    mesh = postprocess_mesh_connect_and_ground(mesh)
+    # 保存处理后的mesh
+    mesh_path = os.path.join(output_dir, "mesh_postprocessed.obj")
+    mesh.export(mesh_path)
+    print(f"后处理Mesh已保存到: {mesh_path}")
+    pass
     return mesh
 
 
@@ -393,7 +401,7 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
     os.makedirs(output_dir, exist_ok=True)
     
     # 构建路径
-    rgb_dir = os.path.join(work_dir, "rgbd", "rgb")
+    rgb_dir = os.path.join(work_dir, "rgbd", "masked_rgb")
     depth_dir = os.path.join(work_dir, "rgbd", "depth")
     camera_pose_dir = os.path.join(work_dir, "camera_pose")
     
@@ -405,15 +413,7 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
     rgb_images = []
     for i, rgb_file in enumerate(rgb_files):
         rgb = imageio.imread(rgb_file)
-        mask = imageio.imread(mask_files[i])
-        # apply the mask - expand mask to 3 channels if needed
-        if mask.ndim == 2:
-            mask = np.expand_dims(mask, axis=-1)  # (H, W) -> (H, W, 1)
-        if mask.shape[-1] == 1 and rgb.shape[-1] == 3:
-            mask = np.repeat(mask, 3, axis=-1)  # (H, W, 1) -> (H, W, 3)
-        # normalize mask to 0-1 range
-        mask = mask.astype(np.float32) / 255.0
-        rgb_images.append(rgb * mask)
+        rgb_images.append(rgb)
 
     # 加载深度图像
     depth_images = []
@@ -423,28 +423,12 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
             raise ValueError(f"深度文件不存在: {depth_file}")
         depth = np.load(depth_file)
         depth_images.append(depth)
-
-
-    # # turn to np
-    # depth_images = np.array(depth_images)
-    # # 计算得到均值和标准差
-    # depth_mean = np.mean(depth_images)
-    # depth_std = np.std(depth_images)
-    # print("the mean and std of depth_images is: ", depth_mean, depth_std)
+    
+    camera_path = os.path.join(work_dir, "3d", "camera_paths", "default.json")
+    from toolkit.camera import load_cameras_from_path
+    poses, intrinsics = load_cameras_from_path(camera_path)
 
     
-    # 加载相机位姿和内参
-    poses = []
-    intrinsics = []
-    for i in range(len(rgb_files)):
-        pose_file = os.path.join(camera_pose_dir, f"camera_{i:04d}.npz")
-        
-        pose_data = np.load(pose_file)
-        K = pose_data['K']  # 相机内参矩阵 [3, 3]
-        camtoworld = pose_data['camtoworld']  # 相机外参矩阵 [4, 4]
-        
-        poses.append(camtoworld)
-        intrinsics.append(K)
     mesh = rgbd_to_mesh(
         rgb_images=rgb_images,
         depth_images=depth_images,
@@ -457,11 +441,7 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
         output_dir=output_dir
     )
     
-    aligned_mesh, R = align_mesh_zy_line_to_horizontal_xonly(mesh)
-    
-    # aligned_mesh = mesh
-    aligned_mesh.export(os.path.join(output_dir, "aligned_mesh.obj"))
-    return mesh, aligned_mesh
+    return mesh, mesh
 
 def find_mesh_bottom_surface(mesh, percentile=10, min_support_ratio=0.001):
     """
@@ -854,24 +834,107 @@ if __name__ == "__main__":
     
     # 基础TSDF重建
     print("正在进行基础TSDF重建...")
-    tsdf_mesh, aligned_mesh = tsdf_reconstruction_from_saved_data(
+    tsdf_mesh, closed_mesh = tsdf_reconstruction_from_saved_data(
         work_dir=work_dir,
         output_dir=os.path.join(output_dir, "tsdf_basic")
     )
     print(f"基础TSDF重建完成: {len(tsdf_mesh.vertices)} 个顶点, {len(tsdf_mesh.faces)} 个面")
-    print(f"对齐后的mesh: {len(aligned_mesh.vertices)} 个顶点, {len(aligned_mesh.faces)} 个面")
-    
-    # # 高级TSDF重建
-    # print("正在进行高级TSDF重建...")
-    # tsdf_mesh_advanced = tsdf_reconstruction_with_custom_params(
-    #     work_dir=work_dir,
-    #     output_dir=os.path.join(output_dir, "tsdf_advanced"),
-    #     voxel_length=0.02,  # 更精细的体素
-    #     sdf_trunc_factor=5.0,  # 更大的截断范围
-    #     depth_trunc=10.0,  # 更大的深度截断
-    #     smooth_mesh=True,  # 平滑mesh
-    #     decimate_mesh=True,  # 简化mesh
-    #     target_faces=5000  # 目标面数
-    # )
-    # print(f"高级TSDF重建完成: {len(tsdf_mesh_advanced.vertices)} 个顶点, {len(tsdf_mesh_advanced.faces)} 个面")
+    print(f"补洞后的mesh: {len(closed_mesh.vertices)} 个顶点, {len(closed_mesh.faces)} 个面")
+
+
+# ===================== Mesh后处理：去除非主体、接地补全 =====================
+
+# ===================== x正方向条带布面覆盖 =====================
+def cover_mesh_with_cloth_x_positive_strip(mesh, offset=0.01, y_samples=100):
+    """
+    沿y轴采样，在x正方向找到x+z最大和x-z最大的点，生成布面覆盖x正侧。
+    Args:
+        mesh: trimesh.Trimesh对象
+        offset: 布面与mesh的x最大值的间隔
+        y_samples: y轴采样点数
+    Returns:
+        trimesh.Trimesh: 合并后的mesh
+    """
+    import numpy as np
+    import trimesh
+
+    x_max = mesh.vertices[:, 0].max()
+    eps = 0.3 * (x_max - mesh.vertices[:, 0].min())
+    mask = mesh.vertices[:, 0] > x_max - eps
+    yz_points = mesh.vertices[mask][:, 1:3]
+    xz_points = mesh.vertices[mask][:, [0,2]]
+    print(f'x正方向点数: {len(yz_points)}')
+    if len(yz_points) < 2:
+        print("x正方向点太少，无法生成布面")
+        return mesh
+
+    y_min, y_max = yz_points[:, 0].min(), yz_points[:, 0].max()
+    y_grid = np.linspace(y_min, y_max, y_samples)
+    upper_points = []
+    lower_points = []
+
+    for y in y_grid:
+        idx = np.abs(yz_points[:, 0] - y) < (y_max - y_min) / y_samples * 5.0
+        candidates = yz_points[idx]
+        candidates_xz = xz_points[idx]
+        print(f'y={y:.4f}, 候选点数={len(candidates)}')
+        if len(candidates) < 2:
+            continue
+        xz_sum = candidates_xz[:, 0] + candidates_xz[:, 1]
+        xz_diff = candidates_xz[:, 0] - candidates_xz[:, 1]
+        upper_idx = np.argmax(xz_sum)
+        lower_idx = np.argmax(xz_diff)
+        upper_points.append(candidates[upper_idx])
+        lower_points.append(candidates[lower_idx])
+
+    print(f'有效采样y数: {len(upper_points)}')
+    if len(upper_points) < 2 or len(lower_points) < 2:
+        print("有效布面点太少，无法生成布面")
+        return mesh
+
+    upper_points = np.array(upper_points)
+    lower_points = np.array(lower_points)
+
+    cloth_vertices = np.vstack([
+        np.column_stack([np.full(len(upper_points), x_max + offset), upper_points]),
+        np.column_stack([np.full(len(lower_points), x_max + offset), lower_points])
+    ])
+    n = len(upper_points)
+    faces = []
+    for i in range(n - 1):
+        a, b = i, i + 1
+        c, d = n + i, n + i + 1
+        faces.append([a, b, d])
+        faces.append([a, d, c])
+    faces = np.array(faces)
+
+    print(f"布面顶点数: {cloth_vertices.shape[0]}, 三角面数: {faces.shape[0]}")
+    cloth_mesh = trimesh.Trimesh(vertices=cloth_vertices, faces=faces, process=False)
+    mesh_covered = trimesh.util.concatenate([mesh, cloth_mesh])
+    print("已在x正方向用条带布面覆盖")
+    return mesh_covered
+
+# ===================== 修改postprocess_mesh_connect_and_ground，调用条带布面覆盖 =====================
+def postprocess_mesh_connect_and_ground(mesh):
+    """
+    对mesh进行后处理：
+    1. 保留最大连通分量（主体）
+    2. x正方向条带布面覆盖
+    Args:
+        mesh: trimesh.Trimesh对象
+    Returns:
+        trimesh.Trimesh: 处理后的mesh
+    """
+    import trimesh
+
+    # 1. 保留最大连通分量
+    components = mesh.split(only_watertight=False)
+    if len(components) > 1:
+        mesh = max(components, key=lambda m: len(m.vertices))
+        print(f"已保留最大连通分量: {len(mesh.vertices)} 顶点")
+
+    # 2. x正方向条带布面覆盖
+    mesh_combined = cover_mesh_with_cloth_x_positive_strip(mesh)
+
+    return mesh_combined
 

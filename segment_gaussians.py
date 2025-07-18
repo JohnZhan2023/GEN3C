@@ -8,8 +8,12 @@ import imageio
 from tqdm import tqdm
 import yaml
 from gsplat.rendering import rasterization_2dgs
+from sam2.build_sam import build_sam2_video_predictor
+from seg_video import load_video, generate_masks, save_results
+import cv2
 
-def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, masks_folder=None, output_dir="img_and_depth", scene_info_path=None):
+
+def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, masks_folder=None, output_dir="img_and_depth", scene_info_path=None, args=None):
     """
     从前景高斯点生成绕着物体一圈的RGB-D图像，并应用mask
     
@@ -27,6 +31,8 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
     os.makedirs(output_dir, exist_ok=True)
     os.makedirs(os.path.join(output_dir, "rgb"), exist_ok=True)
     os.makedirs(os.path.join(output_dir, "depth"), exist_ok=True)
+    os.makedirs(os.path.join(output_dir, "masked_rgb"), exist_ok=True)
+    os.makedirs(os.path.join(output_dir, "masked_depth_img"), exist_ok=True)
     
     # 加载场景尺度信息和相机ID信息
     scene_scale = 1.0
@@ -36,72 +42,39 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
             scene_info = json.load(f)
         scene_scale = scene_info.get('final_scale', 1.0)
         camera_ids = scene_info.get('camera_ids', [])
-        print(f"Loaded scene scale: {scene_scale}")
-        print(f"Loaded camera IDs: {camera_ids}")
     else:
         print("Warning: No scene info file found, using default scale 1.0")
     
     # 加载相机位姿和内参
-    poses = []
-    intrinsics = []
-    num_views = len(os.listdir(cam_pose_folder))
+    # poses = []
+    # intrinsics = []
+    # num_views = len(os.listdir(cam_pose_folder))
     
-    for i in range(num_views):
-        pose_data = np.load(os.path.join(cam_pose_folder, f"camera_{i:04d}.npz"))
-        # 假设文件中包含K和camtoworld
-        K = pose_data['K']  # 相机内参矩阵 [3, 3]
-        camtoworld = pose_data['camtoworld']  # 相机外参矩阵 [4, 4]
+    # for i in range(num_views):
+    #     pose_data = np.load(os.path.join(cam_pose_folder, f"camera_{i:04d}.npz"))
+    #     # 假设文件中包含K和camtoworld
+    #     K = pose_data['K']  # 相机内参矩阵 [3, 3]
+    #     camtoworld = pose_data['camtoworld']  # 相机外参矩阵 [4, 4]
         
-        # 应用场景尺度修正到相机位姿
-        # camtoworld[:3, 3] /= scene_scale
+    #     # 应用场景尺度修正到相机位姿
+    #     # camtoworld[:3, 3] /= scene_scale
         
-        poses.append(camtoworld)
-        intrinsics.append(K)
+    #     poses.append(camtoworld)
+    #     intrinsics.append(K)
+    camera_path = os.path.join(args.save_dir, "3d", "camera_paths", "default.json")
+    from toolkit.camera import load_cameras_from_path
+    poses, intrinsics = load_cameras_from_path(camera_path)
+
     
     print(f"Applied scene scale {scene_scale} to camera poses")
     print(f"Loaded {len(poses)} camera poses")
-    
-    # 验证相机ID匹配
-    if camera_ids and len(camera_ids) == len(poses):
-        print("Camera ID matching verification:")
-        for i, camera_id in enumerate(camera_ids):
-            print(f"  Image {i}: Camera ID {camera_id}")
-    elif camera_ids:
-        print(f"Warning: Camera ID count mismatch. Expected {len(camera_ids)}, got {len(poses)}")
+
     
     # 获取图像尺寸（从内参矩阵推断）
     K = intrinsics[0]
     width = int(K[0, 2] * 2)  # cx * 2
     height = int(K[1, 2] * 2)  # cy * 2
     image_size = (width, height)
-    
-    # 加载masks（如果提供）并获取正确的图像尺寸
-    masks = []
-    if masks_folder and os.path.exists(masks_folder):
-        print(f"正在加载masks从: {masks_folder}")
-        mask_files = sorted([f for f in os.listdir(masks_folder) if f.endswith('.png')])
-        for i in range(num_views):
-            mask_file = os.path.join(masks_folder, f"{i:03d}.png")
-            if os.path.exists(mask_file):
-                mask = imageio.imread(mask_file)
-                # 确保mask是二值的
-                if len(mask.shape) == 3:
-                    mask = mask[:, :, 0]  # 取第一个通道
-                mask = (mask > 127).astype(np.uint8)  # 二值化
-                masks.append(mask)
-                
-                # 使用第一个mask的尺寸作为标准
-                if i == 0:
-                    height, width = mask.shape
-                    image_size = (width, height)
-                    print(f"使用mask尺寸作为图像尺寸: {image_size}")
-            else:
-                print(f"警告: mask文件不存在 {mask_file}，使用全1mask")
-                masks.append(np.ones((height, width), dtype=np.uint8))
-        print(f"加载了 {len(masks)} 个masks")
-    else:
-        print("未提供masks文件夹或文件夹不存在，将不应用mask")
-        masks = None
     
     # 渲染RGB-D图像
     rgb_images = []
@@ -170,50 +143,63 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
         if depth.ndim == 3:
             depth = depth.squeeze(-1)  # 移除最后一个维度，从 [H, W, 1] 变为 [H, W]
         
-        # 应用mask（如果可用）
-        if masks is not None and i < len(masks):
-            mask = masks[i].astype(np.float32)  # 预先转换类型
-            
-            # 检查mask和rgb的尺寸是否匹配，如果不匹配则调整mask大小
-            if mask.shape[:2] != rgb.shape[:2]:
-                print(f"警告: mask尺寸 {mask.shape[:2]} 与RGB图像尺寸 {rgb.shape[:2]} 不匹配，正在调整mask大小")
-                from skimage.transform import resize
-                mask = resize(mask, rgb.shape[:2], order=0, preserve_range=True).astype(np.float32)
-            
-            rgb *= mask[..., None]  # 广播mask到3个通道 [H, W, 3]
-            depth *= mask           # 直接应用到2D深度图 [H, W]
-        
         rgb_images.append(rgb)
         depth_images.append(depth)
         
         # 保存图像
         rgb_path = os.path.join(output_dir, "rgb", f"rgb_{i:04d}.png")
-        depth_path = os.path.join(output_dir, "depth", f"depth_{i:04d}.npy")
-        
+
         # 保存RGB图像
         rgb_uint8 = (rgb * 255).astype(np.uint8)
         imageio.imwrite(rgb_path, rgb_uint8)
         
         # 保存深度图像
+        # np.save(depth_path, depth)
+    sam2_predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml", "segment_anything/checkpoints/sam2.1_hiera_large.pt")
+    rgb_dir = os.path.join(output_dir, "rgb")
+    masks = generate_masks(rgb_dir, sam2_predictor)
+    kernel = np.ones((2, 2), np.uint8) 
+    for i in range(len(masks)):
+        mask_path = os.path.join(output_dir, "masked_rgb", f"mask_{i:04d}.png")
+        mask = masks[i]
+        # 归一化到0~1
+        if mask.max() > 1.0:
+            mask = mask / 255.0
+        # 转成uint8
+        mask_uint8 = (mask > 0.5).astype(np.uint8)
+        # 膨胀
+        mask_dilated = cv2.dilate(mask_uint8, kernel, iterations=1)
+        # 再转回float32
+        mask = mask_dilated.astype(np.float32)
+        # 后续处理...
+        # print(f"mask range: {mask.min()}, {mask.max()}")
+        mask_path = os.path.join(output_dir, "masked_rgb", f"mask_{i:04d}.png")
+        mask_uint8_img = (rgb_images[i]*mask[..., None]*255).astype(np.uint8)
+        imageio.imwrite(mask_path, mask_uint8_img)
+        # 保存对应的depth为npy
+        depth = depth_images[i] * mask
+        depth_path = os.path.join(output_dir, "depth", f"depth_{i:04d}.npy")
         np.save(depth_path, depth)
+        depth_img_path = os.path.join(output_dir, "masked_depth_img", f"depth_{i:04d}.png")
+        depth_vis = depth.copy()
+        valid = np.isfinite(depth_vis) & (depth_vis > 0)
+        if np.any(valid):
+            depth_vis = (depth_vis - depth_vis[valid].min()) / (depth_vis[valid].max() - depth_vis[valid].min())
+            depth_vis = (depth_vis * 255).astype(np.uint8)
+        else:
+            depth_vis = np.zeros_like(depth_vis, dtype=np.uint8)
+        imageio.imwrite(depth_img_path, depth_vis)
+            
     
-    # 生成视频
-    print("正在生成视频...")
-    generate_videos(output_dir, fps=30)
-    
-    print(f"生成完成！")
-    print(f"RGB图像保存在: {os.path.join(output_dir, 'rgb')}")
-    print(f"深度图像保存在: {os.path.join(output_dir, 'depth')}")
+    generate_videos(output_dir, fps=24)
 
-    print(f"视频保存在: {output_dir}")
-    print(f"图像尺寸: {image_size}")
     
     return rgb_images, depth_images, poses, intrinsics
 
 def generate_videos(output_dir, fps=30):
     """生成RGB和深度视频"""
     # 生成RGB视频
-    rgb_dir = os.path.join(output_dir, "rgb")
+    rgb_dir = os.path.join(output_dir, "masked_rgb")
     rgb_video_path = os.path.join(output_dir, "rgb_video.mp4")
     generate_video_from_images(rgb_dir, rgb_video_path, fps)
     
@@ -316,7 +302,8 @@ def main():
         cam_pose_folder=cam_pose_folder,
         masks_folder=masks_folder,  # 传递masks文件夹路径
         output_dir=output_dir,
-        scene_info_path=scene_info_path  # 传递场景信息文件路径
+        scene_info_path=scene_info_path,
+        args=args
     )
     print(f"RGB-D图像生成完成！共生成 {len(rgb_images)} 张图像")
 

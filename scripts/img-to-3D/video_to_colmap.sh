@@ -48,7 +48,7 @@ ffmpeg -i "$VIDEO_FILE" \
     -vf "fps=$FPS" \
     -q:v 2 \
     -frame_pts 1 \
-    "$IMAGES_DIR/frame_%04d.jpg" \
+    "$IMAGES_DIR/%d.jpg" \
     -y
 
 # 检查是否成功提取了图片
@@ -63,10 +63,6 @@ echo "✅ 成功提取了 $FRAME_COUNT 张图片到 $IMAGES_DIR"
 echo "📋 步骤 2/5: 复制图片到COLMAP工作目录..."
 cp -r "$IMAGES_DIR"/* "$OUTPUT_IMAGES_DIR"/
 
-# 创建factor符号链接
-for factor in 2 4 8; do
-    ln -sf "images" "${OUTPUT_DIR}/images_${factor}"
-done
 
 export QT_QPA_PLATFORM=offscreen
 

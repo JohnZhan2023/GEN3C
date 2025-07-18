@@ -6,23 +6,23 @@ seed: 23
 
 
 gen3c_config:
-  center_depth: 1.2
+  center_depth: 1.0
   center_depth_y: 0.01
   x_radius: 1.2
-  y_radius: 0.08
+  y_radius: 0.12
   z_radius: 0.02
 
 vggt_config:
-  image_dir: "3d_result/jam_2/img2trajvid_s-prob/jam_2/samples-rgb"
+  image_dir: "submodules/GEN3C/outputs/video_2025-07-17_05-02-04.mp4"
   scene_dir: "3d_result/jam_2/3d"
 
 
 segment_config:
-  video_path: "3d_result/jam_2/jam_2.mp4"
+  video_path: "submodules/GEN3C/outputs/video_2025-07-17_05-02-04.mp4"
 
 simulator_config:
-  min_bound: [-0.600, -0.388, -0.288]
-  max_bound: [0.448, 0.561, 0.394]
+  min_bound: [-1.000, -1.088, -0.288]
+  max_bound: [1.148, 1.181, 1.1094]
   dt: 8e-4
   substeps: 10
   particle_size: 0.01
@@ -35,7 +35,8 @@ simulator_config:
     viscous: True
     mu: 20000.0
 
-  camera_list: [0, 10, 20, 30, 40]
+  camera_list: [0]
+  T: 100
 
 video_config:
   sdedit_strengths: [0.65, 0.75, 0.85]

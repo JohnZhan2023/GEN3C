@@ -1,6 +1,8 @@
 import numpy as np
 import torch
 import struct
+import os
+import json
 from utils.graphics import getWorld2View2, getProjectionMatrix
 
 class Camera:
@@ -102,4 +104,48 @@ def transform_matrix_to_str(matrix):
         matrix_str += row_str
     return matrix_str
 
+
+
+
+def load_cameras_from_path(camera_path):
+    """
+    支持传入json文件路径（str），或dict（含keyframes字段），每个相机外参为matrix字段。
+    加载时自动还原保存时的绕x轴旋转180°。
+    """
+    import numpy as np
+    import json
+
+    with open(camera_path, "r") as f:
+        camera_dict = json.load(f)
+
+    camera_path = camera_dict["camera_path"]
+    width = camera_dict["render_width"]
+    height = camera_dict["render_height"]
+    from nerfview import CameraState
+    import viser.transforms as tf
+
+    poses = []
+    intrinsics = []
+    for idx, cam_info in enumerate(camera_path):
+        pose = tf.SE3.from_matrix(
+            np.array(cam_info["camera_to_world"]).reshape(4, 4)
+        )
+        pose = tf.SE3.from_rotation_and_translation(
+            pose.rotation() @ tf.SO3.from_x_radians(np.pi),
+            pose.translation() * 10,
+        )
+        fov = cam_info["fov"]
+        # turn fov to radians
+        fov = np.deg2rad(fov)
+        aspect = cam_info["aspect"]
+
+        camera_state = CameraState(
+            c2w=pose.as_matrix(),
+            fov=fov,
+            aspect=aspect,
+        )
+        pose = camera_state.c2w
+        intrinsics.append(camera_state.get_K((width, height)))
+        poses.append(pose)
+    return poses, intrinsics
 

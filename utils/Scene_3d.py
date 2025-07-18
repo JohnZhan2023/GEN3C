@@ -126,9 +126,9 @@ class Scene_3d:
         # Perform coordinate transformation once outside the loop for efficiency
         displacement_transformed = mesh_displacement
         
-        for mesh_idx, gaussian_indices in enumerate(mesh_to_gaussians):
-            if len(gaussian_indices) > 0:
-                self.gs_data['means'][gaussian_indices] += displacement_transformed[mesh_idx]
+        # for mesh_idx, gaussian_indices in enumerate(mesh_to_gaussians):
+        #     if len(gaussian_indices) > 0:
+        #         self.gs_data['means'][gaussian_indices] += displacement_transformed[mesh_idx]
                 
 
         # 更新网格点位置

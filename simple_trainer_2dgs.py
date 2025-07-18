@@ -63,7 +63,7 @@ class Config:
     global_scale: float = 1.0
 
     # Port for the viewer server
-    port: int = 8080
+    port: int = 8081
 
     # Batch size for training. Learning rates are scaled automatically
     batch_size: int = 1
@@ -326,7 +326,10 @@ class Runner:
         K = self.parser.Ks_dict[1]
         for i in range(len(unordered_camtoworlds)):
             # get the index from images_order
-            idx = images_order.index(f"{i}.png")
+            try:
+                idx = images_order.index(f"{i}.jpg")
+            except:
+                continue
             camtoworld = unordered_camtoworlds[idx]
             save_camera_params(K, camtoworld, img_id=i, save_dir=cam_pose)
 
@@ -1207,7 +1210,6 @@ class Runner:
         unordered_camtoworlds = self.parser.camtoworlds
         camtoworlds = []
         for i in range(len(unordered_camtoworlds)):
-            # get the index from images_order
             idx = images_order.index(f"{i}.png")
             camtoworlds.append(unordered_camtoworlds[idx])
         camtoworlds = np.stack(camtoworlds, axis=0)
