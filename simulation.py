@@ -66,10 +66,6 @@ def main(config_path):
     force_field.activate()
     scene.add_force_field(force_field)
 
-    vertices = scene_3d.mesh.vertices
-    lowest_point_z = vertices[:, 2].min()
-    print(f"最低点z坐标: {lowest_point_z}")
-
     jam = scene.add_entity(
         material = gs.materials.MPM.Liquid(
             E = E,
@@ -89,7 +85,7 @@ def main(config_path):
 
     cam = scene.add_camera(
         res    = (576, 576),
-        pos    = (1.5, 1.0, 0.5),
+        pos    = (-1.5, 1.0, 0.5),
         lookat = (0, 0, 0.0),
         fov    = 60,
         GUI    = False

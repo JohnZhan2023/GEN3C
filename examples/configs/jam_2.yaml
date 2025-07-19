@@ -21,7 +21,7 @@ segment_config:
   video_path: "submodules/GEN3C/outputs/video_2025-07-17_05-02-04.mp4"
 
 simulator_config:
-  min_bound: [-1.000, -1.088, -0.288]
+  min_bound: [-1.000, -1.088, -0.588]
   max_bound: [1.148, 1.181, 1.1094]
   dt: 8e-4
   substeps: 10
@@ -33,10 +33,10 @@ simulator_config:
     nu: 0.45
     rho: 1000.0
     viscous: True
-    mu: 20000.0
+    mu: 100000.0
 
   camera_list: [0]
-  T: 100
+  T: 392
 
 video_config:
   sdedit_strengths: [0.65, 0.75, 0.85]

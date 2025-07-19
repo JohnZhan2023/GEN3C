@@ -1,6 +1,6 @@
 import torch
 import os
-from utils.gaussian2mesh import get_gaussian_mesh_mapping, get_gaussian_mesh_mapping_v2, gs_to_pt3d, tsdf_reconstruction_from_saved_data, find_mesh_bottom_surface, get_gaussian_point_mapping
+from utils.gaussian2mesh import get_gaussian_mesh_mapping, tsdf_reconstruction_from_saved_data, find_mesh_bottom_surface
 import torch.nn.functional as F
 import imageio
 import numpy as np
@@ -58,7 +58,7 @@ class Scene_3d:
         self.gaussians_dir = os.path.join(work_dir, "gaussians")
         self.render_dir = os.path.join(work_dir, "render_output")
         self.scene_info_path = os.path.join(work_dir, "scene_info.json")  # 添加场景信息路径
-        self.mesh_path = os.path.join(self.mesh_dir, "aligned_mesh.obj")
+        self.mesh_path = os.path.join(self.mesh_dir, "mesh_postprocessed.obj")
         self.physical_params_dir = os.path.join(work_dir, "physical_params")
         # ensure the directory exists
         os.makedirs(self.mesh_dir, exist_ok=True)
@@ -80,12 +80,10 @@ class Scene_3d:
         foreground_gs = None
         foreground_gs = torch.load(self.foreground_path)
         foreground_gs = foreground_gs['splats']
-        mesh, aligned_mesh = tsdf_reconstruction_from_saved_data(
+        mesh, _ = tsdf_reconstruction_from_saved_data(
             work_dir=self.work_dir,
             output_dir=self.mesh_dir,
         )
-        analysis = find_mesh_bottom_surface(aligned_mesh)
-        self.mesh_bottom_z = analysis[0]
 
         # 2. get the mapping
         if foreground_gs is None:
@@ -126,9 +124,9 @@ class Scene_3d:
         # Perform coordinate transformation once outside the loop for efficiency
         displacement_transformed = mesh_displacement
         
-        # for mesh_idx, gaussian_indices in enumerate(mesh_to_gaussians):
-        #     if len(gaussian_indices) > 0:
-        #         self.gs_data['means'][gaussian_indices] += displacement_transformed[mesh_idx]
+        for mesh_idx, gaussian_indices in enumerate(mesh_to_gaussians):
+            if len(gaussian_indices) > 0:
+                self.gs_data['means'][gaussian_indices] += displacement_transformed[mesh_idx]
                 
 
         # 更新网格点位置

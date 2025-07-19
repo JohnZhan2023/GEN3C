@@ -207,33 +207,33 @@ class VisualRedundancyStrategy(DefaultStrategy):
 
         self._update_state(params, state, info, packed=packed)
 
-        if (
-            step > self.refine_start_iter
-            and step % self.refine_every == 0
-            and step % self.reset_every >= self.pause_refine_after_reset
-        ):
-            # grow GSs
-            n_dupli, n_split = self._grow_gs(params, optimizers, state, step)
-            if self.verbose:
-                print(
-                    f"Step {step}: {n_dupli} GSs duplicated, {n_split} GSs split. "
-                    f"Now having {len(params['means'])} GSs."
-                )
+        # if (
+        #     step > self.refine_start_iter
+        #     and step % self.refine_every == 0
+        #     and step % self.reset_every >= self.pause_refine_after_reset
+        # ):
+        #     # grow GSs
+        #     n_dupli, n_split = self._grow_gs(params, optimizers, state, step)
+        #     if self.verbose:
+        #         print(
+        #             f"Step {step}: {n_dupli} GSs duplicated, {n_split} GSs split. "
+        #             f"Now having {len(params['means'])} GSs."
+        #         )
 
-            # # prune GSs
-            # n_prune = self._prune_gs(params, optimizers, state, step)
-            # if self.verbose:
-            #     print(
-            #         f"Step {step}: {n_prune} GSs pruned. "
-            #         f"Now having {len(params['means'])} GSs."
-            #     )
+        #     # # prune GSs
+        #     # n_prune = self._prune_gs(params, optimizers, state, step)
+        #     # if self.verbose:
+        #     #     print(
+        #     #         f"Step {step}: {n_prune} GSs pruned. "
+        #     #         f"Now having {len(params['means'])} GSs."
+        #     #     )
 
-            # reset running stats
-            state["grad2d"].zero_()
-            state["count"].zero_()
-            if self.refine_scale2d_stop_iter > 0:
-                state["radii"].zero_()
-            torch.cuda.empty_cache()
+        #     # reset running stats
+        #     state["grad2d"].zero_()
+        #     state["count"].zero_()
+        #     if self.refine_scale2d_stop_iter > 0:
+        #         state["radii"].zero_()
+        #     torch.cuda.empty_cache()
 
         if step % self.reset_every == 0:
             reset_opa(
@@ -987,34 +987,6 @@ class Runner:
             if step in [i - 1 for i in cfg.eval_steps] or step == max_steps - 1:
                 self.eval(step)
                 self.render_traj(step)
-
-            # 每20步保存一帧
-            # if step % 20 == 0:
-            #     # 获取当前相机参数
-            #     cam_data = all_cameras[camera_idx % len(all_cameras)]
-            #     K = cam_data['K'].to(device)
-            #     camtoworld = cam_data['camtoworld'].to(device)
-            #     height, width = cam_data['height'], cam_data['width']
-            #     camera_idx += 1
-                
-            #     # 渲染图像
-            #     with torch.no_grad():
-            #         renders, alphas, _, _, _, _, _, _, _ = self.rasterize_splats(
-            #             camtoworlds=camtoworld.unsqueeze(0),
-            #             Ks=K.unsqueeze(0),
-            #             width=width,
-            #             height=height,
-            #             sh_degree=cfg.sh_degree,
-            #             near_plane=cfg.near_plane,
-            #             far_plane=cfg.far_plane,
-            #         )
-            #         frame = renders[0, ..., :3].cpu().numpy()  # [H, W, 3]
-            #         frame = (frame * 255).astype(np.uint8)
-            #         frames.append(frame)
-                    
-            #         # 保存当前帧
-            #         frame_path = f"{video_dir}/frame_{step:06d}.png"
-            #         imageio.imwrite(frame_path, frame)
 
             # 在训练结束时保存视频
             if step == max_steps - 1:
