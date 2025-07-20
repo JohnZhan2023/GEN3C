@@ -207,33 +207,33 @@ class VisualRedundancyStrategy(DefaultStrategy):
 
         self._update_state(params, state, info, packed=packed)
 
-        # if (
-        #     step > self.refine_start_iter
-        #     and step % self.refine_every == 0
-        #     and step % self.reset_every >= self.pause_refine_after_reset
-        # ):
-        #     # grow GSs
-        #     n_dupli, n_split = self._grow_gs(params, optimizers, state, step)
-        #     if self.verbose:
-        #         print(
-        #             f"Step {step}: {n_dupli} GSs duplicated, {n_split} GSs split. "
-        #             f"Now having {len(params['means'])} GSs."
-        #         )
+        if (
+            step > self.refine_start_iter
+            and step % self.refine_every == 0
+            and step % self.reset_every >= self.pause_refine_after_reset
+        ):
+            # grow GSs
+            n_dupli, n_split = self._grow_gs(params, optimizers, state, step)
+            if self.verbose:
+                print(
+                    f"Step {step}: {n_dupli} GSs duplicated, {n_split} GSs split. "
+                    f"Now having {len(params['means'])} GSs."
+                )
 
-        #     # # prune GSs
-        #     # n_prune = self._prune_gs(params, optimizers, state, step)
-        #     # if self.verbose:
-        #     #     print(
-        #     #         f"Step {step}: {n_prune} GSs pruned. "
-        #     #         f"Now having {len(params['means'])} GSs."
-        #     #     )
+            # # prune GSs
+            # n_prune = self._prune_gs(params, optimizers, state, step)
+            # if self.verbose:
+            #     print(
+            #         f"Step {step}: {n_prune} GSs pruned. "
+            #         f"Now having {len(params['means'])} GSs."
+            #     )
 
-        #     # reset running stats
-        #     state["grad2d"].zero_()
-        #     state["count"].zero_()
-        #     if self.refine_scale2d_stop_iter > 0:
-        #         state["radii"].zero_()
-        #     torch.cuda.empty_cache()
+            # reset running stats
+            state["grad2d"].zero_()
+            state["count"].zero_()
+            if self.refine_scale2d_stop_iter > 0:
+                state["radii"].zero_()
+            torch.cuda.empty_cache()
 
         if step % self.reset_every == 0:
             reset_opa(
@@ -829,7 +829,7 @@ class Runner:
             outside_alphas = alphas.squeeze(-1) * outside_mask  # [1, H, W]
             alpha_loss = outside_alphas.mean()   # 增大权重以强制mask外区域为透明
             
-            loss = l1loss * (1.0 - cfg.ssim_lambda) + ssimloss * cfg.ssim_lambda  + alpha_loss
+            loss = l1loss * (1.0 - cfg.ssim_lambda) + ssimloss * cfg.ssim_lambda  + alpha_loss * 1.0
 
         
 
@@ -1147,7 +1147,14 @@ class Runner:
         cfg = self.cfg
         device = self.device
 
-        camtoworlds = self.parser.camtoworlds[5:-5]
+        images_order = self.parser.image_names
+        unordered_camtoworlds = self.parser.camtoworlds
+        camtoworlds = []
+        for i in range(len(unordered_camtoworlds)):
+            idx = images_order.index(f"{i}.png")
+            camtoworlds.append(unordered_camtoworlds[idx])
+        camtoworlds = np.stack(camtoworlds, axis=0)
+        
         camtoworlds = generate_interpolated_path(camtoworlds, 1)  # [N, 3, 4]
         camtoworlds = np.concatenate(
             [

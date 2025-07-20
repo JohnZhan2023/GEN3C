@@ -111,7 +111,7 @@ class Config:
     # Start refining GSs after this iteration
     refine_start_iter: int = 500
     # Stop refining GSs after this iteration
-    refine_stop_iter: int = 15_000
+    refine_stop_iter: int = 7_000
     # Reset opacities every this steps
     reset_every: int = 5000
     # Refine GSs every this steps
@@ -221,7 +221,7 @@ def create_splats_with_optimizers(
     scales = torch.log(dist_avg * init_scale).unsqueeze(-1).repeat(1, 3)  # [N, 3]
     quats = torch.rand((N, 4))  # [N, 4]
     opacities = torch.logit(torch.full((N,), init_opacity))  # [N,]
-    objects_dc = torch.randn((N, 2)) * 0.01
+    objects_dc = torch.randn((N, 3))
 
     params = [
         # name, value, lr
@@ -258,7 +258,11 @@ def create_splats_with_optimizers(
         )
         for name, _, lr in params
     }
-    return splats, optimizers
+
+    classifier = torch.nn.Linear(3, 2).cuda()
+    
+
+    return splats, optimizers, classifier
 
 
 class Runner:
@@ -358,7 +362,7 @@ class Runner:
 
         # Model
         feature_dim = 32 if cfg.app_opt else None
-        self.splats, splat_optimizers = create_splats_with_optimizers(
+        self.splats, splat_optimizers, self.classifier = create_splats_with_optimizers(
             self.parser,
             init_type=cfg.init_type,
             init_num_pts=cfg.init_num_pts,
@@ -377,7 +381,7 @@ class Runner:
 
         # 分离优化器
         self.optimizers = splat_optimizers
-
+        self.classifier_optimizer = torch.optim.Adam(self.classifier.parameters(), lr=1e-3)
 
         if self.model_type == "2dgs":
             key_for_gradient = "gradient_2dgs"
@@ -462,6 +466,7 @@ class Runner:
         Ks: Tensor,
         width: int,
         height: int,
+        segmentation: bool = False,
         **kwargs,
     ) -> Tuple[Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Dict]:
         means = self.splats["means"]  # [N, 3]
@@ -470,7 +475,8 @@ class Runner:
         opacities = torch.sigmoid(self.splats["opacities"])  # [N,]
         objects_dc = self.splats["objects_dc"]  # [N, 4]
         # 使用线性层将16维特征映射到2维(前景/背景)
-        objects_dc = objects_dc.view(-1, 2)  # [N, 4]
+        objects_dc = objects_dc.view(-1, 3)  # [N, 4]
+        objects_dc = self.classifier(objects_dc)
         objects_dc_cls = torch.softmax(objects_dc, dim=-1)  # [N, 2]
         # 获取分类结果(0表示背景,1表示前景)
         classification = objects_dc_cls.argmax(dim=-1)  # [N]
@@ -490,6 +496,19 @@ class Runner:
 
         assert self.cfg.antialiased is False, "Antialiased is not supported for 2DGS"
 
+        # 创建mask用于筛选前景点
+        if segmentation:
+            # 获取前景点和背景点的mask
+            classification_mask = (classification == 1)  # [N] 前景点mask
+            final_foreground_mask = classification_mask.clone()  # [N]
+   
+            # 使用最终mask筛选前景点
+            means = means[final_foreground_mask]  # 只保留前景点
+            quats = quats[final_foreground_mask]
+            scales = scales[final_foreground_mask]
+            opacities = opacities[final_foreground_mask]
+            colors = colors[final_foreground_mask]
+        
         if self.model_type == "2dgs":
             (
                 render_colors,
@@ -710,7 +729,7 @@ class Runner:
                 near_plane=cfg.near_plane,
                 far_plane=cfg.far_plane,
                 image_ids=image_ids,
-                render_mode="RGB+ED" if cfg.depth_loss else "RGB+D",
+                render_mode="RGB" if cfg.depth_loss else "RGB+D",
                 distloss=self.cfg.dist_loss,
             )
             if renders.shape[-1] == 4:
@@ -734,16 +753,68 @@ class Runner:
             
 
             if SEG_FLAG:
-                gt_classification = self.check_points_in_mask(self.splats["means"], camtoworlds, Ks, masks, height, width).long()
-                cls_loss = F.cross_entropy(objects_dc_cls, gt_classification)
+                # gt_classification = self.check_points_in_mask(self.splats["means"], camtoworlds, Ks, masks, height, width).long()
                 
+                (
+                    cls_colors,
+                    alphas,
+                    normals,
+                    normals_from_depth,
+                    render_distort,
+                    render_median,
+                    objects_dc_cls,
+                    classification,
+                    info,
+                ) = self.rasterize_splats(
+                    camtoworlds=camtoworlds,
+                    Ks=Ks,
+                    width=width,
+                    height=height,
+                    sh_degree=sh_degree_to_use,
+                    near_plane=cfg.near_plane,
+                    far_plane=cfg.far_plane,
+                    image_ids=image_ids,
+                    render_mode="RGB",
+                    distloss=self.cfg.dist_loss,
+                )
+                colors_long = cls_colors.reshape(-1, 3).cuda()  # [N, 3]
+                masks_long = masks.reshape(-1).long().cuda()           # [N]
+                # get the masks to be flattened
+                cls_output = self.classifier(colors_long)
+                # softmax
+                cls_output = torch.softmax(cls_output, dim=-1)
+                # 计算分类结果并保存为图片
+                if step % 100 == 0:
+                    cls_image = cls_output.argmax(dim=-1).reshape(masks.shape)  # [B, H, W]
+                    # 调试信息
+                    print(f"Step {step}:")
+                    print(f"  cls_image shape: {cls_image.shape}")
+                    print(f"  cls_image min: {cls_image.min()}, max: {cls_image.max()}")
+                    print(f"  cls_image unique values: {torch.unique(cls_image)}")
+                    print(f"  sum of cls_image: {cls_image.sum()}")
+                    
+                    # 确保目录存在
+                    os.makedirs("tmp", exist_ok=True)
+                    
+                    # 保存预测结果（映射到0,255）
+                    cls_image_np = cls_image.cpu().numpy().astype(np.uint8) * 255
+                    cls_image_np = cls_image_np[0]  # [H, W]
+                    cv2.imwrite(f"tmp/cls_image_{step}.png", cls_image_np)
+                    
+                    # 保存原始mask进行对比
+                    mask_np = masks.cpu().numpy().astype(np.uint8) * 255
+                    mask_np = mask_np[0]  # [H, W]
+                    cv2.imwrite(f"tmp/original_mask_{step}.png", mask_np)
+                    
+                    print(f"  Saved images with range: [{cls_image_np.min()}, {cls_image_np.max()}]")
+                cls_loss = F.cross_entropy(cls_output, masks_long)
                 # 添加3D邻近一致性损失
                 neighbor_loss = self.loss_cls_3d(
                     predictions=objects_dc_cls,  # 使用softmax后的预测
-                    k=5,  # 考虑5个最近邻
-                    lambda_val=1.0,  # 权重可以调整
+                    k=25,  # 考虑5个最近邻
+                    lambda_val=2.0,  # 权重可以调整
                     max_points=100000,
-                    sample_size=500
+                    sample_size=1000
                 )
                 cls_loss = cls_loss + neighbor_loss
             else:
@@ -770,7 +841,14 @@ class Runner:
             ssimloss = 1.0 - self.ssim(
                 pixels.permute(0, 3, 1, 2), colors.permute(0, 3, 1, 2)
             )
-            loss = l1loss * (1.0 - cfg.ssim_lambda) + ssimloss * cfg.ssim_lambda + cls_loss * 0.1
+            loss = l1loss * (1.0 - cfg.ssim_lambda) + ssimloss * cfg.ssim_lambda + cls_loss 
+
+
+            # mask loss 
+            # inside_mask = masks  # [1, H, W]
+            # inside_alphas = alphas.squeeze(-1) * inside_mask  # [1, H, W]
+            # alpha_loss = inside_alphas.mean()   # 增大权重以强制mask外区域为透明
+            # loss = loss + alpha_loss * 1.0
 
 
             if cfg.depth_loss and step < cfg.depth_end_iter:
@@ -900,6 +978,11 @@ class Runner:
             for optimizer in self.app_optimizers:
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
+
+            # 添加classifier优化器步骤
+            self.classifier_optimizer.step()
+            self.classifier_optimizer.zero_grad(set_to_none=True)
+
             for scheduler in schedulers:
                 scheduler.step()
 
@@ -926,34 +1009,6 @@ class Runner:
             if step in [i - 1 for i in cfg.eval_steps] or step == max_steps - 1:
                 self.eval(step)
                 self.render_traj(step)
-
-            # 每20步保存一帧
-            # if step % 20 == 0:
-            #     # 获取当前相机参数
-            #     cam_data = all_cameras[camera_idx % len(all_cameras)]
-            #     K = cam_data['K'].to(device)
-            #     camtoworld = cam_data['camtoworld'].to(device)
-            #     height, width = cam_data['height'], cam_data['width']
-            #     camera_idx += 1
-                
-            #     # 渲染图像
-            #     with torch.no_grad():
-            #         renders, alphas, _, _, _, _, _, _, _ = self.rasterize_splats(
-            #             camtoworlds=camtoworld.unsqueeze(0),
-            #             Ks=K.unsqueeze(0),
-            #             width=width,
-            #             height=height,
-            #             sh_degree=cfg.sh_degree,
-            #             near_plane=cfg.near_plane,
-            #             far_plane=cfg.far_plane,
-            #         )
-            #         frame = renders[0, ..., :3].cpu().numpy()  # [H, W, 3]
-            #         frame = (frame * 255).astype(np.uint8)
-            #         frames.append(frame)
-                    
-            #         # 保存当前帧
-            #         frame_path = f"{video_dir}/frame_{step:06d}.png"
-            #         imageio.imwrite(frame_path, frame)
 
             # 在训练结束时保存视频
             if step == max_steps - 1:
@@ -1303,6 +1358,7 @@ class Runner:
             render_mode="RGB+ED",
             backgrounds=torch.tensor([render_tab_state.backgrounds], device=self.device)
             / 255.0,
+            segmentation = True
         )  # [1, H, W, 3]
         render_tab_state.total_gs_count = len(self.splats["means"])
         render_tab_state.rendered_gs_count = (info["radii"] > 0).all(-1).sum().item()
