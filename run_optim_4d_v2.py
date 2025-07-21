@@ -206,6 +206,7 @@ def run(args):
         if iter_idx % 100 == 0:
             for i, camera_id in enumerate(args.camera_list):
                 render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=i)
+            render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=1)
 
   
         if iter_idx == 500:
@@ -231,21 +232,13 @@ def run(args):
                 mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
                 
                 # 可视化mask覆盖效果（可选，用于调试）
-                if iter_idx % 500 == 0 and iter_idx != 0:  # 每100次迭代保存一次可视化
-                    overlay_image = overlay_mask_on_image(
-                        render_image, 
-                        mask_tensor, 
-                        alpha=0.4,
-                        save_path=os.path.join(output_dir, f"overlay_cam{i}_frame{tid}_iter{iter_idx}.png")
-                    )
-                # 每100次迭代保存一次可视化
-                if iter_idx % 100 == 0:
-                    overlay_image = overlay_mask_on_image(
-                        render_image, 
-                        mask_tensor, 
-                        alpha=0.4,
-                        save_path=os.path.join(output_dir, f"overlay_cam{i}_frame{tid}_iter{iter_idx}.png")
-                    )
+                # if iter_idx % 500 == 0 and iter_idx != 0:  # 每100次迭代保存一次可视化
+                #     overlay_image = overlay_mask_on_image(
+                #         render_image, 
+                #         mask_tensor, 
+                #         alpha=0.4,
+                #         save_path=os.path.join(output_dir, f"overlay_cam{i}_frame{tid}_iter{iter_idx}.png")
+                #     )
                 # import ipdb; ipdb.set_trace()
                 alpha_with_mask = render_alpha * (1-mask_tensor)
                 opacity_outside = alpha_with_mask.mean()
@@ -264,7 +257,8 @@ def run(args):
 
 def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=None):
     T = 49
-    scene_3d.load_camera_params(args.camera_list)
+    camera_list = [0, 10, 65, 108, 45]
+    scene_3d.load_camera_params(camera_list)
 
     for tid in range(T):
         if fix_camera is not None:

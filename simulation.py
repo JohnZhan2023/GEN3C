@@ -2,6 +2,7 @@ import taichi as ti
 import torch
 import pickle
 import yaml
+import math
 from utils.Scene_3d import Scene_3d
 import genesis as gs
 
@@ -13,7 +14,7 @@ def main(config_path):
     config = load_config(config_path)
     gs.init(backend=gs.cuda)
 
-    scene_3d = Scene_3d(work_dir=config['work_dir'])
+    scene_3d = Scene_3d(work_dir=config['work_dir'], bottom_threshold=config['simulator_config']['bottom_threshold'])
 
     vis_frequency = 8
 
@@ -56,7 +57,6 @@ def main(config_path):
             gravity = (0, 0, -9.8),
         )
     )
-
     @ti.func
     def force_func(pos, vel, t, i):
         force = ti.Vector([0.0, 0.0, 0.0], dt=gs.ti_float)
@@ -75,17 +75,17 @@ def main(config_path):
             mu = mu,
             sampler = "pbs",
         ),
-        morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, 0.2), euler = (0, 0, 0))
+        morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, -sim_config['bottom_threshold']), euler = (0, 0, 0))
     )
 
     plane = scene.add_entity(gs.morphs.Plane(
         pos = (0, 0, 0),
-        euler = (0, 0, 0)
+        euler = (0, 10, 0)
     ))
 
     cam = scene.add_camera(
         res    = (576, 576),
-        pos    = (-1.5, 1.0, 0.5),
+        pos    = (-1.5, 0.0, 0.5),
         lookat = (0, 0, 0.0),
         fov    = 60,
         GUI    = False

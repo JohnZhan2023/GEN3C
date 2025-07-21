@@ -31,6 +31,10 @@ def load_physical_params(work_dir: str, frame_id: int) -> torch.Tensor:
     params = np.load(params_path)
     return torch.from_numpy(params).float()
 
+def analyze_tensor_stats(name, tensor):
+    arr = tensor.detach().cpu().numpy()
+    print(f"[{name}] shape: {arr.shape}, min: {arr.min():.4f}, max: {arr.max():.4f}, mean: {arr.mean():.4f}, std: {arr.std():.4f}")
+
 class GaussianModel:
     ###### ------------------ Basic Gaussian Attributes ------------------ ######
     def __init__(self, sh_degree=3):
@@ -76,14 +80,26 @@ class GaussianModel:
         # set the foreground gs using the first frame
         gs_dir = os.path.join(work_dir, "3d", "ckpts")
         first_frame_gs = torch.load(os.path.join(gs_dir, "reconstruction_ckpt_9999.pt"))['splats']
+        scales = first_frame_gs['scales'].cuda()
         # load the visual_redundancy_mask
-        self.visual_redundancy_mask = first_frame_gs['visual_redundancy_mask'].cuda().squeeze()
         setattr(self, f"t_xyz_{0:03d}", first_frame_gs['means'].cuda())
         setattr(self, f"t_rotation_{0:03d}", first_frame_gs['quats'].cuda())
         setattr(self, f"opacity_{0:03d}", first_frame_gs['opacities'].cuda().unsqueeze(1))
-        setattr(self, f"scaling_{0:03d}", first_frame_gs['scales'].cuda())
+        setattr(self, f"scaling_{0:03d}", scales)
         setattr(self, f"sh0_{0:03d}", first_frame_gs['sh0'].cuda())
         setattr(self, f"shN_{0:03d}", first_frame_gs['shN'].cuda())
+
+        print("==== 高斯参数数值分析（第一帧） ====")
+        analyze_tensor_stats("means", first_frame_gs['means'])
+        analyze_tensor_stats("scales", scales)
+        analyze_tensor_stats("opacities", first_frame_gs['opacities'])
+        analyze_tensor_stats("sh0", first_frame_gs['sh0'])
+
+        print("==== 背景高斯参数数值分析 ====")
+        analyze_tensor_stats("bg_means", background_gs['means'])
+        analyze_tensor_stats("bg_scales", background_gs['scales'])
+        analyze_tensor_stats("bg_opacities", background_gs['opacities'])
+        analyze_tensor_stats("bg_sh0", background_gs['sh0'])
 
 
         # load physical params

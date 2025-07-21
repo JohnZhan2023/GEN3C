@@ -238,8 +238,8 @@ def segment_gaussians(splats, classifier_dict):
         classification = objects_dc_cls.argmax(dim=-1)  # [N]
         
         # 获取前景和背景的索引
-        foreground_mask = classification == 0  # 假设1表示前景
-        background_mask = classification == 1  # 假设0表示背景
+        foreground_mask = classification == 1  # 假设1表示前景
+        background_mask = classification == 0  # 假设0表示背景
         
         # 分离前景和背景的高斯点
         foreground_splats = {}

@@ -116,7 +116,7 @@ class Config:
     # Reset opacities every this steps
     reset_every: int = 5000
     # Refine GSs every this steps
-    refine_every: int = 100
+    refine_every: int = 100000
 
     # Use packed mode for rasterization, this leads to less memory usage but slightly slower.
     packed: bool = False
@@ -176,6 +176,8 @@ class Config:
     tb_every: int = 100
     # Save training images to tensorboard
     tb_save_image: bool = False
+
+    bottom_threshold: float = 0.0
 
     # Add YAML configuration file path
     config: Optional[str] = None
@@ -257,10 +259,11 @@ def create_splats_with_optimizers(
     feature_dim: Optional[int] = None,
     device: str = "cuda",
     physical_params: Optional[torch.Tensor] = None,
+    bottom_threshold: float = 0.0,
 ) -> Tuple[torch.nn.ParameterDict, Dict[str, torch.optim.Optimizer], torch.nn.Module]:
     if physical_params is not None:
         # 使用physical_params作为初始点
-        points = physical_params[:, :3] -  torch.tensor([0, 0, 0.1]) # 取前3列作为xyz坐标
+        points = physical_params[:, :3] + torch.tensor([0, 0, bottom_threshold]) # 取前3列作为xyz坐标
         rgbs = torch.zeros((len(points), 3))  # 初始化为黑色
     elif init_type == "sfm":
         points = torch.from_numpy(parser.points).float()
@@ -368,7 +371,7 @@ class Runner:
         # 加载背景高斯点
         work_list = cfg.result_dir.split("/")[:-1]
         work_dir = "/".join(work_list)
-        background_path = os.path.join(work_dir, "foreground/foreground.pt")
+        background_path = os.path.join(work_dir, "background/background.pt")
         if os.path.exists(background_path):
             print(f"Loading background gaussians from {background_path}")
             self.background_splats = torch.load(background_path, map_location=self.device)
@@ -429,6 +432,7 @@ class Runner:
             feature_dim=feature_dim,
             device=self.device,
             physical_params=load_physical_params(work_dir) if cfg.init_type == "sfm" else None,
+            bottom_threshold=cfg.bottom_threshold,
         )
         print("Model initialized. Number of GS:", len(self.splats["means"]))
         self.model_type = cfg.model_type
@@ -1271,6 +1275,7 @@ def update_config_from_yaml(cfg: Config, yaml_config: Dict) -> Config:
     
     cfg.data_dir = yaml_config["work_dir"]+"/3d"
     cfg.result_dir = yaml_config["work_dir"]+"/3d"
+    cfg.bottom_threshold = yaml_config["simulator_config"]["bottom_threshold"]
     return cfg
 
 def main(cfg: Config):

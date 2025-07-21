@@ -79,7 +79,7 @@ def get_gaussian_mesh_mapping(gaussian_data, mesh, output_dir="output"):
 def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output", 
                                        voxel_length=0.02, sdf_trunc_factor=3.0,
                                        depth_trunc=5.0,
-                                       fill_holes=True, bottom_threshold=-0.2):
+                                       fill_holes=True, bottom_threshold=-1.0):
     """
     从保存的RGB-D图像和相机位姿进行TSDF重建
     
@@ -456,10 +456,6 @@ def tsdf_fusion_from_rgbd(
     os.makedirs(output_dir, exist_ok=True)
     print("开始TSDF体素融合 ...")
     print(f"voxel_size: {voxel_size}, sdf_trunc: {sdf_trunc}, depth_trunc: {depth_trunc}")
-    if bottom_threshold is not None:
-        print(f"底面阈值: {bottom_threshold}，将切除z < {bottom_threshold}的部分")
-    if fill_holes:
-        print("将启用孔洞填充")
 
     volume = o3d.pipelines.integration.ScalableTSDFVolume(
         voxel_length=voxel_size,

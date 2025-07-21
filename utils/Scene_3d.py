@@ -47,6 +47,7 @@ def proj_uv(xyz, cam):
 class Scene_3d:
     def __init__(self, 
                  work_dir: str,
+                 bottom_threshold: float = -1.0,
                  ):
         # read the gaussian
         self.work_dir = work_dir
@@ -60,6 +61,7 @@ class Scene_3d:
         self.scene_info_path = os.path.join(work_dir, "scene_info.json")  # 添加场景信息路径
         self.mesh_path = os.path.join(self.mesh_dir, "mesh_postprocessed.obj")
         self.physical_params_dir = os.path.join(work_dir, "physical_params")
+        self.bottom_threshold = bottom_threshold
         # ensure the directory exists
         os.makedirs(self.mesh_dir, exist_ok=True)
         os.makedirs(self.simulation_dir, exist_ok=True)
@@ -83,6 +85,7 @@ class Scene_3d:
         mesh, _ = tsdf_reconstruction_from_saved_data(
             work_dir=self.work_dir,
             output_dir=self.mesh_dir,
+            bottom_threshold=self.bottom_threshold
         )
 
         # 2. get the mapping
@@ -106,6 +109,7 @@ class Scene_3d:
         self.mesh = mesh
         self.mesh_mapping = mapping
         self.merged_gs = None
+        
     def init_mesh_pos(self, mesh_pos):
         # 确保mesh_pos是torch tensor并且在正确的设备上
         if isinstance(mesh_pos, np.ndarray):
