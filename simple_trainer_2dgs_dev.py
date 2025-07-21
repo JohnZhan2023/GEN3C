@@ -275,7 +275,7 @@ def create_splats_with_optimizers(
     scales = torch.log(dist_avg * init_scale).unsqueeze(-1).repeat(1, 3)  # [N, 3]
     quats = torch.rand((N, 4))  # [N, 4]
     opacities = torch.logit(torch.full((N,), init_opacity))  # [N,]
-    objects_dc = torch.randn((N, 16)) * 0.01
+
 
     params = [
         # name, value, lr
@@ -283,7 +283,6 @@ def create_splats_with_optimizers(
         ("scales", torch.nn.Parameter(scales), 5e-3),
         ("quats", torch.nn.Parameter(quats), 1e-3),
         ("opacities", torch.nn.Parameter(opacities), 5e-2),
-        ("objects_dc", torch.nn.Parameter(objects_dc), 1e-3),
     ]
 
     if feature_dim is None:
@@ -304,7 +303,6 @@ def create_splats_with_optimizers(
     # https://www.cs.princeton.edu/~smalladi/blog/2024/01/22/SDEs-ScalingRules/
     # Note that this would not make the training exactly equivalent, see
     # https://arxiv.org/pdf/2402.18824v1
-    classifier = torch.nn.Conv2d(16, 2, kernel_size=1).to(device)
     optimizers = {
         name: (torch.optim.SparseAdam if sparse_grad else torch.optim.Adam)(
             [{"params": splats[name], "lr": lr * math.sqrt(batch_size)}],
@@ -313,7 +311,7 @@ def create_splats_with_optimizers(
         )
         for name, _, lr in params
     }
-    return splats, optimizers, classifier
+    return splats, optimizers
 
 def load_physical_params(work_dir: str) -> torch.Tensor:
     """加载physical_params作为前景高斯点"""
@@ -370,7 +368,7 @@ class Runner:
         # 加载背景高斯点
         work_list = cfg.result_dir.split("/")[:-1]
         work_dir = "/".join(work_list)
-        background_path = os.path.join(work_dir, "background/background.pt")
+        background_path = os.path.join(work_dir, "foreground/foreground.pt")
         if os.path.exists(background_path):
             print(f"Loading background gaussians from {background_path}")
             self.background_splats = torch.load(background_path, map_location=self.device)
@@ -417,7 +415,7 @@ class Runner:
 
         # Model
         feature_dim = 32 if cfg.app_opt else None
-        self.splats, splat_optimizers, self.classifier = create_splats_with_optimizers(
+        self.splats, splat_optimizers = create_splats_with_optimizers(
             self.parser,
             init_type=cfg.init_type,
             init_num_pts=cfg.init_num_pts,
@@ -437,12 +435,7 @@ class Runner:
 
         # 分离优化器
         self.optimizers = splat_optimizers
-        self.classifier_optimizer = torch.optim.Adam(
-            self.classifier.parameters(),
-            lr=1e-3 * math.sqrt(cfg.batch_size),
-            eps=1e-15 / math.sqrt(cfg.batch_size),
-            betas=(1 - cfg.batch_size * (1 - 0.9), 1 - cfg.batch_size * (1 - 0.999)),
-        )
+
 
         if self.model_type == "2dgs":
             key_for_gradient = "gradient_2dgs"
@@ -534,14 +527,7 @@ class Runner:
         quats = self.splats["quats"]  # [N, 4]
         scales = torch.exp(self.splats["scales"])  # [N, 3]
         opacities = torch.sigmoid(self.splats["opacities"])  # [N,]
-        objects_dc = self.splats["objects_dc"]  # [N, 16]
-        # 使用线性层将16维特征映射到2维(前景/背景)
-        objects_dc = objects_dc.view(-1, 16)  # [N, 16]
-        objects_dc = self.classifier(objects_dc.unsqueeze(-1).unsqueeze(-1)).squeeze(-1).squeeze(-1)  # [N, 2]
-        # 应用softmax得到概率
-        objects_dc_cls = torch.softmax(objects_dc, dim=-1)  # [N, 2]
-        # 获取分类结果(0表示背景,1表示前景)
-        classification = objects_dc_cls.argmax(dim=-1)  # [N]
+      
 
         image_ids = kwargs.pop("image_ids", None)
         if self.cfg.app_opt:
@@ -626,8 +612,6 @@ class Runner:
             normals_from_depth,
             render_distort,
             render_median,
-            objects_dc_cls,
-            classification,  # 返回分割图而不是原始的classification
             info,
         )
 
@@ -781,8 +765,6 @@ class Runner:
                 normals_from_depth,
                 render_distort,
                 render_median,
-                objects_dc_cls,
-                classification,
                 info,
             ) = self.rasterize_splats(
                 camtoworlds=camtoworlds,
@@ -978,7 +960,6 @@ class Runner:
                     {
                         "step": step,
                         "splats": self.splats.state_dict(),
-                        "classifier": self.classifier.state_dict(),  # 保存classifier的状态
                     },
                     f"{self.ckpt_dir}/reconstruction_ckpt_{step}.pt",
                 ) 
@@ -1036,8 +1017,6 @@ class Runner:
                 normals_from_depth,
                 render_distort,
                 render_median,
-                objects_dc_cls,
-                segmentation,
                 info,
             ) = self.rasterize_splats(
                 camtoworlds=camtoworlds,
@@ -1170,7 +1149,7 @@ class Runner:
 
         canvas_all = []
         for i in tqdm.trange(len(camtoworlds), desc="Rendering trajectory"):
-            renders, _, _, surf_normals, _, _, _, _, _ = self.rasterize_splats(
+            renders, _, _, surf_normals, _, _, _ = self.rasterize_splats(
                 camtoworlds=camtoworlds[i : i + 1],
                 Ks=K[None],
                 width=width,
@@ -1229,8 +1208,6 @@ class Runner:
             normals_from_depth,
             render_distort,
             render_median,
-            objects_dc_cls,
-            classification,
             info,
         ) = self.rasterize_splats(
             camtoworlds=c2w[None],
@@ -1309,8 +1286,7 @@ def main(cfg: Config):
         ckpt = torch.load(cfg.ckpt, map_location=runner.device)
         for k in runner.splats.keys():
             runner.splats[k].data = ckpt["splats"][k]
-        if "classifier" in ckpt:
-            runner.classifier.load_state_dict(ckpt["classifier"])
+
         runner.eval(step=ckpt["step"])
         runner.render_traj(step=ckpt["step"])
     else:

@@ -223,20 +223,23 @@ def generate_video_from_images(image_dir, video_path, fps=30):
     print(f"RGB视频已保存到: {video_path}")
 
 
-def segment_gaussians(splats):
+def segment_gaussians(splats, classifier_dict):
     """对高斯点进行分割"""
     with torch.no_grad():
         # 获取object_dc特征
         objects_dc = splats['objects_dc']  # [N, 16]
-        
+        classifier = torch.nn.Linear(3, 2)
+        classifier.load_state_dict(classifier_dict)
+        classifier.cuda()
         # 使用分类器进行预测
-        objects_dc = objects_dc.view(-1, 2)
+        objects_dc = objects_dc.view(-1, 3)
+        objects_dc = classifier(objects_dc)
         objects_dc_cls = torch.softmax(objects_dc, dim=-1)  # [N, 2]
         classification = objects_dc_cls.argmax(dim=-1)  # [N]
         
         # 获取前景和背景的索引
-        foreground_mask = classification == 1  # 假设1表示前景
-        background_mask = classification == 0  # 假设0表示背景
+        foreground_mask = classification == 0  # 假设1表示前景
+        background_mask = classification == 1  # 假设0表示背景
         
         # 分离前景和背景的高斯点
         foreground_splats = {}
@@ -278,11 +281,13 @@ def main():
     
     # 加载模型
     print("正在加载模型...")
-    splats = torch.load(os.path.join(ckpt_folder, "ckpt_9999.pt"))["splats"]
+    ckpt = torch.load(os.path.join(ckpt_folder, "ckpt_9999.pt"))
+    splats = ckpt["splats"]
+    classifier = ckpt["classifier"]
     
     # 进行分割
     print("正在进行分割...")
-    foreground_splats, background_splats = segment_gaussians(splats)
+    foreground_splats, background_splats = segment_gaussians(splats, classifier)
     
     # 保存分割结果
     print("正在保存分割结果...")
