@@ -152,7 +152,7 @@ class Config:
     # Enable depth loss. (experimental)
     depth_loss: bool = False
     # Weight for depth loss
-    depth_lambda: float = 1e-2
+    depth_lambda: float = 1e-1
     depth_end_iter: int = 6000
 
     # Enable normal consistency loss. (Currently for 2DGS only)

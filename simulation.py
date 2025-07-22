@@ -75,17 +75,17 @@ def main(config_path):
             mu = mu,
             sampler = "pbs",
         ),
-        morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, -sim_config['bottom_threshold']), euler = (0, 0, 0))
+        morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, -sim_config['lift_height']), euler = (0, 0, 0))
     )
 
     plane = scene.add_entity(gs.morphs.Plane(
         pos = (0, 0, 0),
-        euler = (0, 10, 0)
+        euler = (0, sim_config['tilt_angle'], 0)
     ))
 
     cam = scene.add_camera(
         res    = (576, 576),
-        pos    = (-1.5, 0.0, 0.5),
+        pos    = (-1.5, 0.0, 1.0),
         lookat = (0, 0, 0.0),
         fov    = 60,
         GUI    = False
@@ -109,7 +109,7 @@ def main(config_path):
             scene_3d.update(i, jam)
 
 
-    scene_3d.imgs2video(fps=24)
+    # scene_3d.imgs2video(fps=24)
     cam.stop_recording(save_to_filename = scene_3d.simulation_dir + '/object.mp4', fps = 90)
 
 if __name__ == "__main__":

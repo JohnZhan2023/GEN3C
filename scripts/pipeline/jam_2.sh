@@ -13,6 +13,9 @@ python simple_trainer_2dgs_dev.py --config examples/configs/jam_2.yaml
 
 conda activate /svl/u/zzli/conda/envs/wpenv
 python simulation.py --config examples/configs/jam_2.yaml
+
+python render_particle_dynamics.py --config examples/configs/jam_2.yaml
+
 python run_video_model_v2.py --config examples/configs/jam_2.yaml
 
 python run_optim_4d_v2.py --config examples/configs/jam_2.yaml

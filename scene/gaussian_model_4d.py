@@ -72,7 +72,7 @@ class GaussianModel:
         background_gs_dir = os.path.join(work_dir, "background/background.pt")
         background_gs = torch.load(background_gs_dir)['splats']
         self._xyz_bg = background_gs['means'].cuda().requires_grad_(False)
-        self._shs_bg = torch.cat([background_gs['sh0'], background_gs['shN']], dim=1).cuda().requires_grad_(False)
+        self._shs_bg = background_gs['sh0'].cuda().requires_grad_(False)
         self._scaling_bg = background_gs['scales'].cuda().requires_grad_(False)
         self._rotation_bg = background_gs['quats'].cuda().requires_grad_(False)
         self._opacity_bg = background_gs['opacities'].cuda().unsqueeze(1).requires_grad_(False)
@@ -80,27 +80,18 @@ class GaussianModel:
         # set the foreground gs using the first frame
         gs_dir = os.path.join(work_dir, "3d", "ckpts")
         first_frame_gs = torch.load(os.path.join(gs_dir, "reconstruction_ckpt_9999.pt"))['splats']
+
+
         scales = first_frame_gs['scales'].cuda()
+        scales.clamp_(min = -15.0)
+        rotation = first_frame_gs['quats'].cuda()
+        rotation = F.normalize(rotation, dim=-1)
         # load the visual_redundancy_mask
         setattr(self, f"t_xyz_{0:03d}", first_frame_gs['means'].cuda())
-        setattr(self, f"t_rotation_{0:03d}", first_frame_gs['quats'].cuda())
+        setattr(self, f"t_rotation_{0:03d}", rotation)
         setattr(self, f"opacity_{0:03d}", first_frame_gs['opacities'].cuda().unsqueeze(1))
         setattr(self, f"scaling_{0:03d}", scales)
         setattr(self, f"sh0_{0:03d}", first_frame_gs['sh0'].cuda())
-        setattr(self, f"shN_{0:03d}", first_frame_gs['shN'].cuda())
-
-        print("==== 高斯参数数值分析（第一帧） ====")
-        analyze_tensor_stats("means", first_frame_gs['means'])
-        analyze_tensor_stats("scales", scales)
-        analyze_tensor_stats("opacities", first_frame_gs['opacities'])
-        analyze_tensor_stats("sh0", first_frame_gs['sh0'])
-
-        print("==== 背景高斯参数数值分析 ====")
-        analyze_tensor_stats("bg_means", background_gs['means'])
-        analyze_tensor_stats("bg_scales", background_gs['scales'])
-        analyze_tensor_stats("bg_opacities", background_gs['opacities'])
-        analyze_tensor_stats("bg_sh0", background_gs['sh0'])
-
 
         # load physical params
         physical_params_dir = os.path.join(work_dir, "physical_params")
@@ -134,12 +125,11 @@ class GaussianModel:
         for t in range(self.num_frames):
             xyz = getattr(self, f"t_xyz_{t:03d}")
             sh0 = getattr(self, f"sh0_{0:03d}")
-            shN = getattr(self, f"shN_{0:03d}")
             scaling = getattr(self, f"scaling_{0:03d}")
             rotation = getattr(self, f"t_rotation_{t:03d}")
             opacity = getattr(self, f"opacity_{0:03d}")
 
-            torch.save({'splats': {'means': xyz, 'sh0': sh0, 'shN': shN, 'scales': scaling, 'quats': rotation, 'opacities': opacity}}, os.path.join(simulation_dir, f"frame_gs_{t:03d}.pt"))
+            torch.save({'splats': {'means': xyz, 'sh0': sh0, 'scales': scaling, 'quats': rotation, 'opacities': opacity}}, os.path.join(simulation_dir, f"frame_gs_{t:03d}.pt"))
 
 
 ###### ------------------ Training ------------------ ######
@@ -171,7 +161,6 @@ class GaussianModel:
                 scaling = getattr(self, f"scaling_{t_idx:03d}")
                 opacity = getattr(self, f"opacity_{t_idx:03d}")
                 sh0 = getattr(self, f"sh0_{t_idx:03d}")
-                shN = getattr(self, f"shN_{t_idx:03d}")
                 
                 # 缩放参数 - 所有点都可以优化
                 optimize_params.append({
@@ -195,13 +184,8 @@ class GaussianModel:
                     "lr": 2.5e-3,
                     "name": f"sh0_{t_idx:03d}",
                 })
-                optimize_params.append({
-                    "params": shN,
-                    "lr": 8e-3,
-                    "name": f"shN_{t_idx:03d}",
-                })
+
                 sh0.requires_grad_(True)
-                shN.requires_grad_(True)
             
             # 旋转参数 - 所有点都可以优化
             optimize_params.append({
@@ -218,7 +202,6 @@ class GaussianModel:
                 "lr": 8e-3,
                 "name": f"xyz_{t_idx:03d}",
             })
-        
         self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
 
 ###### ------------------ Getters ------------------ ######
@@ -235,20 +218,9 @@ class GaussianModel:
     
     def get_features(self, t=0):
         """获取指定帧的特征（球谐系数）"""
-        # sh0_list = []
-        # shN_list = []
-        # for i in range(t+1):
-        #     sh0 = getattr(self, f"sh0_{i:03d}")
-        #     shN = getattr(self, f"shN_{i:03d}")
-        #     sh0_list.append(sh0)
-        #     shN_list.append(shN)
-        # sh0_list = torch.cat(sh0_list, dim=0)
-        # shN_list = torch.cat(shN_list, dim=0)
-        # # concat
-        # features = torch.cat([sh0_list, shN_list], dim=1)
+
         sh0 = getattr(self, f"sh0_{0:03d}")
-        shN = getattr(self, f"shN_{0:03d}")
-        features = torch.cat([sh0, shN], dim=1)
+        features = sh0
         return features
     
     def get_opacity(self, t=0):

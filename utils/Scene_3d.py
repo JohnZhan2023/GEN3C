@@ -244,8 +244,8 @@ class Scene_3d:
             load_path = os.path.join(load_dir, f"camera_{img_id:04d}.npz")  
             cam = Camera(img_id, load_path)
             camera_list.append(cam)
-            os.makedirs(os.path.join(self.render_dir, f"camera_{img_id}"), exist_ok=True)
-            os.makedirs(os.path.join(self.render_dir, f"camera_{img_id}_flow"), exist_ok=True)
+            # os.makedirs(os.path.join(self.render_dir, f"camera_{img_id}"), exist_ok=True)
+            # os.makedirs(os.path.join(self.render_dir, f"camera_{img_id}_flow"), exist_ok=True)
         
         self.camera_list = camera_list
 
@@ -284,7 +284,7 @@ class Scene_3d:
         current_mesh_pos = torch.from_numpy(current_mesh_pos).to(self.device)
         self.save_physical_params(sid, jam)
         self.update_gs_pos(current_mesh_pos) 
-        self.render_simulation(sid)
+        # self.render_simulation(sid)
 
 
 if __name__ == "__main__":

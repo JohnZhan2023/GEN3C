@@ -33,6 +33,7 @@ sys.path.append("segment_anything")
 from sam2.build_sam import build_sam2_video_predictor
 from seg_video import load_video, generate_masks, save_results
 from toolkit.imaging import process_mask_dict, save_mask_comparison 
+from toolkit.flow_visualization import process_image_sequence
 
 warnings.filterwarnings("ignore")
 
@@ -149,7 +150,7 @@ def run(args):
     masks_dicts = []
     sam2_predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml", "segment_anything/checkpoints/sam2.1_hiera_large.pt")
     for camera_id in args.camera_list:
-        video_dir = os.path.join(video_path, f"camera_{camera_id}_flow/sdedit_{args.sdedit_strength:.3f}/without_mask")
+        video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength:.3f}/without_mask")
         masks_dict = generate_masks(video_dir+"/output.mp4", sam2_predictor)
         # original_mask = masks_dict[0].copy()
         # save_mask_comparison(original_mask, masks_dict[0], "comparison.png")
@@ -162,7 +163,7 @@ def run(args):
     frames_all = []
     # 加载视频帧
     for camera_id in args.camera_list:
-        video_dir = os.path.join(video_path, f"camera_{camera_id}_flow/sdedit_{args.sdedit_strength:.3f}/without_mask/output")
+        video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength:.3f}/without_mask/output")
         frames = sorted(os.listdir(video_dir))
         frames = [os.path.join(video_dir, frame) for frame in frames]
         frames_this_traj = []
@@ -184,12 +185,12 @@ def run(args):
         frames_all.append(frames_this_traj)
 
     optimize_iterations = args.optimize_iterations
-    gaussians.training_4d_setup(T)
 
     # 设置输出目录
     output_dir = args.output_dir
     gaussians_dir = os.path.join(output_dir, "gaussians")  # 高斯数据保存目录
     images_dir = os.path.join(output_dir, "images")  # 添加图像保存目录
+    render_dir = os.path.join(output_dir, "optimization_render")
     os.makedirs(output_dir, exist_ok=True)
     os.makedirs(gaussians_dir, exist_ok=True)
     os.makedirs(images_dir, exist_ok=True)  # 创建图像保存目录
@@ -203,10 +204,13 @@ def run(args):
     gaussians.training_4d_setup(T)
 
     for iter_idx in tqdm(range(optimize_iterations)):
-        if iter_idx % 100 == 0:
+        if iter_idx % 100 == 0 and iter_idx != 0:
             for i, camera_id in enumerate(args.camera_list):
-                render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=i)
-            render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=1)
+                img_dir = render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
+                # flow_dir = os.path.join(render_dir, f"render_video_{iter_idx:04d}_{i:04d}_flow")
+                # os.makedirs(flow_dir, exist_ok=True)
+                # process_image_sequence(img_dir, flow_dir)
+            # render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=1)
 
   
         if iter_idx == 500:
@@ -257,46 +261,54 @@ def run(args):
 
 def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=None):
     T = 49
-    camera_list = [0, 10, 65, 108, 45]
-    scene_3d.load_camera_params(camera_list)
+    # camera_list = [0, 10, 65, 108, 45]
+    # camera_list = scene_3d.camera_list
+    # scene_3d.load_camera_params(camera_list)
+    img_dir = os.path.join(output_dir, f"render_video_{iter_idx:04d}_{fix_camera:04d}")
+    os.makedirs(img_dir, exist_ok=True)
 
     for tid in range(T):
         if fix_camera is not None:
             cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
         else:
             cam = scene_3d.get_camera_by_id(tid)  # 使用对应帧的相机
+        # means = gaussians.get_xyz(tid)
+        # means_bg = gaussians.get_xyz_bg()
+        # means = torch.cat([means_bg, means], dim=0)
+        # quats = gaussians.get_rotation_all(tid)
+        # scales = gaussians.get_scaling_all(tid)
+        # opacities = gaussians.get_opacity_all(tid)
+        # colors = gaussians.get_features_all(tid)
         means = gaussians.get_xyz(tid)
-        means_bg = gaussians.get_xyz_bg()
-        means = torch.cat([means_bg, means], dim=0)
-        quats = gaussians.get_rotation_all(tid)
-        scales = gaussians.get_scaling_all(tid)
-        opacities = gaussians.get_opacity_all(tid)
-        colors = gaussians.get_features_all(tid)
+        quats = gaussians.get_rotation(tid)
+        scales = gaussians.get_scaling(tid)
+        opacities = gaussians.get_opacity(tid)
+        colors = gaussians.get_features(tid)
         
         # 修改这里：调整维度顺序
         render_image, render_alpha = render_gs(cam, means, quats, scales, opacities, colors)  # [1, H, W, 3]
         render_image = render_image[..., :3]
         render_image = render_image.squeeze(0)  # [H, W, 3]
         render_image = render_image.detach().cpu().numpy()  # 转换为numpy数组
-        render_image = (render_image * 255).astype(np.uint8)  # 转换到0-255范围
+        render_image = (render_image * 255).clip(0, 255).astype(np.uint8)  # 转换到0-255范围
         
         # 确保图像维度是[H, W, 3]
         if render_image.shape[0] == 3:  # 如果维度是[3, H, W]
             render_image = render_image.transpose(1, 2, 0)
         
         # 保存为PNG图像
-        imageio.imsave(os.path.join(output_dir, f"render_{iter_idx:04d}_{tid:04d}.png"), render_image)
+        imageio.imsave(os.path.join(img_dir, f"{tid:04d}.png"), render_image)
     
     # 如果需要，可以把所有PNG合成为视频
     images = []
     for tid in range(T):
-        img_path = os.path.join(output_dir, f"render_{iter_idx:04d}_{tid:04d}.png")
+        img_path = os.path.join(img_dir, f"{tid:04d}.png")
         images.append(imageio.imread(img_path))
         # rm the image
-        os.remove(img_path)
     
     # 保存视频
     imageio.mimsave(os.path.join(output_dir, f"render_video_{iter_idx:04d}_{fix_camera}.mp4"), images, fps=24)
+    return img_dir
 
 def start_server():
     socketio.run(app, host="0.0.0.0", port=7776)
@@ -451,7 +463,7 @@ if __name__ == "__main__":
             config = yaml.safe_load(f)
         args.work_dir = config["work_dir"]
         args.video_path = config["optimization_config"]["video_with_flow"]
-        args.output_dir = config["optimization_config"]["output_folder"]
+        args.output_dir = config["work_dir"]
         args.optimize_iterations = config["optimization_config"]["num_inference_steps"]
         args.camera_list = config["optimization_config"]["camera_list"]
         args.sdedit_strength = config["optimization_config"]["sdedit_strength"]

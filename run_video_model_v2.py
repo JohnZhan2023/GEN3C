@@ -222,8 +222,8 @@ def main():
         args.sdedit_strengths = config["video_config"]["sdedit_strengths"]
         camera_list = config["simulator_config"]["camera_list"]
         for camera_id in camera_list:
-            input_flow_list.append(os.path.join(args.input_folder, 'render_output', f'camera_{camera_id}_flow'))
-            input_video_list.append(os.path.join(args.input_folder, 'render_output', f'camera_{camera_id}_render.mp4'))
+            input_flow_list.append(os.path.join(args.input_folder, 'render_output', f'render_video_{camera_id}_flow'))
+            input_video_list.append(os.path.join(args.input_folder, 'render_output', f'render_video_{camera_id}.mp4'))
     for input_flow, input_video in zip(input_flow_list, input_video_list):
         args.input_flow_path = input_flow
         args.input_video_path = input_video

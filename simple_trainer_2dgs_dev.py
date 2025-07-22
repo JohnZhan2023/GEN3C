@@ -264,7 +264,7 @@ def create_splats_with_optimizers(
     if physical_params is not None:
         # 使用physical_params作为初始点
         points = physical_params[:, :3] + torch.tensor([0, 0, bottom_threshold]) # 取前3列作为xyz坐标
-        rgbs = torch.zeros((len(points), 3))  # 初始化为黑色
+        rgbs = torch.zeros((len(points), 3))  # 初始化为白色
     elif init_type == "sfm":
         points = torch.from_numpy(parser.points).float()
         rgbs = torch.from_numpy(parser.points_rgb / 255.0).float()
@@ -283,7 +283,7 @@ def create_splats_with_optimizers(
     params = [
         # name, value, lr
         ("means", torch.nn.Parameter(points), 0 * scene_scale),
-        ("scales", torch.nn.Parameter(scales), 5e-3),
+        ("scales", torch.nn.Parameter(scales), 0),
         ("quats", torch.nn.Parameter(quats), 1e-3),
         ("opacities", torch.nn.Parameter(opacities), 5e-2),
     ]
@@ -800,7 +800,39 @@ class Runner:
             )
             
             masks = data["mask"].to(device) if "mask" in data else None
-         
+            
+            def overlay_mask_on_colors(colors, masks, alpha=0.4):
+                """
+                将mask区域用透明绿色覆盖在colors上，并保存到tmp目录。
+                colors: [B, H, W, 3]，范围[0,1]
+                masks:  [B, H, W]，bool或0/1
+                alpha:  绿色的透明度
+                """
+                if masks is None:
+                    return
+                green = torch.tensor([0.0, 1.0, 0.0], device=colors.device, dtype=colors.dtype)
+                mask_expanded = masks.unsqueeze(-1).expand_as(colors)
+                green_layer = green.view(1, 1, 1, 3).expand_as(colors)
+                overlayed = torch.where(mask_expanded, colors * (1 - alpha) + green_layer * alpha, colors)
+                # 保存图片
+                import os
+                import imageio
+                os.makedirs('tmp', exist_ok=True)
+                # 假设有step和image_ids变量
+                img_id = image_ids[0].item() if 'image_ids' in locals() else 0
+                fname = f'tmp/overlay_step{step}_img{img_id}.png'
+                # 只保存第一个batch
+                arr = overlayed[0].detach().cpu().numpy()
+                arr = (arr * 255).clip(0, 255).astype('uint8')
+                print("range of arr", arr.min(), arr.max())
+                imageio.imwrite(fname, arr)
+                print(f"Overlay mask image saved to {fname}")
+                # 不返回任何内容
+                exit()
+                return
+  
+            # colors_before_mask = colors.clone() 
+            # overlay_mask_on_colors(colors_before_mask, masks)
             if masks is not None:
                 pixels = pixels * masks[..., None]
                 colors = colors * masks[..., None]
@@ -1275,7 +1307,7 @@ def update_config_from_yaml(cfg: Config, yaml_config: Dict) -> Config:
     
     cfg.data_dir = yaml_config["work_dir"]+"/3d"
     cfg.result_dir = yaml_config["work_dir"]+"/3d"
-    cfg.bottom_threshold = yaml_config["simulator_config"]["bottom_threshold"]
+    cfg.bottom_threshold = yaml_config["simulator_config"]["lift_height"]
     return cfg
 
 def main(cfg: Config):

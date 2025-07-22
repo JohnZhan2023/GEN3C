@@ -1,0 +1,207 @@
+import gc
+import random
+from argparse import ArgumentParser
+from pathlib import Path
+from PIL import Image
+import imageio
+import os
+from datetime import datetime
+import threading
+from flask import Flask, request
+from flask_socketio import SocketIO, emit
+from flask_cors import CORS
+import matplotlib.pyplot as plt
+
+# from transformers import OneFormerForUniversalSegmentation, OneFormerProcessor
+import numpy as np
+import torch
+from tqdm import tqdm
+
+from pytorch3d.renderer import PerspectiveCameras
+
+from gaussian_renderer import render, render_w_shit, render_w_shit_flow, render_w_shit_da, render_dynamic, render_dynamic_4d_single_frame
+from scene.gaussian_model_4d import GaussianModel
+from utils.loss import l1_loss, ssim
+from util.utils import load_example_yaml, convert_pt3d_cam_to_3dgs_cam
+import time
+import cv2
+import warnings
+from utils.Scene_3d import Scene_3d
+from toolkit.render import render_gs
+import sys
+sys.path.append("segment_anything")
+from sam2.build_sam import build_sam2_video_predictor
+from seg_video import load_video, generate_masks, save_results
+from toolkit.imaging import process_mask_dict, save_mask_comparison 
+from toolkit.flow_visualization import process_image_sequence
+
+warnings.filterwarnings("ignore")
+
+
+app = Flask(__name__)
+CORS(app)  # Enable CORS on the Flask app
+socketio = SocketIO(app, cors_allowed_origins="*")  # Allow all origins for SocketIO
+
+xyz_scale = 1000
+client_id = None
+scene_name = None
+view_matrix = [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+view_matrix_wonder = [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+background = torch.tensor([0.7, 0.7, 0.7], dtype=torch.float32, device="cuda")
+latest_frame = None
+latest_viz = None
+keep_rendering = True
+iter_number = None
+kf_gen = None
+gaussians = None
+opt = None
+scene_dict = None
+style_prompt = None
+pt_gen = None
+change_scene_name_by_user = False
+exist_obj_names = None
+
+sim = None
+movement = None
+already_object_pts_num = 0
+
+# Event object used to control the synchronization
+start_event = threading.Event()
+gen_event = threading.Event()
+
+
+def empty_cache():
+    torch.cuda.empty_cache()
+    gc.collect()
+
+
+def seeding(seed):
+    if seed == -1:
+        seed = np.random.randint(2**32)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    np.random.seed(seed)
+    random.seed(seed)
+    print(f"running with seed: {seed}.")
+
+def run(args):
+    global client_id, view_matrix, scene_name, latest_frame, keep_rendering, kf_gen, latest_viz, gaussians, opt, background, scene_dict, style_prompt, pt_gen, change_scene_name_by_user
+    global sim, movement, exist_obj_names
+
+    ###### ------------------ Path loading ------------------ ######
+    work_dir = args.work_dir
+
+    
+    gaussians = GaussianModel(sh_degree=0)
+    gaussians.load_from_work_dir(work_dir)
+
+    T = 49  # 总帧数
+
+
+    # 设置输出目录
+    output_dir = args.work_dir
+
+    render_dir = os.path.join(output_dir, "render_output")
+    os.makedirs(output_dir, exist_ok=True)
+
+
+    ###### ------------------ Load Scene ------------------ ######
+    scene_3d = Scene_3d(work_dir)
+
+    scene_3d.load_camera_params(args.camera_list)
+
+    for i, camera_id in enumerate(args.camera_list):
+        img_dir = render_final_result(scene_3d, gaussians, render_dir, fix_camera=i)
+        flow_dir = os.path.join(render_dir, f"render_video_{args.camera_list[i]}_flow")
+        os.makedirs(flow_dir, exist_ok=True)
+        process_image_sequence(img_dir, flow_dir)
+
+
+
+def render_final_result(scene_3d, gaussians, output_dir, fix_camera=None):
+    T = 49
+    # camera_list = [0, 10, 65, 108, 45]
+    camera_list = scene_3d.camera_list
+    # scene_3d.load_camera_params(camera_list)
+    img_dir = os.path.join(output_dir, f"render_video_{camera_list[fix_camera].img_id}")
+
+    os.makedirs(img_dir, exist_ok=True)
+
+    for tid in range(T):
+        if fix_camera is not None:
+            cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
+        else:
+            cam = scene_3d.get_camera_by_id(tid)  # 使用对应帧的相机
+        # means = gaussians.get_xyz(tid)
+        # means_bg = gaussians.get_xyz_bg()
+        # means = torch.cat([means_bg, means], dim=0)
+        # quats = gaussians.get_rotation_all(tid)
+        # scales = gaussians.get_scaling_all(tid)
+        # opacities = gaussians.get_opacity_all(tid)
+        # colors = gaussians.get_features_all(tid)
+        means = gaussians.get_xyz(tid)
+        quats = gaussians.get_rotation(tid)
+        scales = gaussians.get_scaling(tid)
+        opacities = gaussians.get_opacity(tid)
+        colors = gaussians.get_features(tid)
+        
+        # 修改这里：调整维度顺序
+        render_image, render_alpha = render_gs(cam, means, quats, scales, opacities, colors)  # [1, H, W, 3]
+        render_image = render_image[..., :3]
+        render_image = render_image.squeeze(0)  # [H, W, 3]
+        render_image = render_image.detach().cpu().numpy()  # 转换为numpy数组
+        # analyze the render_image's value range
+        # print(f"render_image's value range: {render_image.min()}, {render_image.max()}")
+        render_image = (render_image * 255).clip(0, 255).astype(np.uint8)  # 转换到0-255范围
+        
+        # 确保图像维度是[H, W, 3]
+        if render_image.shape[0] == 3:  # 如果维度是[3, H, W]
+            render_image = render_image.transpose(1, 2, 0)
+        
+        # 保存为PNG图像
+        imageio.imsave(os.path.join(img_dir, f"{tid:04d}.png"), render_image)
+    
+    # 如果需要，可以把所有PNG合成为视频
+    images = []
+    for tid in range(T):
+        img_path = os.path.join(img_dir, f"{tid:04d}.png")
+        images.append(imageio.imread(img_path))
+        # rm the image
+    
+    # 保存视频
+    imageio.mimsave(os.path.join(output_dir, f"render_video_{camera_list[fix_camera].img_id}.mp4"), images, fps=24)
+    return img_dir
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser()
+    # parser.add_argument("--work_dir", type=str, default="3d_result/jam_4")
+    # parser.add_argument("--video_path", type=str, default="3d_result/jam_4_flow/sdedit_0.850/without_mask")
+    # parser.add_argument("--output_dir", type=str, default="3d_result/jam_4_optimize_3d")
+    # parser.add_argument("--optimize_iterations", type=int, default=501)
+    parser.add_argument("--config", type=str, required=False,
+                      help='Path to config file')
+    args = parser.parse_args()
+    if args.config is not None:
+        with open(args.config, 'r') as f:
+            import yaml
+            config = yaml.safe_load(f)
+        args.work_dir = config["work_dir"]
+        args.camera_list = config["simulator_config"]["camera_list"]
+        print("args.camera_list", args.camera_list)
+
+
+    try:
+        # 运行主要的优化循环
+        run(args)
+    except KeyboardInterrupt:
+        print("\nReceived keyboard interrupt, shutting down...")
+    except Exception as e:
+        print(f"Error in main thread: {str(e)}")
+        import traceback
+        traceback.print_exc()
+    finally:
+        print("Shutting down server...")
+        # 这里可以添加清理代码
+        os._exit(0)  # 强制退出所有线程

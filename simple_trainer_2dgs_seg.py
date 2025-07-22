@@ -152,7 +152,7 @@ class Config:
     # Enable depth loss. (experimental)
     depth_loss: bool = False
     # Weight for depth loss
-    depth_lambda: float = 1e-2
+    depth_lambda: float = 2e-3
     depth_end_iter: int = 6000
 
     # Enable normal consistency loss. (Currently for 2DGS only)
@@ -508,7 +508,7 @@ class Runner:
             scales = scales[final_foreground_mask]
             opacities = opacities[final_foreground_mask]
             colors = colors[final_foreground_mask]
-        
+
         if self.model_type == "2dgs":
             (
                 render_colors,
@@ -768,8 +768,6 @@ class Runner:
             )
             image_ids = data["image_id"].to(device)
             if cfg.depth_loss:
-                # depths和depths_gt已经是对齐的深度图 [1, H, W, 1]
-                depths = data["depths"].to(device)  # [1, H, W, 1]
                 depths_gt = data["depths"].to(device)  # [1, H, W, 1]
                 masks = data["mask"].to(device) if "mask" in data else None # [1, H, W]
 
@@ -804,10 +802,10 @@ class Runner:
                 near_plane=cfg.near_plane,
                 far_plane=cfg.far_plane,
                 image_ids=image_ids,
-                render_mode="RGB" if cfg.depth_loss else "RGB+D",
+                render_mode="RGB+ED" if cfg.depth_loss else "RGB+D",
                 distloss=self.cfg.dist_loss,
             )
-     
+
             if renders.shape[-1] == 4:
                 colors, depths = renders[..., 0:3], renders[..., 3:4]
             else:
