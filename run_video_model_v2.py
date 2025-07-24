@@ -26,7 +26,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-def resize_flow(flow, new_size=(720, 720)):
+def resize_flow(flow, new_size=(480, 720)):
     """
     Resize a flow field of shape (2, H, W) to (2, new_H, new_W).
 
@@ -37,7 +37,7 @@ def resize_flow(flow, new_size=(720, 720)):
     Returns:
         numpy.ndarray: Resized flow of shape (2, new_H, new_W).
     """
-    resized_flow = np.zeros((2, new_size[0], new_size[1]), dtype=flow.dtype)
+    resized_flow = np.zeros((2, new_size[1], new_size[0]), dtype=flow.dtype)
 
     for i in range(2):  # Resize each flow channel separately
         resized_flow[i] = cv2.resize(flow[i], new_size, interpolation=cv2.INTER_LINEAR)
@@ -72,33 +72,27 @@ def main_warp_noise(args):
         frame_flows = sorted([os.path.join(video, f) for f in os.listdir(video) if f.endswith('.npy')])
         frame_flows = [np.load(flow_file) for flow_file in frame_flows]
         for i in range(len(frame_flows)):
-            frame_flows[i] = frame_flows[i] * 2 * 512 - 512
+            frame_flows[i][..., 0] = frame_flows[i][..., 0] * 2 * 1280 - 1280
+            frame_flows[i][..., 1] = frame_flows[i][..., 1] * 2 * 704 - 704
         
         print("Number of frames for optical flow:", len(frame_flows))
-        print("Shape of each frame:", frame_flows[0].shape)
+        print("Shape of each frame:", frame_flows[0].shape) # ( 704, 1280, 2)
 
         frame_flows = frame_flows[0:48] # rp.resize_list(frame_flows, length=48)
         for i in range(len(frame_flows)):
-            frame_flows[i] = resize_flow(frame_flows[i])
+            frame_flows[i] = resize_flow(frame_flows[i]) # （720, 720, 2）
+
         for i in range(len(frame_flows)):
-            frame_flows[i] = frame_flows[i] * (720 / 512)
-        for i in range(len(frame_flows)):
-            frame_flows[i] = frame_flows[i][:, crop_start:crop_start + 480, :]
+            frame_flows[i][0] = frame_flows[i][0] * (720 / 1280) # （720, 720, 2）
+            frame_flows[i][1] = frame_flows[i][1] * (480 / 704) # （720, 720, 2）
+
 
         frame_flows = rp.as_numpy_array(frame_flows)
+        frame_flows = frame_flows.transpose(0, 1, 3, 2)
         print("Shape of optical flow:", frame_flows.shape)
         video = frame_flows
         input_flow = True
         
-    elif rp.is_video_file(video):
-        FRAME = 2**-1
-        video=rp.load_video(video)
-        #Preprocess the video
-        video=rp.resize_list(video,length=49) #Stretch or squash video to 49 frames (CogVideoX's length)
-        video=rp.resize_images_to_hold(video,height=480,width=720)
-        for i in range(len(video)):
-            video[i] = video[i][crop_start:crop_start + 480, :, :]
-        video=rp.as_numpy_array(video)
     else:
         raise ValueError(f"The given video={repr(video)} is not a optical flow folder or a video file")
 
@@ -150,9 +144,6 @@ def main_cut_and_drag(args):
     print("Running with sdedit_strength:", sdedit_strengths)
     print("Running without mask (mask_strength_gap: -1)")
     
-    # 使用第一帧作为输入图像
-    input_image = os.path.join(output_folder, os.path.basename(args.input_video_path))
-    
     for sdedit_strength in sdedit_strengths:
         # 只运行不使用mask的情况
         mask_sdedit_strength = -1
@@ -164,7 +155,9 @@ def main_cut_and_drag(args):
         sample_path = output_folder
         noise_downtemp_interp = "nearest"
         # 使用None让函数自动选择第一帧作为图像
-        image = None
+        # get the camera_id from the input_folder
+        camera_id = args.input_flow_path.split("/")[-1].split("_")[-2]
+        image = os.path.join(args.input_folder, f"3d/images/{camera_id}.png")
         guidance_scale = 6
         mask_strength = -1  # 确保mask_strength为-1
 
@@ -202,7 +195,7 @@ def main():
                       help='Path to input folder, for the entire simulation output')
     parser.add_argument('--output_folder', type=str, required=False,
                       help='Path to output folder')
-    parser.add_argument('--crop_start', type=int, default=0,
+    parser.add_argument('--crop_start', type=int, default=120,
                       help='Where to start cropping (default: 120)')
     parser.add_argument('--num_inference_steps', type=int, default=25,
                       help='Number of inference steps (default: 25)')

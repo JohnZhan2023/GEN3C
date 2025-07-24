@@ -2,6 +2,7 @@ CUDA_HOME=$CONDA_PREFIX PYTHONPATH=$(pwd) python cosmos_predict1/diffusion/infer
 
 
 python submodules/vggt/demo_colmap.py --config_path examples/configs/jam_2.yaml
+scripts/img-to-3D/colmap.sh 3d_result/jam_2/images 3d_result/jam_2
 python seg_video.py --config_path examples/configs/jam_2.yaml
 python submodules/Depth-Anything/run_video.py --encoder vitl --video-path 3d_result/jam_2/jam_2.mp4 --outdir 3d_result/jam_2/3d
 

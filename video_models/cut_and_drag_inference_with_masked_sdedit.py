@@ -141,6 +141,19 @@ def retrieve_timesteps(sdedit_strength, num_inference_steps):
     timesteps = timesteps.tolist()
     return timesteps, step_ratio
 
+def resize_and_center_crop(img, target_size=(480, 720)):
+    # img: PIL.Image
+    target_h, target_w = target_size
+    w, h = img.size
+    scale = target_h / h
+    new_w = int(w * scale)
+    img = img.resize((new_w, target_h), Image.BICUBIC)
+    # center crop
+    left = (new_w - target_w) // 2
+    right = left + target_w
+    img = img.crop((left, 0, right, target_h))
+    return img
+
 @rp.memoized
 def load_sample_cartridge(
     sample_path: str,
@@ -185,10 +198,13 @@ def load_sample_cartridge(
 
         video_file=rp.path_join(sample_path,'input.mp4')
         instance_video = rp.load_video(video_file)
-        instance_video = rp.resize_list(instance_video, length=49)
-        instance_video = rp.resize_images_to_hold(instance_video,height=480,width=720)
+        instance_video = rp.resize_list(instance_video, length=49) # (49, 704, 1280, 3)
+        # import ipdb; ipdb.set_trace()
+        # instance_video = rp.resize_images_to_hold(instance_video,height=480,width=720)
+        # directly resize the video to 480x720 not using rp.resize_images_to_hold
+        instance_video = [cv2.resize(frame, (720, 480), interpolation=cv2.INTER_LINEAR) for frame in instance_video]
         for i in range(len(instance_video)):
-            instance_video[i] = instance_video[i][crop_start:crop_start + 480, :, :]
+            instance_video[i] = instance_video[i][:, :, :]
         instance_video = rp.as_torch_images(instance_video) # [0,1]
         instance_video = instance_video * 2 - 1 # [-1,1]
 
@@ -309,6 +325,11 @@ def load_sample_cartridge(
         sample_image = rp.as_pil_image(rp.as_numpy_image(sample_video[0, :, 0].float()/2+.5))
     elif isinstance(image, str) : sample_image = rp.as_pil_image(rp.as_rgb_image(rp.load_image(image)))
     else                        : sample_image = rp.as_pil_image(rp.as_rgb_image(image))
+    # resize sample_image to 720x480
+    sample_image = resize_and_center_crop(sample_image)
+    # save sample_image to disk
+    sample_image.save("sample_image.png")
+
 
     metadata = rp.gather_vars('sample_path degradation downtemp_noise bg_noise masks_tensor sample_gif_path sample_video sample_noise noise_downtemp_interp')
     settings = rp.gather_vars('num_inference_steps sdedit_strength mask_strength guidance_scale'+0*'v2v_strength')
@@ -448,8 +469,10 @@ def run_pipe(
         mask_strength=cartridge.settings.mask_strength,
         # generator=torch.Generator(device=device).manual_seed(42),
     ).frames[0]
+    # resize the video to 704*1280
+    video = [frame.resize((1280, 704), Image.BILINEAR) if isinstance(frame, Image.Image) else frame for frame in video]
 
-    export_to_video(video, output_mp4_path, fps=8)
+    export_to_video(video, output_mp4_path, fps=24)
 
     frames_dir = os.path.join(os.path.dirname(output_mp4_path.replace(".mp4", "")), os.path.basename(output_mp4_path).replace(".mp4", ""))
     os.makedirs(frames_dir, exist_ok=True)

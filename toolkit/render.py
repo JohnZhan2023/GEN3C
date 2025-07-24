@@ -5,7 +5,7 @@ import os
 from gsplat.rendering import rasterization_2dgs
 
 
-def render_gs(cam, means, quats, scales, opacities, colors):
+def render_gs(cam, means, quats, scales, opacities, colors, background_color):
     """渲染3D高斯球"""
     # 确保输入是float32类型
     worldtocam = torch.linalg.inv(cam.camtoworld).float()
@@ -56,6 +56,7 @@ def render_gs(cam, means, quats, scales, opacities, colors):
         near_plane=0.2,
         far_plane=200.0,
         radius_clip=0.0,
+        backgrounds=torch.tensor(background_color).to(cam.device).view(1, 3),
     )
     return render_colors, render_alphas
 

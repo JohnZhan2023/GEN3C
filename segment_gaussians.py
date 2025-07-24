@@ -46,24 +46,24 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
         print("Warning: No scene info file found, using default scale 1.0")
     
     # 加载相机位姿和内参
-    # poses = []
-    # intrinsics = []
-    # num_views = len(os.listdir(cam_pose_folder))
+    poses = []
+    intrinsics = []
+    num_views = len(os.listdir(cam_pose_folder))
     
-    # for i in range(num_views):
-    #     pose_data = np.load(os.path.join(cam_pose_folder, f"camera_{i:04d}.npz"))
-    #     # 假设文件中包含K和camtoworld
-    #     K = pose_data['K']  # 相机内参矩阵 [3, 3]
-    #     camtoworld = pose_data['camtoworld']  # 相机外参矩阵 [4, 4]
+    for i in range(num_views):
+        pose_data = np.load(os.path.join(cam_pose_folder, f"camera_{i:04d}.npz"))
+        # 假设文件中包含K和camtoworld
+        K = pose_data['K']  # 相机内参矩阵 [3, 3]
+        camtoworld = pose_data['camtoworld']  # 相机外参矩阵 [4, 4]
         
-    #     # 应用场景尺度修正到相机位姿
-    #     # camtoworld[:3, 3] /= scene_scale
+        # 应用场景尺度修正到相机位姿
+        # camtoworld[:3, 3] /= scene_scale
         
-    #     poses.append(camtoworld)
-    #     intrinsics.append(K)
-    camera_path = os.path.join(args.save_dir, "3d", "camera_paths", "default.json")
-    from toolkit.camera import load_cameras_from_path
-    poses, intrinsics = load_cameras_from_path(camera_path)
+        poses.append(camtoworld)
+        intrinsics.append(K)
+    # camera_path = os.path.join(args.save_dir, "3d", "camera_paths", "default.json")
+    # from toolkit.camera import load_cameras_from_path
+    # poses, intrinsics = load_cameras_from_path(camera_path)
 
     
     print(f"Applied scene scale {scene_scale} to camera poses")

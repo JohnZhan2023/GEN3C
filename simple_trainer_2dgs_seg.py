@@ -163,7 +163,7 @@ class Config:
     normal_start_iter: int = 7_000
 
     # Distortion loss. (experimental)
-    dist_loss: bool = False
+    dist_loss: bool = True
     # Weight for distortion loss
     dist_lambda: float = 1e-1
     # Iteration to start distortion loss regulerization
@@ -229,7 +229,7 @@ def create_splats_with_optimizers(
         ("scales", torch.nn.Parameter(scales), 5e-3),
         ("quats", torch.nn.Parameter(quats), 1e-3),
         ("opacities", torch.nn.Parameter(opacities), 5e-2),
-        ("objects_dc", torch.nn.Parameter(objects_dc), 1e-3),
+        ("objects_dc", torch.nn.Parameter(objects_dc), 4e-3),
     ]
 
     if feature_dim is None:
@@ -259,7 +259,10 @@ def create_splats_with_optimizers(
         for name, _, lr in params
     }
 
-    classifier = torch.nn.Linear(3, 2).cuda()
+    # classifier = torch.nn.Linear(3, 2).cuda()
+    classifier = torch.nn.Sequential(
+        torch.nn.Linear(3, 2),
+    ).cuda()
     
 
     return splats, optimizers, classifier
@@ -326,15 +329,16 @@ class Runner:
 
         images_order = self.parser.image_names
         unordered_camtoworlds = self.parser.camtoworlds
-        assert len(self.parser.Ks_dict) == 1
-        K = self.parser.Ks_dict[1]
+        # assert len(self.parser.Ks_dict) == 1
+        # K = self.parser.Ks_dict[1]
         for i in range(len(unordered_camtoworlds)):
             # get the index from images_order
             try:
-                idx = images_order.index(f"{i}.jpg")
+                idx = images_order.index(f"{i}.png")
             except:
                 continue
             camtoworld = unordered_camtoworlds[idx]
+            K = self.parser.Ks_dict[i+1]
             save_camera_params(K, camtoworld, img_id=i, save_dir=cam_pose)
 
         # # 修复索引匹配问题：使用正确的相机ID
@@ -822,8 +826,25 @@ class Runner:
                 step=step,
                 info=info,
             )
-            
+            def dilate_masks_lr(masks, kernel_size=5, iterations=1):
+                # masks: [B, H, W] or [B, 1, H, W]
+                if masks.dim() == 4:
+                    masks = masks.squeeze(1)  # [B, H, W]
+                masks_np = masks.cpu().numpy().astype(np.uint8)
+                # 只在水平方向膨胀
+                kernel = np.ones((1, kernel_size), np.uint8)
+                dilated = []
+                for mask in masks_np:
+                    dilated_mask = cv2.dilate(mask, kernel, iterations=iterations)
+                    dilated.append(dilated_mask)
+                dilated = np.stack(dilated)
+                dilated = torch.from_numpy(dilated).to(masks.device)
+                if dilated.dim() == 3:
+                    dilated = dilated.unsqueeze(1)  # [B, 1, H, W]
+                return dilated
             masks = data["mask"].to(device) if "mask" in data else None
+            # if masks is not None:
+            #     masks = dilate_masks_lr(masks, kernel_size=3, iterations=1)
             
 
             if SEG_FLAG:
@@ -846,8 +867,7 @@ class Runner:
                     near_plane=cfg.near_plane,
                     far_plane=cfg.far_plane,
                     image_ids=image_ids,
-                    render_mode="RGB",
-                    distloss=self.cfg.dist_loss,
+                    render_mode="RGB"
                 )
                 colors_long = cls_colors.reshape(-1, 3).cuda()  # [N, 3]
                 masks_long = masks.reshape(-1).long().cuda()           # [N]
@@ -874,10 +894,10 @@ class Runner:
                 # 添加3D邻近一致性损失
                 neighbor_loss = self.loss_cls_3d(
                     predictions=objects_dc_cls,  # 使用softmax后的预测
-                    k=25,  # 考虑5个最近邻
-                    lambda_val=2.0,  # 权重可以调整
+                    k=50,  # 考虑5个最近邻
+                    lambda_val=4.0,  # 权重可以调整
                     max_points=100000,
-                    sample_size=1000
+                    sample_size=5000
                 )
                 cls_loss = (cls_loss + neighbor_loss) * 0.1
             else:

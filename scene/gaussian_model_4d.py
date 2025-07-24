@@ -163,12 +163,12 @@ class GaussianModel:
                 sh0 = getattr(self, f"sh0_{t_idx:03d}")
                 
                 # 缩放参数 - 所有点都可以优化
-                optimize_params.append({
-                    "params": scaling,
-                    "lr": 5e-3,
-                    "name": f"scaling_{t_idx:03d}",
-                })
-                scaling.requires_grad_(True)
+                # optimize_params.append({
+                #     "params": scaling,
+                #     "lr": 5e-3,
+                #     "name": f"scaling_{t_idx:03d}",
+                # })
+                # scaling.requires_grad_(True)
                 
                 # 不透明度参数 - 所有点都可以优化
                 optimize_params.append({

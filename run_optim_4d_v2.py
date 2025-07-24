@@ -37,6 +37,8 @@ from toolkit.flow_visualization import process_image_sequence
 
 warnings.filterwarnings("ignore")
 
+background_color=[209/255.0, 173/255.0, 124/255.0]
+
 def overlay_mask_on_image(render_image, mask_tensor, alpha=0.3, save_path=None):
     """
     将mask以半透明绿色覆盖在渲染图像上
@@ -173,7 +175,7 @@ def run(args):
             
             # 原始尺寸是720x480
             # 创建新的720x720黑色图像
-            new_img = Image.new('RGB', (720, 480), (0, 0, 0))
+            new_img = Image.new('RGB', (1280, 704), (0, 0, 0))
             new_img.paste(img, (0, 0))
             
             # 调整大小为512x512
@@ -226,7 +228,7 @@ def run(args):
                 opacities = gaussians.get_opacity(tid)
                 colors = gaussians.get_features(tid)
 
-                render_image, render_alpha = render_gs(cam, means, quats, scales, opacities, colors)  # [1, H, W, 3]
+                render_image, render_alpha = render_gs(cam, means, quats, scales, opacities, colors, background_color)  # [1, H, W, 3]
                 render_image = render_image[..., :3]
                 render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
                 gt_image = frames_this_traj[tid].cuda()
@@ -246,8 +248,6 @@ def run(args):
                 # import ipdb; ipdb.set_trace()
                 alpha_with_mask = render_alpha * (1-mask_tensor)
                 opacity_outside = alpha_with_mask.mean()
-
-
                 l1_loss_val = l1_loss(render_image, gt_image)
                 
                 # mask loss
@@ -272,21 +272,21 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
             cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
         else:
             cam = scene_3d.get_camera_by_id(tid)  # 使用对应帧的相机
-        # means = gaussians.get_xyz(tid)
-        # means_bg = gaussians.get_xyz_bg()
-        # means = torch.cat([means_bg, means], dim=0)
-        # quats = gaussians.get_rotation_all(tid)
-        # scales = gaussians.get_scaling_all(tid)
-        # opacities = gaussians.get_opacity_all(tid)
-        # colors = gaussians.get_features_all(tid)
         means = gaussians.get_xyz(tid)
-        quats = gaussians.get_rotation(tid)
-        scales = gaussians.get_scaling(tid)
-        opacities = gaussians.get_opacity(tid)
-        colors = gaussians.get_features(tid)
+        means_bg = gaussians.get_xyz_bg()
+        means = torch.cat([means_bg, means], dim=0)
+        quats = gaussians.get_rotation_all(tid)
+        scales = gaussians.get_scaling_all(tid)
+        opacities = gaussians.get_opacity_all(tid)
+        colors = gaussians.get_features_all(tid)
+        # means = gaussians.get_xyz(tid)
+        # quats = gaussians.get_rotation(tid)
+        # scales = gaussians.get_scaling(tid)
+        # opacities = gaussians.get_opacity(tid)
+        # colors = gaussians.get_features(tid)
         
         # 修改这里：调整维度顺序
-        render_image, render_alpha = render_gs(cam, means, quats, scales, opacities, colors)  # [1, H, W, 3]
+        render_image, render_alpha = render_gs(cam, means, quats, scales, opacities, colors, background_color)  # [1, H, W, 3]
         render_image = render_image[..., :3]
         render_image = render_image.squeeze(0)  # [H, W, 3]
         render_image = render_image.detach().cpu().numpy()  # 转换为numpy数组

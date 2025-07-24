@@ -182,6 +182,8 @@ class Config:
     # Add YAML configuration file path
     config: Optional[str] = None
 
+    background_color: List[float] = field(default_factory=lambda: [209/255.0, 173/255.0, 124/255.0])
+
     def adjust_steps(self, factor: float):
         self.eval_steps = [int(i * factor) for i in self.eval_steps]
         self.save_steps = [int(i * factor) for i in self.save_steps]
@@ -560,8 +562,8 @@ class Runner:
             scales = torch.cat([scales, bg_scales], 0).to(self.device)
             opacities = torch.cat([opacities, bg_opacities], 0).to(self.device)
             
-            background_colors = torch.cat([background_splats["sh0"], background_splats["shN"]], 1).to(self.device)
-            colors = torch.cat([colors, background_colors], 0).to(self.device)
+            background_gauss_colors = torch.cat([background_splats["sh0"], background_splats["shN"]], 1).to(self.device)
+            colors = torch.cat([colors, background_gauss_colors], 0).to(self.device)
 
         if self.model_type == "2dgs":
             (
@@ -585,6 +587,7 @@ class Runner:
                 packed=self.cfg.packed,
                 absgrad=self.cfg.absgrad,
                 sparse_grad=self.cfg.sparse_grad,
+                # backgrounds=torch.tensor(self.cfg.background_color, device=self.device).view(1, 3),
                 **kwargs,
             )
         elif self.model_type == "2dgs-inria":
@@ -827,12 +830,10 @@ class Runner:
                 print("range of arr", arr.min(), arr.max())
                 imageio.imwrite(fname, arr)
                 print(f"Overlay mask image saved to {fname}")
-                # 不返回任何内容
-                exit()
-                return
-  
-            # colors_before_mask = colors.clone() 
-            # overlay_mask_on_colors(colors_before_mask, masks)
+
+            # if step > 1000 and step < 1100:
+            #     colors_before_mask = colors.clone() 
+            #     overlay_mask_on_colors(colors_before_mask, masks)
             if masks is not None:
                 pixels = pixels * masks[..., None]
                 colors = colors * masks[..., None]
@@ -847,7 +848,7 @@ class Runner:
             outside_alphas = alphas.squeeze(-1) * outside_mask  # [1, H, W]
             alpha_loss = outside_alphas.mean()   # 增大权重以强制mask外区域为透明
             
-            loss = l1loss * (1.0 - cfg.ssim_lambda) + ssimloss * cfg.ssim_lambda  + alpha_loss * 1.0
+            loss = l1loss * (1.0 - cfg.ssim_lambda) + ssimloss * cfg.ssim_lambda  + alpha_loss * 0.1
 
         
 
@@ -878,7 +879,7 @@ class Runner:
 
                 # 应用scale和shift到预测的深度图
                 aligned_depths = depths * scale + shift
-
+ 
                 # 在前景区域计算loss
                 depthloss = F.l1_loss(aligned_depths[masks], depths_gt[masks])
                 loss += depthloss * cfg.depth_lambda
@@ -1256,8 +1257,9 @@ class Runner:
             radius_clip=render_tab_state.radius_clip,
             eps2d=render_tab_state.eps2d,
             render_mode="RGB+ED",
-            backgrounds=torch.tensor([render_tab_state.backgrounds], device=self.device)
-            / 255.0,
+            # backgrounds=torch.tensor([render_tab_state.backgrounds], device=self.device)
+            # / 255.0,
+            backgrounds=torch.tensor(self.cfg.background_color, device=self.device).view(1, 3),
             background_splats=self.background_splats,
         )  # [1, H, W, 3]
         render_tab_state.total_gs_count = len(self.splats["means"])

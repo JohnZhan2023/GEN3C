@@ -18,14 +18,7 @@ export QT_QPA_PLATFORM=offscreen
 echo "🔍 开始Sequential COLMAP处理（适合视频序列）..."
 
 # 清理之前的结果
-mkdir -p "$OUTPUT_DIR_3D" "$SPARSE_DIR" "$OUTPUT_IMAGES_DIR" "$OUTPUT_DIR/images"
-
-ffmpeg -i "$IMAGES_DIR" \
-    -vf "fps=$FPS" \
-    -q:v 2 \
-    -frame_pts 1 \
-    "$OUTPUT_DIR/images/%d.jpg" \
-    -y
+mkdir -p "$OUTPUT_DIR_3D" "$SPARSE_DIR" "$OUTPUT_IMAGES_DIR" 
 
 echo "🔧 步骤 1/4: 特征提取（宽松参数）..."
 colmap feature_extractor \
@@ -47,7 +40,8 @@ colmap sequential_matcher \
     --SiftMatching.max_ratio 0.85 \
     --SiftMatching.max_distance 0.75 \
     --SequentialMatching.overlap 20 \
-    --SequentialMatching.quadratic_overlap 1
+    --SequentialMatching.quadratic_overlap 1 \
+    --SiftMatching.max_num_matches 32768
 
 echo "📐 步骤 3/4: Bundle adjustment（宽松参数）..."
 colmap mapper \

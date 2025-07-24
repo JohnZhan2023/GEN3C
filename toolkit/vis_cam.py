@@ -237,8 +237,18 @@ def plot_3d_points(points, save_path=None, figsize=(20, 15), title="3D Points Tr
         ax.set_ylabel('Y')
         ax.set_zlabel('Z')
         
-        # 设置坐标轴比例相同
+        # 设置坐标轴比例相同，保证xyz比例一致
         ax.set_box_aspect([1,1,1])
+
+        # 使x、y、z轴的单位长度视觉上一致
+        xyz_min = points.min(axis=0)
+        xyz_max = points.max(axis=0)
+        xyz_range = xyz_max - xyz_min
+        max_range = xyz_range.max() / 2
+        mid = (xyz_max + xyz_min) / 2
+        ax.set_xlim(mid[0] - max_range, mid[0] + max_range)
+        ax.set_ylim(mid[1] - max_range, mid[1] + max_range)
+        ax.set_zlim(mid[2] - max_range, mid[2] + max_range)
         
         # 添加子图标题
         ax.set_title(f"{view_title}")

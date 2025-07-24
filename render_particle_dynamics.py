@@ -11,6 +11,8 @@ from flask import Flask, request
 from flask_socketio import SocketIO, emit
 from flask_cors import CORS
 import matplotlib.pyplot as plt
+from dataclasses import field
+from typing import List
 
 # from transformers import OneFormerForUniversalSegmentation, OneFormerProcessor
 import numpy as np
@@ -133,21 +135,23 @@ def render_final_result(scene_3d, gaussians, output_dir, fix_camera=None):
             cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
         else:
             cam = scene_3d.get_camera_by_id(tid)  # 使用对应帧的相机
-        # means = gaussians.get_xyz(tid)
-        # means_bg = gaussians.get_xyz_bg()
-        # means = torch.cat([means_bg, means], dim=0)
-        # quats = gaussians.get_rotation_all(tid)
-        # scales = gaussians.get_scaling_all(tid)
-        # opacities = gaussians.get_opacity_all(tid)
-        # colors = gaussians.get_features_all(tid)
         means = gaussians.get_xyz(tid)
-        quats = gaussians.get_rotation(tid)
-        scales = gaussians.get_scaling(tid)
-        opacities = gaussians.get_opacity(tid)
-        colors = gaussians.get_features(tid)
+        means_bg = gaussians.get_xyz_bg()
+        means = torch.cat([means_bg, means], dim=0)
+        quats = gaussians.get_rotation_all(tid)
+        scales = gaussians.get_scaling_all(tid)
+        opacities = gaussians.get_opacity_all(tid)
+        colors = gaussians.get_features_all(tid)
+        # means = gaussians.get_xyz(tid)
+        # quats = gaussians.get_rotation(tid)
+        # scales = gaussians.get_scaling(tid)
+        # opacities = gaussians.get_opacity(tid)
+        # colors = gaussians.get_features(tid)
         
         # 修改这里：调整维度顺序
-        render_image, render_alpha = render_gs(cam, means, quats, scales, opacities, colors)  # [1, H, W, 3]
+        background_color=[209/255.0, 173/255.0, 124/255.0]
+
+        render_image, render_alpha = render_gs(cam, means, quats, scales, opacities, colors, background_color)  # [1, H, W, 3]
         render_image = render_image[..., :3]
         render_image = render_image.squeeze(0)  # [H, W, 3]
         render_image = render_image.detach().cpu().numpy()  # 转换为numpy数组

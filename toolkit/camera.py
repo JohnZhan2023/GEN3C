@@ -6,7 +6,7 @@ import json
 from utils.graphics import getWorld2View2, getProjectionMatrix
 
 class Camera:
-    def __init__(self, img_id, load_path=None, camtoworld=None, K=None, width=720, height=480):
+    def __init__(self, img_id, load_path=None, camtoworld=None, K=None, width=1280, height=704):
         if load_path is not None:
             data = np.load(load_path)
             self.K = torch.from_numpy(data["K"]).float()
@@ -23,7 +23,7 @@ class Camera:
         self.znear = 0.2
         self.zfar = 200.0
         self.K_original = self.K.clone()
-        self.set_resolution(self.width, self.height)
+        # self.set_resolution(self.width, self.height)
         self.device = torch.device("cuda")
 
 
