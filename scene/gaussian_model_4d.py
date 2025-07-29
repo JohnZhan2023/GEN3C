@@ -158,17 +158,8 @@ class GaussianModel:
             # 对于physical_bone_mask为1的点，不能优化xyz，其他参数可以优化
             # 对于physical_bone_mask为0的点，所有参数都可以优化
             if t_idx == 0:  # 只在第一帧设置其他参数
-                scaling = getattr(self, f"scaling_{t_idx:03d}")
                 opacity = getattr(self, f"opacity_{t_idx:03d}")
                 sh0 = getattr(self, f"sh0_{t_idx:03d}")
-                
-                # 缩放参数 - 所有点都可以优化
-                # optimize_params.append({
-                #     "params": scaling,
-                #     "lr": 5e-3,
-                #     "name": f"scaling_{t_idx:03d}",
-                # })
-                # scaling.requires_grad_(True)
                 
                 # 不透明度参数 - 所有点都可以优化
                 optimize_params.append({
@@ -203,6 +194,54 @@ class GaussianModel:
                 "name": f"xyz_{t_idx:03d}",
             })
         self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
+
+    def training_bg_setup(self, frames_num):
+        """为背景高斯点设置优化参数"""
+        self._xyz_bg.requires_grad_(True)
+        self._shs_bg.requires_grad_(True)
+        self._scaling_bg.requires_grad_(True)
+        self._rotation_bg.requires_grad_(True)
+        self._opacity_bg.requires_grad_(True)
+
+        optimize_params = []
+
+        optimize_params.append({
+            "params": self._xyz_bg,
+            "lr": 4e-2,
+            "name": f"_xyz_bg",
+        })
+        optimize_params.append({
+            "params": self._shs_bg,
+            "lr": 2.5e-3,
+            "name": f"_shs_bg",
+        })
+        optimize_params.append({
+            "params": self._scaling_bg,
+            "lr": 4e-2,
+            "name": f"_scaling_bg",
+        })
+        optimize_params.append({
+            "params": self._rotation_bg,
+            "lr": 1e-3,
+            "name": f"_rotation_bg",
+        })
+        optimize_params.append({
+            "params": self._opacity_bg,
+            "lr": 5e-2,
+            "name": f"_opacity_bg",
+        })
+
+        self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
+        return True
+
+    def delete_bg_params(self):
+        """删除背景高斯点参数"""
+        self._xyz_bg.requires_grad_(False)
+        self._shs_bg.requires_grad_(False)
+        self._scaling_bg.requires_grad_(False)
+        self._rotation_bg.requires_grad_(False)
+        self._opacity_bg.requires_grad_(False)
+        del self.optimizer
 
 ###### ------------------ Getters ------------------ ######
 
@@ -289,3 +328,18 @@ class GaussianModel:
         rotation_bg = self._rotation_bg
         rotation = self.get_rotation(t)
         return torch.cat([rotation_bg.detach(), rotation], dim=0)
+
+    def get_rotation_bg(self):
+        """获取背景高斯点旋转"""
+        return self._rotation_bg.detach()
+    
+    def get_scaling_bg(self):
+        """获取背景高斯点缩放"""
+        return self._scaling_bg.detach()
+    
+    def get_opacity_bg(self):
+        """获取背景高斯点不透明度"""
+        return self._opacity_bg.squeeze(1).detach()
+    
+    def get_features_bg(self):
+        return self._shs_bg.detach()

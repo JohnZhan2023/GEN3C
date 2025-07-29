@@ -217,7 +217,18 @@ def run(args):
   
         if iter_idx == 500:
             gaussians.save_all_frames(output_dir)
+        
+        # 前500个迭代只优化第一个相机视角
+        if iter_idx < 500:
+            camera_indices = [0]  # 只优化第一个相机
+        else:
+            camera_indices = list(range(len(args.camera_list)))  # 优化所有相机
+        
         for i, cam_id in enumerate(args.camera_list):
+            # 跳过不在当前优化范围内的相机
+            if i not in camera_indices:
+                continue
+                
             frames_this_traj = frames_all[i]
             for tid in range(T):
                 cam = scene_3d.get_camera_by_id(i)
@@ -236,22 +247,17 @@ def run(args):
                 render_alpha = render_alpha.squeeze() # [H, W]
                 mask_np = masks_dicts[i].get(tid)
                 mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
-                
-                # 可视化mask覆盖效果（可选，用于调试）
-                # if iter_idx % 500 == 0 and iter_idx != 0:  # 每100次迭代保存一次可视化
-                #     overlay_image = overlay_mask_on_image(
-                #         render_image, 
-                #         mask_tensor, 
-                #         alpha=0.4,
-                #         save_path=os.path.join(output_dir, f"overlay_cam{i}_frame{tid}_iter{iter_idx}.png")
-                #     )
-                # import ipdb; ipdb.set_trace()
                 alpha_with_mask = render_alpha * (1-mask_tensor)
                 opacity_outside = alpha_with_mask.mean()
-                l1_loss_val = l1_loss(render_image, gt_image)
+                l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor==0))
                 
                 # mask loss
                 loss = l1_loss_val + opacity_outside
+                
+                # 对于后500个迭代，非第一个相机的损失权重为1/3
+                if iter_idx >= 500 and i > 0:
+                    loss = loss * (1.0 / 3.0)
+                
                 loss.backward()
             # 优化步骤
             gaussians.optimizer.step()
@@ -259,7 +265,7 @@ def run(args):
 
 
 
-def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=None):
+def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=None, is_bg=False):
     T = 49
     # camera_list = [0, 10, 65, 108, 45]
     # camera_list = scene_3d.camera_list
@@ -272,13 +278,21 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
             cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
         else:
             cam = scene_3d.get_camera_by_id(tid)  # 使用对应帧的相机
-        means = gaussians.get_xyz(tid)
-        means_bg = gaussians.get_xyz_bg()
-        means = torch.cat([means_bg, means], dim=0)
-        quats = gaussians.get_rotation_all(tid)
-        scales = gaussians.get_scaling_all(tid)
-        opacities = gaussians.get_opacity_all(tid)
-        colors = gaussians.get_features_all(tid)
+
+        if not is_bg:
+            means = gaussians.get_xyz(tid)
+            means_bg = gaussians.get_xyz_bg()
+            means = torch.cat([means_bg, means], dim=0)
+            quats = gaussians.get_rotation_all(tid)
+            scales = gaussians.get_scaling_all(tid)
+            opacities = gaussians.get_opacity_all(tid)
+            colors = gaussians.get_features_all(tid)
+        else:
+            means = gaussians.get_xyz_bg()
+            quats = gaussians.get_rotation_bg()
+            scales = gaussians.get_scaling_bg()
+            opacities = gaussians.get_opacity_bg()
+            colors = gaussians.get_features_bg()
         # means = gaussians.get_xyz(tid)
         # quats = gaussians.get_rotation(tid)
         # scales = gaussians.get_scaling(tid)
