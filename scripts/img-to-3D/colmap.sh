@@ -25,8 +25,8 @@ colmap feature_extractor \
     --database_path "$DATABASE_PATH" \
     --image_path "$OUTPUT_IMAGES_DIR" \
     --ImageReader.single_camera 1 \
-    --ImageReader.camera_model PINHOLE \
-    --SiftExtraction.use_gpu 0 \
+    --ImageReader.camera_model SIMPLE_PINHOLE \
+    --SiftExtraction.use_gpu 1 \
     --SiftExtraction.max_image_size 2400 \
     --SiftExtraction.max_num_features 8192 \
     --SiftExtraction.first_octave -1 \
@@ -36,7 +36,7 @@ colmap feature_extractor \
 echo "🔗 步骤 2/4: 顺序匹配（视频序列优化）..."
 colmap sequential_matcher \
     --database_path "$DATABASE_PATH" \
-    --SiftMatching.use_gpu 0 \
+    --SiftMatching.use_gpu 1 \
     --SiftMatching.max_ratio 0.85 \
     --SiftMatching.max_distance 0.75 \
     --SequentialMatching.overlap 20 \
