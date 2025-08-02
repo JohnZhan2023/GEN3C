@@ -37,9 +37,8 @@ def load_video(video_path):
     cap.release()
     return video_path
 
-def generate_masks(video_path, sam2_predictor, args=None):
+def generate_masks(video_path, sam2_predictor, points=None, args=None):
     """使用SAM2生成masks"""
-    print("正在生成masks...")
     if not video_path.endswith(".mp4"):
         from toolkit.utils import images_to_mp4
         images_to_mp4(video_path, os.path.join(os.path.dirname(video_path), "multiview.mp4"), fps=24)
@@ -56,16 +55,19 @@ def generate_masks(video_path, sam2_predictor, args=None):
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         cap.release()
-        def get_points(width, height):
-            #the center point of the video
-            points = [[width/2, height/2]]
-            #the top left point of the video
-            # points.append([width/2, 0])
-            points = np.array(points, dtype=np.float32)
+        if points is None:
+            def get_points(width, height):
+                #the center point of the video
+                points = [[width/2, height/2], [width/2, height/2]]
+                #the top left point of the video
+                # points.append([width/2, 0])
+                points = np.array(points, dtype=np.float32)
+                labels = np.ones(len(points), dtype=np.int32)  # 所有点都是前景点
+                return points, labels
+            
+            points, labels = get_points(width, height)
+        else:
             labels = np.ones(len(points), dtype=np.int32)  # 所有点都是前景点
-            return points, labels
-        
-        points, labels = get_points(width, height)
         
         # 添加prompt
         frame_idx, object_ids, mask_logits = sam2_predictor.add_new_points_or_box(
@@ -78,7 +80,6 @@ def generate_masks(video_path, sam2_predictor, args=None):
         
         # 传播到整个视频
         masks_dict = {}
-        print("正在传播mask到所有帧...")
         
         for frame_idx, object_ids, mask_logits in tqdm(
             sam2_predictor.propagate_in_video(state),
@@ -90,10 +91,10 @@ def generate_masks(video_path, sam2_predictor, args=None):
                 # 确保mask是2D的
                 if mask.ndim == 3:
                     mask = mask[0]  # 取第一个通道
+                    
                 mask = mask.astype(np.uint8) * 255
                 masks_dict[frame_idx] = mask
                 
-        print(f"成功生成 {len(masks_dict)} 帧的masks")
         return masks_dict
 
 def save_results(video_path, masks_dict, output_dir):

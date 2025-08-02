@@ -10,10 +10,12 @@ python submodules/Depth-Anything/run_video.py --encoder vitl --video-path 3d_res
 python simple_trainer_2dgs_seg.py --config examples/configs/jam_2.yaml
 python segment_gaussians.py --config_path examples/configs/jam_2.yaml
 
-python simple_trainer_2dgs_dev.py --config examples/configs/jam_2.yaml
+
 
 conda activate /svl/u/zzli/conda/envs/wpenv
 python simulation.py --config examples/configs/jam_2.yaml
+
+python simple_trainer_2dgs_dev.py --config examples/configs/jam_2.yaml
 
 python render_particle_dynamics.py --config examples/configs/jam_2.yaml
 

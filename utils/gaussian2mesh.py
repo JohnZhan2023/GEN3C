@@ -130,9 +130,18 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
         depth = np.load(depth_file)
         depth_images.append(depth)
     
-    camera_path = os.path.join(work_dir, "3d", "camera_paths", "default.json")
-    from toolkit.camera import load_cameras_from_path
-    poses, intrinsics = load_cameras_from_path(camera_path)
+    # camera_path = os.path.join(work_dir, "3d", "camera_paths", "default.json")
+    # from toolkit.camera import load_cameras_from_path
+    # poses, intrinsics = load_cameras_from_path(camera_path)
+    camera_folder = os.path.join(work_dir, "camera_pose")
+    num_views = len(os.listdir(camera_folder))
+    poses = []
+    intrinsics = []
+    for i in range(num_views):
+        pose_file = os.path.join(camera_folder, f"camera_{i:04d}.npz")
+        pose_data = np.load(pose_file)
+        poses.append(pose_data['camtoworld'])
+        intrinsics.append(pose_data['K'])
 
     # 使用新的tsdf_fusion_from_rgbd函数
     mesh_o3d = tsdf_fusion_from_rgbd(

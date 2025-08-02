@@ -149,7 +149,9 @@ def render_final_result(scene_3d, gaussians, output_dir, fix_camera=None):
         # colors = gaussians.get_features(tid)
         
         # 修改这里：调整维度顺序
-        background_color=[209/255.0, 173/255.0, 124/255.0]
+        # background_color=[209/255.0, 173/255.0, 124/255.0]
+        # black background  
+        background_color = [0, 0, 0]
 
         render_image, render_alpha = render_gs(cam, means, quats, scales, opacities, colors, background_color)  # [1, H, W, 3]
         render_image = render_image[..., :3]

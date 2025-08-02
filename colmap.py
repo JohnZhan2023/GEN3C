@@ -2,7 +2,89 @@ import os
 import subprocess
 import argparse
 import shutil
+import cv2
 from pathlib import Path
+
+def merge_images(input_dir1, input_dir2, output_dir):
+    """
+    将两个输入文件夹中的图片合并到输出目录的3d/images文件夹下
+    文件夹1的图片倒序排列，文件夹2的图片正序排列
+    所有图片按0-N重新命名
+    """
+    # 创建目标目录
+    images_dir = os.path.join(output_dir, '3d', 'images')
+    os.makedirs(images_dir, exist_ok=True)
+
+    # 获取两个输入文件夹中的图片列表并排序
+    def get_number(filename):
+        # 从文件名中提取数字
+        return int(''.join(filter(str.isdigit, filename)))
+
+    # 获取并排序图片
+    images1 = sorted(
+        [f for f in os.listdir(input_dir1) if f.endswith(('.jpg', '.png', '.jpeg'))],
+        key=get_number,
+        reverse=True  # 文件夹1倒序
+    )
+    images2 = sorted(
+        [f for f in os.listdir(input_dir2) if f.endswith(('.jpg', '.png', '.jpeg'))],
+        key=get_number
+    )
+
+    # 复制并重命名图片
+    idx = 0
+    # 首先处理文件夹1的图片（倒序）
+    for img in images1:
+        src = os.path.join(input_dir1, img)
+        dst = os.path.join(images_dir, f'{idx:06d}.jpg')  # 使用6位数字命名
+        shutil.copy2(src, dst)
+        idx += 1
+
+    # 然后处理文件夹2的图片
+    for img in images2:
+        src = os.path.join(input_dir2, img)
+        dst = os.path.join(images_dir, f'{idx:06d}.jpg')  # 使用6位数字命名
+        shutil.copy2(src, dst)
+        idx += 1
+
+    return images_dir
+
+def create_video(images_dir, output_dir, fps=30):
+    """
+    从图片序列创建视频
+    """
+    # 获取所有图片并按数字顺序排序
+    images = sorted(
+        [f for f in os.listdir(images_dir) if f.endswith(('.jpg', '.png', '.jpeg'))],
+        key=lambda x: int(os.path.splitext(x)[0])  # 按文件名中的数字排序
+    )
+
+    if not images:
+        raise ValueError("没有找到图片文件")
+
+    # 读取第一张图片获取尺寸
+    first_image = cv2.imread(os.path.join(images_dir, images[0]))
+    height, width = first_image.shape[:2]
+
+    # 创建视频写入器
+    video_path = os.path.join(output_dir, 'merged_video.mp4')
+    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+    video_writer = cv2.VideoWriter(video_path, fourcc, fps, (width, height))
+
+    # 将图片写入视频
+    print("\n正在生成视频...")
+    for i, img_name in enumerate(images):
+        img_path = os.path.join(images_dir, img_name)
+        frame = cv2.imread(img_path)
+        if frame is not None:
+            video_writer.write(frame)
+            print(f"\r处理进度: {i+1}/{len(images)}", end="", flush=True)
+        else:
+            print(f"\n警告：无法读取图片 {img_path}")
+
+    video_writer.release()
+    print(f"\n视频已生成: {video_path}")
+    return video_path
 
 def copy_images(input_dir, output_dir):
     """
@@ -21,54 +103,88 @@ def copy_images(input_dir, output_dir):
     
     return images_dir
 
-def run_colmap_auto(images_dir, workspace_dir, use_gpu=True):
-    """
-    Runs the COLMAP automatic reconstructor on a folder of sequential images.
+def run_command(command):
+    """运行命令并实时显示输出"""
+    process = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding='utf-8'
+    )
+    
+    while True:
+        output = process.stdout.readline()
+        if output == '' and process.poll() is not None:
+            break
+        if output:
+            print(output.strip())
+    
+    rc = process.poll()
+    if rc != 0:
+        raise subprocess.CalledProcessError(rc, command)
 
-    Args:
-        images_dir (str): Directory containing the sequential image files.
-        workspace_dir (str): Directory to store the COLMAP project and results.
-        use_gpu (bool): Whether to use GPU for reconstruction.
+def run_colmap(images_dir, workspace_dir, use_gpu=True):
     """
-    print("\n开始运行 COLMAP 自动重建...")
+    运行COLMAP重建，使用分步骤的方式以获得更好的控制
+    """
+    print("\n开始运行 COLMAP 重建...")
     print(f"工作空间: {workspace_dir}")
     print(f"图像目录: {images_dir}")
     print(f"使用 GPU: {'是' if use_gpu else '否'}")
 
-    # 确保工作空间目录存在
-    os.makedirs(workspace_dir, exist_ok=True)
-
-    # 构建 COLMAP 命令
-    # --workspace_path: 指定所有输出（数据库、稀疏/密集模型）的存放位置
-    # --image_path: 输入图像目录
-    # --data_type 'video': 提示COLMAP数据是连续的，这将使用 sequential_matcher
-    # --quality: 重建质量 (low, medium, high, extreme)
-    # --use_gpu: 是否使用GPU
-    command = [
-        'colmap', 'automatic_reconstructor',
-        '--workspace_path', str(workspace_dir),
-        '--image_path', str(images_dir),
-        '--data_type', 'video',  #  <--  这对于有序图像文件夹是关键
-        '--quality', 'high',
-        '--use_gpu', '1' if use_gpu else '0'
-    ]
-
+    # 创建必要的目录
+    sparse_dir = os.path.join(workspace_dir, '3d', 'sparse')
+    os.makedirs(sparse_dir, exist_ok=True)
+    
+    # 数据库路径
+    database_path = os.path.join(workspace_dir, 'database.db')
+    
     try:
-        # 运行 COLMAP 命令并实时显示输出
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
-        while True:
-            output = process.stdout.readline()
-            if output == '' and process.poll() is not None:
-                break
-            if output:
-                print(output.strip())
-        
-        rc = process.poll()
-        if rc != 0:
-            raise subprocess.CalledProcessError(rc, command)
+        # 1. 特征提取
+        print("\n1. 正在进行特征提取...")
+        feature_extractor_cmd = [
+            'colmap', 'feature_extractor',
+            '--database_path', database_path,
+            '--image_path', images_dir,
+            '--SiftExtraction.use_gpu', '1' if use_gpu else '0',
+            '--SiftExtraction.max_num_features', '4096',
+            '--SiftExtraction.max_image_size', '1600'
+        ]
+        run_command(feature_extractor_cmd)
+
+        # 2. 特征匹配
+        print("\n2. 正在进行特征匹配...")
+        matcher_cmd = [
+            'colmap', 'sequential_matcher',
+            '--database_path', database_path,
+            '--SiftMatching.use_gpu', '1' if use_gpu else '0',
+            '--SiftMatching.max_ratio', '0.8',
+            '--SiftMatching.max_distance', '0.7',
+            '--SiftMatching.max_num_matches', '10000',
+            '--SequentialMatching.overlap', '10',
+            '--SequentialMatching.quadratic_overlap', '0'
+        ]
+        run_command(matcher_cmd)
+
+        # 3. 稀疏重建
+        print("\n3. 正在进行稀疏重建...")
+        mapper_cmd = [
+            'colmap', 'mapper',
+            '--database_path', database_path,
+            '--image_path', images_dir,
+            '--output_path', sparse_dir,
+            '--Mapper.ba_global_max_num_iterations', '10',
+            '--Mapper.ba_local_max_num_iterations', '10',
+            '--Mapper.ba_global_max_refinements', '2',
+            '--Mapper.ba_local_max_refinements', '2',
+            '--Mapper.max_num_models', '1',
+            '--Mapper.extract_colors', '1'
+        ]
+        run_command(mapper_cmd)
 
         print(f"\nCOLMAP 重建完成。")
-        print(f"结果保存在: {os.path.join(workspace_dir, 'sparse')}")
+        print(f"结果保存在: {sparse_dir}")
 
     except FileNotFoundError:
         print("\n[错误] COLMAP 未找到。")
@@ -78,36 +194,42 @@ def run_colmap_auto(images_dir, workspace_dir, use_gpu=True):
         print(f"\n[错误] COLMAP 运行时出错。请检查上面的日志输出。")
         exit(1)
 
-
 def main():
-    parser = argparse.ArgumentParser(description='从有序的图像文件夹使用 COLMAP 进行三维重建')
-    parser.add_argument('image_dir', type=str, help='包含有序图像文件的文件夹路径')
-    parser.add_argument('output_dir', type=str, help='存放所有输出（COLMAP项目）的目录')
-    parser.add_argument('--no_gpu', action='store_true', help='禁用 GPU 加速')
+    parser = argparse.ArgumentParser(description='合并两个图片文件夹并生成视频')
+    parser.add_argument('input_dir1', help='第一个输入图片文件夹（将被倒序排列）')
+    parser.add_argument('input_dir2', help='第二个输入图片文件夹')
+    parser.add_argument('output_dir', help='输出目录')
+    parser.add_argument('--fps', type=int, default=30, help='视频帧率')
     
     args = parser.parse_args()
-    
-    # 将路径转换为绝对路径
-    image_dir = Path(args.image_dir).resolve()
-    output_dir = Path(args.output_dir).resolve()
+    if args.input_dir1 != args.input_dir2:
+        # 将路径转换为绝对路径
+        input_dir1 = Path(args.input_dir1).resolve()
+        input_dir2 = Path(args.input_dir2).resolve()
+        output_dir = Path(args.output_dir).resolve()
 
-    if not image_dir.exists() or not image_dir.is_dir():
-        print(f"[错误] 图像文件夹不存在: {image_dir}")
-        return
-    
-    # 复制图片到输出目录的3d/images文件夹下
-    print("\n正在复制图片...")
-    images_dir = copy_images(image_dir, output_dir)
-    print(f"图片已复制到: {images_dir}")
+        # 检查输入目录是否存在
+        if not input_dir1.exists() or not input_dir1.is_dir():
+            print(f"[错误] 输入文件夹1不存在: {input_dir1}")
+            return
+        if not input_dir2.exists() or not input_dir2.is_dir():
+            print(f"[错误] 输入文件夹2不存在: {input_dir2}")
+            return
 
-    # 直接运行 COLMAP
-    # COLMAP 的工作空间将是主输出目录
-    run_colmap_auto(images_dir, output_dir, use_gpu=not args.no_gpu)
+        # 创建输出目录
+        os.makedirs(output_dir, exist_ok=True)
 
-    print("\n所有处理已完成！")
-    print(f"你现在可以在 COLMAP GUI 中打开项目: {os.path.join(output_dir, 'project.ini')}")
-    print(f"或者查看稀疏重建结果: {os.path.join(output_dir, 'sparse', '0')}")
+        # 合并并重命名图片
+        print("\n正在合并和重命名图片...")
+        images_dir = merge_images(input_dir1, input_dir2, output_dir)
+        print(f"图片已合并到: {images_dir}")
 
+        # 生成视频
+        create_video(images_dir, output_dir, args.fps)
+    else:
+        images_dir = args.input_dir1
+        output_dir = args.output_dir
+    run_colmap(images_dir, output_dir)
 
 if __name__ == "__main__":
     main()

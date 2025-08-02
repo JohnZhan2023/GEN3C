@@ -34,10 +34,10 @@ from sam2.build_sam import build_sam2_video_predictor
 from seg_video import load_video, generate_masks, save_results
 from toolkit.imaging import process_mask_dict, save_mask_comparison 
 from toolkit.flow_visualization import process_image_sequence
-
 warnings.filterwarnings("ignore")
 
-background_color=[209/255.0, 173/255.0, 124/255.0]
+# background_color=[209/255.0, 173/255.0, 124/255.0]
+background_color = [0, 0, 0]
 
 def overlay_mask_on_image(render_image, mask_tensor, alpha=0.3, save_path=None):
     """
@@ -153,10 +153,20 @@ def run(args):
     sam2_predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml", "segment_anything/checkpoints/sam2.1_hiera_large.pt")
     for camera_id in args.camera_list:
         video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength:.3f}/without_mask")
-        masks_dict = generate_masks(video_dir+"/output.mp4", sam2_predictor)
+        if camera_id in [83, 99]:
+            points = [[1280/3, 704/2], [1280/2, 704/2]]
+        else:
+            points = None
+        masks_dict = generate_masks(video_dir+"/output.mp4", sam2_predictor, points=points)
         # original_mask = masks_dict[0].copy()
         # save_mask_comparison(original_mask, masks_dict[0], "comparison.png")
         masks_dicts.append(masks_dict)
+    # save the first mask of each masks_dicts
+    for i, masks_dict in enumerate(masks_dicts):
+        mask = masks_dict[0]
+        mask = mask.astype(np.uint8)
+        mask = Image.fromarray(mask)
+        mask.save(f"tmp/mask_{i}.png")
     
     gaussians = GaussianModel(sh_degree=0)
     gaussians.load_from_work_dir(work_dir)
@@ -206,13 +216,13 @@ def run(args):
     gaussians.training_4d_setup(T)
 
     for iter_idx in tqdm(range(optimize_iterations)):
-        if iter_idx % 100 == 0 and iter_idx != 0:
+        if iter_idx % 100 == 0:
             for i, camera_id in enumerate(args.camera_list):
                 img_dir = render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
                 # flow_dir = os.path.join(render_dir, f"render_video_{iter_idx:04d}_{i:04d}_flow")
                 # os.makedirs(flow_dir, exist_ok=True)
                 # process_image_sequence(img_dir, flow_dir)
-            # render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=1)
+            render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None)
 
   
         if iter_idx == 500:
@@ -220,7 +230,7 @@ def run(args):
         
         # 前500个迭代只优化第一个相机视角
         if iter_idx < 500:
-            camera_indices = [0]  # 只优化第一个相机
+            camera_indices = [3]  # 只优化第一个相机
         else:
             camera_indices = list(range(len(args.camera_list)))  # 优化所有相机
         
@@ -250,13 +260,23 @@ def run(args):
                 alpha_with_mask = render_alpha * (1-mask_tensor)
                 opacity_outside = alpha_with_mask.mean()
                 l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor==0))
+
+                # # 保存带有绿色遮罩的图片
+                # if iter_idx % 100 == 0:  # 每100次迭代保存一次
+                #     os.makedirs("tmp", exist_ok=True)
+                #     render_img_for_mask = render_image.permute(1, 2, 0)  # 转换回[H, W, 3]格式
+                #     overlay_mask_on_image(
+                #         render_img_for_mask, 
+                #         mask_tensor,
+                #         save_path=f"tmp/masked_render_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png"
+                #     )
                 
                 # mask loss
                 loss = l1_loss_val + opacity_outside
                 
                 # 对于后500个迭代，非第一个相机的损失权重为1/3
                 if iter_idx >= 500 and i > 0:
-                    loss = loss * (1.0 / 3.0)
+                    loss = loss * (1.0 / 2.0)
                 
                 loss.backward()
             # 优化步骤
@@ -270,14 +290,16 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
     # camera_list = [0, 10, 65, 108, 45]
     # camera_list = scene_3d.camera_list
     # scene_3d.load_camera_params(camera_list)
-    img_dir = os.path.join(output_dir, f"render_video_{iter_idx:04d}_{fix_camera:04d}")
+
+    img_dir = os.path.join(output_dir, f"render_video_{iter_idx}_{fix_camera}")
     os.makedirs(img_dir, exist_ok=True)
+    cams = scene_3d.interpolate_camera_params(inter_num=9)
 
     for tid in range(T):
         if fix_camera is not None:
             cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
         else:
-            cam = scene_3d.get_camera_by_id(tid)  # 使用对应帧的相机
+            cam = cams[tid]
 
         if not is_bg:
             means = gaussians.get_xyz(tid)
@@ -372,95 +394,6 @@ def handle_new_prompt(data):
     change_scene_name_by_user = True
 
 
-@torch.no_grad()
-def get_camera_by_js_view_matrix(view_matrix, xyz_scale=1.0):
-    """
-    args:
-        view_matrix: list of 16 elements, representing the view matrix of the camera
-        xyz_scale: This was used to scale the x, y, z coordinates of the camera when converting to 3DGS.
-            Need to convert it back.
-    return:
-        camera: PyTorch3D camera object
-    """
-    view_matrix = torch.tensor(
-        view_matrix, device="cuda", dtype=torch.float
-    ).reshape(4, 4)
-    xy_negate_matrix = torch.tensor(
-        [[-1, 0, 0, 0], [0, -1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
-        device="cuda",
-        dtype=torch.float,
-    )
-    view_matrix_negate_xy = view_matrix @ xy_negate_matrix
-    R = view_matrix_negate_xy[:3, :3].unsqueeze(0)
-    T = view_matrix_negate_xy[3, :3].unsqueeze(0)
-    
-    K = torch.zeros((1, 4, 4), device="cuda")
-    K[0, 0, 0] = 970
-    K[0, 1, 1] = 970
-    K[0, 0, 2] = 256
-    K[0, 1, 2] = 256
-    K[0, 2, 3] = 1
-    K[0, 3, 2] = 1
-    R_init = torch.eye(3, device="cuda").unsqueeze(0)
-    T_init = torch.zeros((1, 3), device="cuda")
-    camera = PerspectiveCameras(
-        K=K, R=R_init, T=T_init, in_ndc=False, image_size=((512, 512),), device="cuda"
-    )
-
-    camera.R = R
-    camera.T = T / xyz_scale
-    return camera
-
-def render_dynamic_scene():
-    global latest_frame, client_id, iter_number, latest_viz, kf_gen, gaussians, opt, background, view_matrix_wonder
-    global movement, exist_obj_names
-    try:
-        i_frame = 0
-        n_frames = 50
-
-        while True:
-            time.sleep(0.1)
-            try:
-                with torch.no_grad():
-                    cam = scene_3d.get_camera_by_id(0)
-                    means = gaussians.get_xyz_at_frame(i_frame)
-                    means_bg = gaussians.get_xyz_bg()
-                    means = torch.cat([means_bg, means], dim=0)
-                    quats = gaussians.get_rotation_all()
-                    scales = gaussians.get_scaling_all()
-                    opacities = gaussians.get_opacity_all()
-                    colors = gaussians.get_features_all()
-
-                rendered_image = render_gs(cam, means, quats, scales, opacities, colors)[..., :3].squeeze(0).permute(2, 0, 1)
-                rendered_image = (rendered_image.detach().cpu().permute(1, 2, 0) * 255).astype(np.uint8)
-                latest_frame = rendered_image
-
-            except Exception as e:
-                print(f"Error in render loop: {str(e)}")
-                import traceback
-                traceback.print_exc()
-                time.sleep(1)  # 出错后等待一秒再继续
-            
-            if latest_frame is not None and client_id is not None:
-                try:
-                    image_bytes = cv2.imencode(".jpg", latest_frame)[1].tobytes()
-                    socketio.emit("frame", image_bytes, room=client_id)
-                    socketio.emit("iter-number", f"Iter: {iter_number}", room=client_id)
-                except Exception as e:
-                    print(f"Error sending frame to client: {str(e)}")
-
-            if latest_viz is not None and client_id is not None:
-                try:
-                    image_bytes = cv2.imencode(".jpg", latest_viz)[1].tobytes()
-                    socketio.emit("viz", image_bytes, room=client_id)
-                except Exception as e:
-                    print(f"Error sending viz to client: {str(e)}")
-
-            i_frame = (i_frame + 1) % n_frames
-    except Exception as e:
-        print(f"Fatal error in render thread: {str(e)}")
-        import traceback
-        traceback.print_exc()
 
 if __name__ == "__main__":
     parser = ArgumentParser()

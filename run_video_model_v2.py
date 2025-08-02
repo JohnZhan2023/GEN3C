@@ -156,8 +156,8 @@ def main_cut_and_drag(args):
         noise_downtemp_interp = "nearest"
         # 使用None让函数自动选择第一帧作为图像
         # get the camera_id from the input_folder
-        camera_id = args.input_flow_path.split("/")[-1].split("_")[-2]
-        image = os.path.join(args.input_folder, f"3d/images/{camera_id}.png")
+        camera_id = int(args.input_flow_path.split("/")[-1].split("_")[-2])
+        image = os.path.join(args.input_folder, f"3d/images/{camera_id:06d}.jpg")
         guidance_scale = 6
         mask_strength = -1  # 确保mask_strength为-1
 

@@ -260,9 +260,7 @@ def create_splats_with_optimizers(
     }
 
     # classifier = torch.nn.Linear(3, 2).cuda()
-    classifier = torch.nn.Sequential(
-        torch.nn.Linear(3, 2),
-    ).cuda()
+    classifier = torch.nn.Linear(3, 2).cuda()
     
 
     return splats, optimizers, classifier
@@ -334,11 +332,11 @@ class Runner:
         for i in range(len(unordered_camtoworlds)):
             # get the index from images_order
             try:
-                idx = images_order.index(f"{i}.png")
+                idx = images_order.index(f"{i:06d}.jpg")
             except:
                 continue
             camtoworld = unordered_camtoworlds[idx]
-            K = self.parser.Ks_dict[i+1]
+            K = self.parser.Ks_dict[1]
             save_camera_params(K, camtoworld, img_id=i, save_dir=cam_pose)
 
         # # 修复索引匹配问题：使用正确的相机ID
@@ -1349,7 +1347,7 @@ class Runner:
         unordered_camtoworlds = self.parser.camtoworlds
         camtoworlds = []
         for i in range(len(unordered_camtoworlds)):
-            idx = images_order.index(f"{i}.png")
+            idx = images_order.index(f"{i:06d}.jpg")
             camtoworlds.append(unordered_camtoworlds[idx])
         camtoworlds = np.stack(camtoworlds, axis=0)
         
@@ -1442,7 +1440,7 @@ class Runner:
             render_mode="RGB",
             backgrounds=torch.tensor([render_tab_state.backgrounds], device=self.device)
             / 255.0,
-            segmentation = True
+            segmentation = False
         )  # [1, H, W, 3]
         render_tab_state.total_gs_count = len(self.splats["means"])
         render_tab_state.rendered_gs_count = (info["radii"] > 0).all(-1).sum().item()

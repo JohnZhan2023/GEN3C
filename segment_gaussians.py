@@ -228,6 +228,7 @@ def segment_gaussians(splats, classifier_dict):
     with torch.no_grad():
         # 获取object_dc特征
         objects_dc = splats['objects_dc']  # [N, 16]
+        # 创建与训练时相同的模型结构
         classifier = torch.nn.Linear(3, 2)
         classifier.load_state_dict(classifier_dict)
         classifier.cuda()

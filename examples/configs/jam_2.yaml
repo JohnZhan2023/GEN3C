@@ -12,12 +12,12 @@ gen3c_config:
   y_radius: 0.0
   z_radius: 0.0
   radius: 1.8
-  trajectory: "180"
+  trajectory: "right"
   tilt_angle: 0.0
 
 
 segment_config:
-  video_path: "3d_result/jam_2/video.mp4"
+  video_path: "3d_result/jam_2/merged_video.mp4"
 
 simulator_config:
   min_bound: [-1.000, -1.088, -0.588]
@@ -34,22 +34,22 @@ simulator_config:
     viscous: True
     mu: 100000.0
 
-  camera_list: [0, 10, 15, 45, 59, 71, 115]
+  camera_list: [121, 83, 99, 113, 129, 145, 159]
   T: 392
-  bottom_threshold: -0.24
-  lift_height: -0.24
-  tilt_angle: 6
+  bottom_threshold: -0.30
+  lift_height: -0.23
+  tilt_angle: 10
 
 video_config:
-  sdedit_strengths: [0.75, 0.85]
+  sdedit_strengths: [0.65, 0.7]
   output_folder: "3d_result/jam_2/go_with_flow"
 
 
 
 optimization_config:
   num_inference_steps: 1001
-  sdedit_strength: 0.75
-  camera_list: [0, 10, 15, 45, 59, 71, 115]
+  sdedit_strength: 0.85
+  camera_list: [ 83, 99, 113, 121, 129, 145, 159]
   video_with_flow: 3d_result/jam_2/go_with_flow
 
 

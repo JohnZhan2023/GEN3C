@@ -182,7 +182,7 @@ class Config:
     # Add YAML configuration file path
     config: Optional[str] = None
 
-    background_color: List[float] = field(default_factory=lambda: [209/255.0, 173/255.0, 124/255.0])
+    background_color: List[float] = field(default_factory=lambda: [0, 0, 0])
 
     def adjust_steps(self, factor: float):
         self.eval_steps = [int(i * factor) for i in self.eval_steps]
@@ -1167,7 +1167,7 @@ class Runner:
         unordered_camtoworlds = self.parser.camtoworlds
         camtoworlds = []
         for i in range(len(unordered_camtoworlds)):
-            idx = images_order.index(f"{i}.png")
+            idx = images_order.index(f"{i:06d}.jpg")
             camtoworlds.append(unordered_camtoworlds[idx])
         camtoworlds = np.stack(camtoworlds, axis=0)
         

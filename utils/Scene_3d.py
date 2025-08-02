@@ -25,6 +25,8 @@ from toolkit.flow_visualization import process_image_sequence
 from plyfile import PlyElement, PlyData
 from scipy.spatial.transform import Rotation as R, Slerp
 import copy
+import sys
+
 
 def proj_uv(xyz, cam):
     device = xyz.device
@@ -285,6 +287,34 @@ class Scene_3d:
         self.save_physical_params(sid, jam)
         self.update_gs_pos(current_mesh_pos) 
         # self.render_simulation(sid)
+
+    def interpolate_camera_params(self, inter_num=1):
+        sys.path.append("gsplat/examples")
+        from datasets.traj import generate_interpolated_path
+        # get the current camtoworld
+        camtoworlds = []
+        Ks = []
+        for cam in self.camera_list:
+            # 只取前3行，因为generate_interpolated_path需要(n, 3, 4)格式
+            camtoworld_3x4 = cam.camtoworld[:3, :]
+            camtoworlds.append(camtoworld_3x4)
+            Ks.append(cam.K)
+        
+        # 将列表转换为numpy数组以确保正确的形状
+        camtoworlds = np.stack(camtoworlds, axis=0)  # 转换为(n, 3, 4)格式
+        
+        interpolated_camtoworlds = generate_interpolated_path(camtoworlds, inter_num)
+        cams_to_return = []
+        for i, (interpolated_camtoworld) in enumerate(interpolated_camtoworlds):
+            # 将3x4矩阵转回4x4格式
+            full_camtoworld = np.eye(4)
+            full_camtoworld[:3, :] = interpolated_camtoworld
+            
+            # 创建新的相机对象
+            cam = Camera(img_id=i, camtoworld=full_camtoworld, K=Ks[0])  # 创建一个临时相机对象
+            cams_to_return.append(cam)
+            
+        return cams_to_return
 
 
 if __name__ == "__main__":
