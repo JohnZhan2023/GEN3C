@@ -27,7 +27,7 @@ import time
 import cv2
 import warnings
 from utils.Scene_3d import Scene_3d
-from toolkit.render import render_gs
+from toolkit.render import render_gs, render_mixed_gs
 import sys
 sys.path.append("segment_anything")
 from sam2.build_sam import build_sam2_video_predictor
@@ -242,14 +242,39 @@ def run(args):
             frames_this_traj = frames_all[i]
             for tid in range(T):
                 cam = scene_3d.get_camera_by_id(i)
-                means = gaussians.get_xyz(tid)
+                
+                # 获取前景高斯数据
+                fg_means = gaussians.get_xyz(tid)
+                fg_quats = gaussians.get_rotation(tid)
+                fg_scales = gaussians.get_scaling(tid)
+                fg_opacities = gaussians.get_opacity(tid)
+                fg_colors = gaussians.get_features(tid)
+                
+                foreground_data = {
+                    'means': fg_means,
+                    'quats': fg_quats,
+                    'scales': fg_scales,
+                    'opacities': fg_opacities,
+                    'colors': fg_colors
+                }
+                
+                # 获取背景高斯数据
+                bg_means = gaussians.get_xyz_bg()
+                bg_quats = gaussians.get_rotation_bg()
+                bg_scales = gaussians.get_scaling_bg()
+                bg_opacities = gaussians.get_opacity_bg()
+                bg_colors = gaussians.get_features_bg()
+                
+                background_data = {
+                    'means': bg_means,
+                    'quats': bg_quats,
+                    'scales': bg_scales,
+                    'opacities': bg_opacities,
+                    'colors': bg_colors
+                }
 
-                quats = gaussians.get_rotation(tid)
-                scales = gaussians.get_scaling(tid)
-                opacities = gaussians.get_opacity(tid)
-                colors = gaussians.get_features(tid)
-
-                render_image, render_alpha = render_gs(cam, means, quats, scales, opacities, colors, background_color)  # [1, H, W, 3]
+                # 使用混合渲染：前景3DGS + 背景2DGS
+                render_image, render_alpha = render_mixed_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
                 render_image = render_image[..., :3]
                 render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
                 gt_image = frames_this_traj[tid].cuda()
@@ -302,27 +327,47 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
             cam = cams[tid]
 
         if not is_bg:
-            means = gaussians.get_xyz(tid)
-            means_bg = gaussians.get_xyz_bg()
-            means = torch.cat([means_bg, means], dim=0)
-            quats = gaussians.get_rotation_all(tid)
-            scales = gaussians.get_scaling_all(tid)
-            opacities = gaussians.get_opacity_all(tid)
-            colors = gaussians.get_features_all(tid)
+            # 获取前景高斯数据
+            fg_means = gaussians.get_xyz(tid)
+            fg_quats = gaussians.get_rotation(tid)
+            fg_scales = gaussians.get_scaling(tid)
+            fg_opacities = gaussians.get_opacity(tid)
+            fg_colors = gaussians.get_features(tid)
+            
+            foreground_data = {
+                'means': fg_means,
+                'quats': fg_quats,
+                'scales': fg_scales,
+                'opacities': fg_opacities,
+                'colors': fg_colors
+            }
+            
+            # 获取背景高斯数据
+            bg_means = gaussians.get_xyz_bg()
+            bg_quats = gaussians.get_rotation_bg()
+            bg_scales = gaussians.get_scaling_bg()
+            bg_opacities = gaussians.get_opacity_bg()
+            bg_colors = gaussians.get_features_bg()
+            
+            background_data = {
+                'means': bg_means,
+                'quats': bg_quats,
+                'scales': bg_scales,
+                'opacities': bg_opacities,
+                'colors': bg_colors
+            }
+            
+            # 使用混合渲染：前景3DGS + 背景2DGS
+            render_image, render_alpha = render_mixed_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
         else:
-            means = gaussians.get_xyz_bg()
-            quats = gaussians.get_rotation_bg()
-            scales = gaussians.get_scaling_bg()
-            opacities = gaussians.get_opacity_bg()
-            colors = gaussians.get_features_bg()
-        # means = gaussians.get_xyz(tid)
-        # quats = gaussians.get_rotation(tid)
-        # scales = gaussians.get_scaling(tid)
-        # opacities = gaussians.get_opacity(tid)
-        # colors = gaussians.get_features(tid)
-        
-        # 修改这里：调整维度顺序
-        render_image, render_alpha = render_gs(cam, means, quats, scales, opacities, colors, background_color)  # [1, H, W, 3]
+            # 只渲染背景
+            bg_means = gaussians.get_xyz_bg()
+            bg_quats = gaussians.get_rotation_bg()
+            bg_scales = gaussians.get_scaling_bg()
+            bg_opacities = gaussians.get_opacity_bg()
+            bg_colors = gaussians.get_features_bg()
+            
+            render_image, render_alpha = render_gs(cam, bg_means, bg_quats, bg_scales, bg_opacities, bg_colors, background_color)  # [1, H, W, 3]
         render_image = render_image[..., :3]
         render_image = render_image.squeeze(0)  # [H, W, 3]
         render_image = render_image.detach().cpu().numpy()  # 转换为numpy数组

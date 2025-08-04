@@ -79,7 +79,7 @@ class GaussianModel:
 
         # set the foreground gs using the first frame
         gs_dir = os.path.join(work_dir, "3d", "ckpts")
-        first_frame_gs = torch.load(os.path.join(gs_dir, "reconstruction_ckpt_9999.pt"))['splats']
+        first_frame_gs = torch.load(os.path.join(gs_dir, "ckpt_9999_rank0.pt"))['splats']
 
 
         scales = first_frame_gs['scales'].cuda()

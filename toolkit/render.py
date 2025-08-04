@@ -2,7 +2,36 @@ import torch
 import numpy as np
 import imageio
 import os
-from gsplat.rendering import rasterization_2dgs
+from gsplat.rendering import rasterization_2dgs, rasterization
+
+"""
+混合渲染模块：支持前景3DGS + 背景2DGS的渲染方式
+
+主要功能：
+1. render_gs: 原有的2DGS渲染函数
+2. render_mixed_gs: 新的混合渲染函数，前景用3DGS，背景用2DGS
+
+使用方法：
+# 准备前景和背景高斯数据
+foreground_data = {
+    'means': fg_means,    # 前景高斯中心点
+    'quats': fg_quats,    # 前景高斯旋转
+    'scales': fg_scales,  # 前景高斯尺度
+    'opacities': fg_opacities,  # 前景高斯不透明度
+    'colors': fg_colors   # 前景高斯颜色
+}
+
+background_data = {
+    'means': bg_means,    # 背景高斯中心点
+    'quats': bg_quats,    # 背景高斯旋转
+    'scales': bg_scales,  # 背景高斯尺度
+    'opacities': bg_opacities,  # 背景高斯不透明度
+    'colors': bg_colors   # 背景高斯颜色
+}
+
+# 调用混合渲染
+render_colors, render_alphas = render_mixed_gs(cam, foreground_data, background_data, background_color)
+"""
 
 
 def render_gs(cam, means, quats, scales, opacities, colors, background_color):
@@ -59,6 +88,142 @@ def render_gs(cam, means, quats, scales, opacities, colors, background_color):
         backgrounds=torch.tensor(background_color).to(cam.device).view(1, 3),
     )
     return render_colors, render_alphas
+
+
+def render_mixed_gs(cam, foreground_data, background_data, background_color):
+    """
+    混合渲染：前景用3DGS，背景用2DGS
+    
+    Args:
+        cam: 相机对象
+        foreground_data: dict，包含前景高斯参数 {means, quats, scales, opacities, colors}
+        background_data: dict，包含背景高斯参数 {means, quats, scales, opacities, colors}
+        background_color: 背景颜色
+    
+    Returns:
+        混合渲染的图像和alpha
+    """
+    # 确保输入是float32类型
+    worldtocam = torch.linalg.inv(cam.camtoworld).float()
+    K = cam.K.float()
+    # 确保在正确的设备上
+    worldtocam = worldtocam.to(cam.device)
+    K = cam.K.to(cam.device)
+
+    # unsqueeze the first dimension
+    worldtocam = worldtocam.unsqueeze(0)
+    K = K.unsqueeze(0)
+    
+    # 准备背景颜色张量
+    bg_color_tensor = torch.tensor(background_color).to(cam.device).view(1, 3)
+    
+    # 1. 渲染背景（使用2DGS）
+    if background_data is not None and len(background_data['means']) > 0:
+        bg_means = background_data['means'].float().to(cam.device)
+        bg_quats = background_data['quats'].float().to(cam.device)
+        bg_scales = torch.exp(background_data['scales'].float()).to(cam.device)
+        bg_opacities = torch.sigmoid(background_data['opacities'].float()).to(cam.device)
+        bg_colors = background_data['colors'].float().to(cam.device)
+        
+        (
+            bg_render_colors,
+            bg_render_alphas,
+            bg_render_normals,
+            bg_normals_from_depth,
+            bg_render_distort,
+            bg_render_median,
+            bg_info,
+        ) = rasterization_2dgs(
+            means=bg_means,
+            quats=bg_quats,
+            scales=bg_scales,
+            opacities=bg_opacities,
+            colors=bg_colors,
+            viewmats=worldtocam,
+            Ks=K,
+            width=cam.width,
+            height=cam.height,
+            packed=False,
+            absgrad=False,
+            sparse_grad=False,
+            sh_degree=0,
+            render_mode="RGB+ED",
+            near_plane=0.2,
+            far_plane=200.0,
+            radius_clip=0.0,
+            backgrounds=bg_color_tensor,
+        )
+    else:
+        # 如果没有背景高斯，使用纯色背景
+        bg_render_colors = bg_color_tensor.view(1, 1, 1, 3).expand(1, cam.height, cam.width, 3)
+        bg_render_alphas = torch.ones(1, cam.height, cam.width, 1, device=cam.device)
+    
+    # 2. 渲染前景（使用3DGS）
+    if foreground_data is not None and len(foreground_data['means']) > 0:
+        fg_means = foreground_data['means'].float().to(cam.device)
+        fg_quats = foreground_data['quats'].float().to(cam.device)
+        fg_scales = torch.exp(foreground_data['scales'].float()).to(cam.device)
+        fg_opacities = torch.sigmoid(foreground_data['opacities'].float()).to(cam.device)
+        fg_colors = foreground_data['colors'].float().to(cam.device)
+        
+        # 对于3DGS，使用透明背景以便后续合成
+        transparent_bg = torch.zeros(1, 3, device=cam.device)
+        
+        fg_render_colors, fg_render_alphas, fg_info = rasterization(
+            means=fg_means,
+            quats=fg_quats,
+            scales=fg_scales,
+            opacities=fg_opacities,
+            colors=fg_colors,
+            viewmats=worldtocam,
+            Ks=K,
+            width=cam.width,
+            height=cam.height,
+            packed=False,
+            sparse_grad=False,
+            absgrad=False,
+            sh_degree=0,
+            render_mode="RGB+ED",
+            near_plane=0.2,
+            far_plane=200.0,
+            radius_clip=0.0,
+            backgrounds=transparent_bg,
+        )
+    else:
+        # 如果没有前景高斯，创建透明的前景
+        fg_render_colors = torch.zeros(1, cam.height, cam.width, 4, device=cam.device)
+        fg_render_alphas = torch.zeros(1, cam.height, cam.width, 1, device=cam.device)
+    
+    # 3. 合成前景和背景
+    # 提取RGB通道
+    if fg_render_colors.shape[-1] >= 3:
+        fg_rgb = fg_render_colors[..., :3]  # [1, H, W, 3]
+    else:
+        fg_rgb = torch.zeros(1, cam.height, cam.width, 3, device=cam.device)
+        
+    if bg_render_colors.shape[-1] >= 3:
+        bg_rgb = bg_render_colors[..., :3]  # [1, H, W, 3]
+    else:
+        bg_rgb = bg_color_tensor.view(1, 1, 1, 3).expand(1, cam.height, cam.width, 3)
+    
+    # Alpha合成：fg_rgb * fg_alpha + bg_rgb * (1 - fg_alpha)
+    fg_alpha = fg_render_alphas  # [1, H, W, 1]
+    final_rgb = fg_rgb * fg_alpha + bg_rgb * (1 - fg_alpha)
+    
+    # 合成alpha：fg_alpha + bg_alpha * (1 - fg_alpha)
+    final_alpha = fg_alpha + bg_render_alphas * (1 - fg_alpha)
+    
+    # 如果需要深度信息，可以类似地合成深度
+    if fg_render_colors.shape[-1] == 4 and bg_render_colors.shape[-1] == 4:
+        fg_depth = fg_render_colors[..., 3:4]
+        bg_depth = bg_render_colors[..., 3:4]
+        final_depth = fg_depth * fg_alpha + bg_depth * (1 - fg_alpha)
+        final_colors = torch.cat([final_rgb, final_depth], dim=-1)
+    else:
+        final_colors = final_rgb
+    
+    return final_colors, final_alpha
+
 
 if __name__ == "__main__":
     import sys
