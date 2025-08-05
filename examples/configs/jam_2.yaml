@@ -34,7 +34,7 @@ simulator_config:
     viscous: True
     mu: 100000.0
 
-  camera_list: [121, 83, 99, 113, 129, 145, 159]
+  camera_list: [83, 99, 113, 121, 129, 145, 159]
   T: 392
   bottom_threshold: -0.30
   lift_height: -0.23

@@ -108,16 +108,18 @@ def run(args):
     os.makedirs(output_dir, exist_ok=True)
 
 
+
     ###### ------------------ Load Scene ------------------ ######
     scene_3d = Scene_3d(work_dir)
 
     scene_3d.load_camera_params(args.camera_list)
 
-    for i, camera_id in enumerate(args.camera_list):
-        img_dir = render_final_result(scene_3d, gaussians, render_dir, fix_camera=i)
-        flow_dir = os.path.join(render_dir, f"render_video_{args.camera_list[i]}_flow")
-        os.makedirs(flow_dir, exist_ok=True)
-        process_image_sequence(img_dir, flow_dir)
+    # for i, camera_id in enumerate(args.camera_list):
+    #     img_dir = render_final_result(scene_3d, gaussians, render_dir, fix_camera=i)
+    #     flow_dir = os.path.join(render_dir, f"render_video_{args.camera_list[i]}_flow")
+    #     os.makedirs(flow_dir, exist_ok=True)
+    #     process_image_sequence(img_dir, flow_dir)
+    render_final_result(scene_3d, gaussians, render_dir, fix_camera=None)
 
 
 
@@ -126,15 +128,19 @@ def render_final_result(scene_3d, gaussians, output_dir, fix_camera=None):
     # camera_list = [0, 10, 65, 108, 45]
     camera_list = scene_3d.camera_list
     # scene_3d.load_camera_params(camera_list)
-    img_dir = os.path.join(output_dir, f"render_video_{camera_list[fix_camera].img_id}")
+    if fix_camera is not None:
+        img_dir = os.path.join(output_dir, f"render_video_{camera_list[fix_camera].img_id}")
+    else:
+        img_dir = os.path.join(output_dir, f"render_video_all")
 
     os.makedirs(img_dir, exist_ok=True)
+    cams = scene_3d.interpolate_camera_params(inter_num=9)
 
     for tid in range(T):
         if fix_camera is not None:
             cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
         else:
-            cam = scene_3d.get_camera_by_id(tid)  # 使用对应帧的相机
+            cam = cams[tid]
         # 获取前景高斯数据
         fg_means = gaussians.get_xyz(tid)
         fg_quats = gaussians.get_rotation(tid)
@@ -192,7 +198,7 @@ def render_final_result(scene_3d, gaussians, output_dir, fix_camera=None):
         # rm the image
     
     # 保存视频
-    imageio.mimsave(os.path.join(output_dir, f"render_video_{camera_list[fix_camera].img_id}.mp4"), images, fps=24)
+    imageio.mimsave(os.path.join(output_dir, f"render_video_{fix_camera}.mp4"), images, fps=24)
     return img_dir
 
 
