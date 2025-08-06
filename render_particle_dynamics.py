@@ -114,11 +114,11 @@ def run(args):
 
     scene_3d.load_camera_params(args.camera_list)
 
-    # for i, camera_id in enumerate(args.camera_list):
-    #     img_dir = render_final_result(scene_3d, gaussians, render_dir, fix_camera=i)
-    #     flow_dir = os.path.join(render_dir, f"render_video_{args.camera_list[i]}_flow")
-    #     os.makedirs(flow_dir, exist_ok=True)
-    #     process_image_sequence(img_dir, flow_dir)
+    for i, camera_id in enumerate(args.camera_list):
+        img_dir = render_final_result(scene_3d, gaussians, render_dir, fix_camera=i)
+        flow_dir = os.path.join(render_dir, f"render_video_{args.camera_list[i]}_flow")
+        os.makedirs(flow_dir, exist_ok=True)
+        process_image_sequence(img_dir, flow_dir)
     render_final_result(scene_3d, gaussians, render_dir, fix_camera=None)
 
 

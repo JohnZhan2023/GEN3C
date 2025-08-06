@@ -50,6 +50,7 @@ class GaussianModel:
         self.optimizer = None
         self.percent_dense = 0
         self.spatial_lr_scale = 0
+        self.init_scale = 0.03  # 添加init_scale参数
 
         # background gs
         self._xyz_bg = torch.empty(0)
@@ -93,26 +94,35 @@ class GaussianModel:
         setattr(self, f"scaling_{0:03d}", scales)
         setattr(self, f"sh0_{0:03d}", first_frame_gs['sh0'].cuda())
 
-        # load physical params
+        # 加载所有帧的physical params作为anchor points
         physical_params_dir = os.path.join(work_dir, "physical_params")
         physical_params_files = [f for f in os.listdir(physical_params_dir) if f.endswith('.npy')]
         physical_params_files.sort()
         self.num_frames = len(physical_params_files)
 
-        first_genesis_points = load_physical_params(work_dir, 0)
-        self.visual_bone_num = first_genesis_points.shape[0]
-        for frame_id in range(1, len(physical_params_files)):
-            # for the later frames, we only need to store the means and rotation
-            genesis_points = load_physical_params(work_dir, frame_id*8)
-            delta_xyz = genesis_points - first_genesis_points
-            delta_xyz = delta_xyz.cuda()
-            inital_gs_means = first_frame_gs['means'].cuda().clone()
-            inital_gs_means[:self.visual_bone_num] = inital_gs_means[:self.visual_bone_num] + delta_xyz
-            setattr(self, f"t_xyz_{frame_id:03d}", inital_gs_means)
-            inital_gs_quats = first_frame_gs['quats'].cuda().clone()
-            setattr(self, f"t_rotation_{frame_id:03d}", inital_gs_quats)
+        physic_anchor_points = load_physical_params(work_dir, 0)
 
-        
+        offset = first_frame_gs['anchor_points'] - physic_anchor_points.cuda()
+
+        # 对每一帧设置anchor points和means
+        for frame_id in range(self.num_frames):
+            # 加载当前帧的physical params作为anchor points
+            genesis_points = load_physical_params(work_dir, frame_id*8)
+            setattr(self, f"anchor_points_{frame_id:03d}", genesis_points.cuda() + offset.cuda())
+            
+            # 所有帧的means都初始化为first_frame_gs中的值
+            means = first_frame_gs['means'].cuda().clone()
+            setattr(self, f"t_xyz_{frame_id:03d}", means)
+            
+            # 设置其他参数
+            if frame_id == 0:
+                setattr(self, f"opacity_{frame_id:03d}", first_frame_gs['opacities'].cuda().unsqueeze(1))
+                setattr(self, f"scaling_{frame_id:03d}", scales)
+                setattr(self, f"sh0_{frame_id:03d}", first_frame_gs['sh0'].cuda())
+            
+            # 旋转参数每一帧都需要
+            setattr(self, f"t_rotation_{frame_id:03d}", rotation.clone())
+
         return True
 
     
@@ -189,7 +199,7 @@ class GaussianModel:
 
             # add the optimizable xyz to the optimize_params
             optimize_params.append({
-                "params": xyz[self.visual_bone_num:],
+                "params": xyz,
                 "lr": 8e-3,
                 "name": f"xyz_{t_idx:03d}",
             })
@@ -251,9 +261,17 @@ class GaussianModel:
         return rotation
     
     def get_xyz(self, t=0):
-        """获取指定帧的高斯点位置"""
-        xyz = getattr(self, f"t_xyz_{t:03d}")
-        return xyz
+        """获取指定帧的高斯点位置
+        
+        Returns:
+            torch.Tensor: 前景点的实际位置，通过anchor points + tanh(offset) * init_scale计算得到
+        """
+        xyz = getattr(self, f"t_xyz_{t:03d}")  # [N, 3]
+        anchor_points = getattr(self, f"anchor_points_{t:03d}")  # [N, 3]
+        anchor_points = anchor_points.repeat_interleave(50, dim=0)
+        # 直接激活并叠加到当前帧的anchor points上
+        actual_xyz = anchor_points + torch.tanh(xyz) * self.init_scale
+        return actual_xyz
     
     def get_features(self, t=0):
         """获取指定帧的特征（球谐系数）"""

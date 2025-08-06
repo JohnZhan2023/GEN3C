@@ -24,7 +24,7 @@ simulator_config:
   max_bound: [1.148, 1.181, 1.1094]
   dt: 6e-4
   substeps: 10
-  particle_size: 0.005
+  particle_size: 0.03
   grid_density: 32
   material:
     type: "MPM"

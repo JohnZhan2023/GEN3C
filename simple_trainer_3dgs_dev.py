@@ -113,7 +113,7 @@ class Config:
     # Initial opacity of GS
     init_opa: float = 0.8
     # Initial scale of GS
-    init_scale: float = 0.005
+    init_scale: float = 0.03
     # Weight for SSIM loss
     ssim_lambda: float = 0.2
     # Weight for alpha loss outside mask
@@ -236,9 +236,14 @@ def create_splats_with_optimizers(
     physical_params: Optional[torch.Tensor] = None,
 ) -> Tuple[torch.nn.ParameterDict, Dict[str, torch.optim.Optimizer]]:
     if physical_params is not None:
-        # 使用physical_params作为初始点
-        points = physical_params[:, :3] + torch.tensor([0, 0, bottom_threshold]) # 取前3列作为xyz坐标
-        rgbs = torch.zeros((len(points), 3))  # 初始化为黑色
+        # 保存anchor points用于后续渲染
+        anchor_points = physical_params[:, :3] + torch.tensor([0, 0, bottom_threshold])  # [N, 3]
+        # 初始化N*10个offset points
+        N = len(anchor_points)
+        points = torch.randn((N * 50, 3))  # 直接存储offset，初始化为0
+        # 保存anchor_points作为模型参数
+        anchor_points = torch.nn.Parameter(anchor_points, requires_grad=False)  # 不需要学习
+        rgbs = torch.zeros((len(points), 3))  # 初始化为黑色，而不是使用SfM的颜色
     elif init_type == "sfm":
         points = torch.from_numpy(parser.points).float()
         rgbs = torch.zeros((len(points), 3))  # 初始化为黑色，而不是使用SfM的颜色
@@ -246,14 +251,17 @@ def create_splats_with_optimizers(
         raise ValueError("Please specify a correct init_type: sfm or provide physical_params")
 
     N = points.shape[0]
-    scales = torch.log(torch.ones((N, 3)) * init_scale)  # [N, 3]
+    # 对于每个高斯点设置固定的scale
+    fixed_scale = 0.006  # 设置一个较小的固定scale值
+    scales = torch.log(torch.ones((N, 3)) * fixed_scale)  # [N, 3]
     quats = torch.rand((N, 4))  # [N, 4]
     opacities = torch.logit(torch.full((N,), init_opacity))  # [N,]
 
     params = [
         # name, value, lr
-        ("means", torch.nn.Parameter(points), 0.0),  # 设置xyz的学习率为0
-        ("scales", torch.nn.Parameter(scales), 0.0),  # 设置scale的学习率为0
+        ("anchor_points", anchor_points, 0.0),  # anchor points不学习
+        ("means", torch.nn.Parameter(points), means_lr),  # offset可以学习
+        ("scales", torch.nn.Parameter(scales), 0.0),  # scale不学习
         ("quats", torch.nn.Parameter(quats), quats_lr),
         ("opacities", torch.nn.Parameter(opacities), opacities_lr),
     ]
@@ -464,7 +472,19 @@ class Runner:
         camera_model: Optional[Literal["pinhole", "ortho", "fisheye"]] = None,
         **kwargs,
     ) -> Tuple[Tensor, Tensor, Dict]:
-        means = self.splats["means"]  # [N, 3]
+        # 获取anchor points和offsets
+        anchor_points = self.splats["anchor_points"]  # [N, 3]
+        offsets = self.splats["means"]  # [N*10, 3]
+        
+        # 计算实际渲染位置
+        N = len(anchor_points)
+        # 每个offset对应的anchor index
+        anchor_indices = torch.arange(N, device=offsets.device).repeat_interleave(50)
+        # 获取对应的anchor points
+        corresponding_anchors = anchor_points[anchor_indices]  # [N*10, 3]
+        # 计算实际位置: anchor + tanh(offset) * init_scale
+        means = corresponding_anchors + torch.tanh(offsets) * self.cfg.init_scale
+        
         # quats = F.normalize(self.splats["quats"], dim=-1)  # [N, 4]
         # rasterization does normalization internally
         quats = self.splats["quats"]  # [N, 4]
