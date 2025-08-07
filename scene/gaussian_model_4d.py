@@ -37,7 +37,7 @@ def analyze_tensor_stats(name, tensor):
 
 class GaussianModel:
     ###### ------------------ Basic Gaussian Attributes ------------------ ######
-    def __init__(self, sh_degree=3):
+    def __init__(self, sh_degree=3, sub_gaussian=0, init_scale=0.03):
         """
         args:
             previous_gaussian : GaussianModel; We take all of its 3DGS particles, freeze them and use them for rendering only.
@@ -50,7 +50,7 @@ class GaussianModel:
         self.optimizer = None
         self.percent_dense = 0
         self.spatial_lr_scale = 0
-        self.init_scale = 0.03  # 添加init_scale参数
+        self.init_scale = init_scale  # 添加init_scale参数
 
         # background gs
         self._xyz_bg = torch.empty(0)
@@ -58,6 +58,8 @@ class GaussianModel:
         self._scaling_bg = torch.empty(0)
         self._rotation_bg = torch.empty(0)
         self._opacity_bg = torch.empty(0)
+
+        self.sub_gaussian = sub_gaussian
 
         self.setup_functions()
 
@@ -73,7 +75,7 @@ class GaussianModel:
         background_gs_dir = os.path.join(work_dir, "background/background.pt")
         background_gs = torch.load(background_gs_dir)['splats']
         self._xyz_bg = background_gs['means'].cuda().requires_grad_(False)
-        self._shs_bg = background_gs['sh0'].cuda().requires_grad_(False)
+        # self._shs_bg = background_gs['sh0'].cuda().requires_grad_(False)
         self._scaling_bg = background_gs['scales'].cuda().requires_grad_(False)
         self._rotation_bg = background_gs['quats'].cuda().requires_grad_(False)
         self._opacity_bg = background_gs['opacities'].cuda().unsqueeze(1).requires_grad_(False)
@@ -123,6 +125,9 @@ class GaussianModel:
             # 旋转参数每一帧都需要
             setattr(self, f"t_rotation_{frame_id:03d}", rotation.clone())
 
+            # 设置背景
+            setattr(self, f"t_shs_bg_{frame_id:03d}", background_gs['sh0'].cuda())
+
         return True
 
     
@@ -155,10 +160,12 @@ class GaussianModel:
         optimize_params = []
         # set all background gs to be fixed no requires_grad
         self._xyz_bg.requires_grad_(False)
-        self._shs_bg.requires_grad_(False)
         self._scaling_bg.requires_grad_(False)
         self._rotation_bg.requires_grad_(False)
         self._opacity_bg.requires_grad_(False)
+        for t_idx in range(frames_num):
+            sh0 = getattr(self, f"t_shs_bg_{t_idx:03d}")
+            sh0.requires_grad_(False)
         
         # 根据physical_bone_mask设置前景高斯点的优化策略
         for t_idx in range(frames_num):
@@ -207,39 +214,19 @@ class GaussianModel:
 
     def training_bg_setup(self, frames_num):
         """为背景高斯点设置优化参数"""
-        self._xyz_bg.requires_grad_(True)
-        self._shs_bg.requires_grad_(True)
-        self._scaling_bg.requires_grad_(True)
-        self._rotation_bg.requires_grad_(True)
+        self._xyz_bg.requires_grad_(False)
+        self._scaling_bg.requires_grad_(False)
+        self._rotation_bg.requires_grad_(False)
         self._opacity_bg.requires_grad_(True)
-
         optimize_params = []
-
-        optimize_params.append({
-            "params": self._xyz_bg,
-            "lr": 4e-2,
-            "name": f"_xyz_bg",
-        })
-        optimize_params.append({
-            "params": self._shs_bg,
-            "lr": 2.5e-3,
-            "name": f"_shs_bg",
-        })
-        optimize_params.append({
-            "params": self._scaling_bg,
-            "lr": 4e-2,
-            "name": f"_scaling_bg",
-        })
-        optimize_params.append({
-            "params": self._rotation_bg,
-            "lr": 1e-3,
-            "name": f"_rotation_bg",
-        })
-        optimize_params.append({
-            "params": self._opacity_bg,
-            "lr": 5e-2,
-            "name": f"_opacity_bg",
-        })
+        for t_idx in range(frames_num):
+            sh0 = getattr(self, f"t_shs_bg_{t_idx:03d}")
+            sh0.requires_grad_(True)
+            optimize_params.append({
+                "params": sh0,
+                "lr": 3e-3,
+                "name": f"sh0_{t_idx:03d}",
+            })
 
         self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
         return True
@@ -268,9 +255,12 @@ class GaussianModel:
         """
         xyz = getattr(self, f"t_xyz_{t:03d}")  # [N, 3]
         anchor_points = getattr(self, f"anchor_points_{t:03d}")  # [N, 3]
-        anchor_points = anchor_points.repeat_interleave(50, dim=0)
-        # 直接激活并叠加到当前帧的anchor points上
-        actual_xyz = anchor_points + torch.tanh(xyz) * self.init_scale
+        if self.sub_gaussian > 0:
+            anchor_points = anchor_points.repeat_interleave(self.sub_gaussian, dim=0)
+            # 直接激活并叠加到当前帧的anchor points上
+            actual_xyz = anchor_points + torch.tanh(xyz) * self.init_scale
+        else:
+            actual_xyz = anchor_points
         return actual_xyz
     
     def get_features(self, t=0):
@@ -315,7 +305,8 @@ class GaussianModel:
     def get_features_all(self, t=0):
         """获取指定帧的所有特征（包括背景）"""
         features = self.get_features(t)
-        return torch.cat([self._shs_bg.detach(), features], dim=0)
+        sh_bg = self.get_features_bg(t)
+        return torch.cat([sh_bg.detach(), features], dim=0)
     
     def get_opacity_all(self, t=0):
         """获取指定帧的所有不透明度（包括背景点）
@@ -349,15 +340,16 @@ class GaussianModel:
 
     def get_rotation_bg(self):
         """获取背景高斯点旋转"""
-        return self._rotation_bg.detach()
+        return self._rotation_bg
     
     def get_scaling_bg(self):
         """获取背景高斯点缩放"""
-        return self._scaling_bg.detach()
+        return self._scaling_bg
     
     def get_opacity_bg(self):
         """获取背景高斯点不透明度"""
-        return self._opacity_bg.squeeze(1).detach()
+        return self._opacity_bg.squeeze(1)
     
-    def get_features_bg(self):
-        return self._shs_bg.detach()
+    def get_features_bg(self, t=0):
+        sh0 = getattr(self, f"t_shs_bg_{t:03d}")
+        return sh0

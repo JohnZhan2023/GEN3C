@@ -95,7 +95,7 @@ def run(args):
     work_dir = args.work_dir
 
     
-    gaussians = GaussianModel(sh_degree=0)
+    gaussians = GaussianModel(sh_degree=0, sub_gaussian=args.sub_gaussian)
     gaussians.load_from_work_dir(work_dir)
 
     T = 49  # 总帧数
@@ -198,7 +198,10 @@ def render_final_result(scene_3d, gaussians, output_dir, fix_camera=None):
         # rm the image
     
     # 保存视频
-    imageio.mimsave(os.path.join(output_dir, f"render_video_{fix_camera}.mp4"), images, fps=24)
+    if fix_camera is not None:
+        imageio.mimsave(os.path.join(output_dir, f"render_video_{camera_list[fix_camera].img_id}.mp4"), images, fps=24)
+    else:
+        imageio.mimsave(os.path.join(output_dir, f"render_video_all.mp4"), images, fps=24)
     return img_dir
 
 
@@ -217,6 +220,7 @@ if __name__ == "__main__":
             config = yaml.safe_load(f)
         args.work_dir = config["work_dir"]
         args.camera_list = config["simulator_config"]["camera_list"]
+        args.sub_gaussian = config["sub-gaussian"]
         print("args.camera_list", args.camera_list)
 
 

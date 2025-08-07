@@ -113,7 +113,7 @@ class Config:
     # Initial opacity of GS
     init_opa: float = 0.8
     # Initial scale of GS
-    init_scale: float = 0.03
+    init_scale: float = 0.005
     # Weight for SSIM loss
     ssim_lambda: float = 0.2
     # Weight for alpha loss outside mask
@@ -195,6 +195,8 @@ class Config:
 
     # Whether use fused-bilateral grid
     use_fused_bilagrid: bool = False
+    # Whether use sub-gaussian
+    sub_gaussian: int = 0
 
     def adjust_steps(self, factor: float):
         self.eval_steps = [int(i * factor) for i in self.eval_steps]
@@ -234,13 +236,17 @@ def create_splats_with_optimizers(
     world_size: int = 1,
     bottom_threshold: float = 0.0,
     physical_params: Optional[torch.Tensor] = None,
+    sub_gaussian: int = 0,
 ) -> Tuple[torch.nn.ParameterDict, Dict[str, torch.optim.Optimizer]]:
     if physical_params is not None:
         # 保存anchor points用于后续渲染
         anchor_points = physical_params[:, :3] + torch.tensor([0, 0, bottom_threshold])  # [N, 3]
         # 初始化N*10个offset points
         N = len(anchor_points)
-        points = torch.randn((N * 50, 3))  # 直接存储offset，初始化为0
+        if sub_gaussian > 0:
+            points = torch.randn((N * sub_gaussian, 3))  # 直接存储offset，初始化为0
+        else:
+            points = torch.randn((N, 3))  # 直接存储offset，初始化为0
         # 保存anchor_points作为模型参数
         anchor_points = torch.nn.Parameter(anchor_points, requires_grad=False)  # 不需要学习
         rgbs = torch.zeros((len(points), 3))  # 初始化为黑色，而不是使用SfM的颜色
@@ -252,10 +258,13 @@ def create_splats_with_optimizers(
 
     N = points.shape[0]
     # 对于每个高斯点设置固定的scale
-    fixed_scale = 0.006  # 设置一个较小的固定scale值
+    fixed_scale = 0.006 if sub_gaussian > 0 else init_scale # 设置一个较小的固定scale值
     scales = torch.log(torch.ones((N, 3)) * fixed_scale)  # [N, 3]
     quats = torch.rand((N, 4))  # [N, 4]
     opacities = torch.logit(torch.full((N,), init_opacity))  # [N,]
+
+    if sub_gaussian == 0:
+        means_lr = 0.0
 
     params = [
         # name, value, lr
@@ -365,6 +374,7 @@ class Runner:
             world_size=world_size,
             bottom_threshold=cfg.bottom_threshold,
             physical_params=physical_params,
+            sub_gaussian=cfg.sub_gaussian,
         )
         print("Model initialized. Number of GS:", len(self.splats["means"]))
 
@@ -470,6 +480,7 @@ class Runner:
         masks: Optional[Tensor] = None,
         rasterize_mode: Optional[Literal["classic", "antialiased"]] = None,
         camera_model: Optional[Literal["pinhole", "ortho", "fisheye"]] = None,
+        sub_gaussian: int = 0,
         **kwargs,
     ) -> Tuple[Tensor, Tensor, Dict]:
         # 获取anchor points和offsets
@@ -479,11 +490,14 @@ class Runner:
         # 计算实际渲染位置
         N = len(anchor_points)
         # 每个offset对应的anchor index
-        anchor_indices = torch.arange(N, device=offsets.device).repeat_interleave(50)
+        anchor_indices = torch.arange(N, device=offsets.device).repeat_interleave(sub_gaussian)
         # 获取对应的anchor points
         corresponding_anchors = anchor_points[anchor_indices]  # [N*10, 3]
         # 计算实际位置: anchor + tanh(offset) * init_scale
-        means = corresponding_anchors + torch.tanh(offsets) * self.cfg.init_scale
+        if sub_gaussian > 0:
+            means = corresponding_anchors + torch.tanh(offsets) * self.cfg.init_scale
+        else:
+            means = anchor_points
         
         # quats = F.normalize(self.splats["quats"], dim=-1)  # [N, 4]
         # rasterization does normalization internally
@@ -537,6 +551,7 @@ class Runner:
         device = self.device
         world_rank = self.world_rank
         world_size = self.world_size
+
 
         # Dump cfg.
         if world_rank == 0:
@@ -637,6 +652,7 @@ class Runner:
                 image_ids=image_ids,
                 render_mode="RGB+ED" if cfg.depth_loss else "RGB",
                 masks=masks,
+                sub_gaussian=cfg.sub_gaussian,
             )
             if renders.shape[-1] == 4:
                 colors, depths = renders[..., 0:3], renders[..., 3:4]
@@ -917,6 +933,7 @@ class Runner:
                 near_plane=cfg.near_plane,
                 far_plane=cfg.far_plane,
                 masks=masks,
+                sub_gaussian=cfg.sub_gaussian,
             )  # [1, H, W, 3]
             torch.cuda.synchronize()
             ellipse_time += max(time.time() - tic, 1e-10)
@@ -1037,6 +1054,7 @@ class Runner:
                 near_plane=cfg.near_plane,
                 far_plane=cfg.far_plane,
                 render_mode="RGB+ED",
+                sub_gaussian=cfg.sub_gaussian,
             )  # [1, H, W, 4]
             colors = torch.clamp(renders[..., 0:3], 0.0, 1.0)  # [1, H, W, 3]
             depths = renders[..., 3:4]  # [1, H, W, 1]
@@ -1105,6 +1123,7 @@ class Runner:
             render_mode=RENDER_MODE_MAP[render_tab_state.render_mode],
             rasterize_mode=render_tab_state.rasterize_mode,
             camera_model=render_tab_state.camera_model,
+            sub_gaussian=self.cfg.sub_gaussian,
         )  # [1, H, W, 3]
         render_tab_state.total_gs_count = len(self.splats["means"])
         render_tab_state.rendered_gs_count = (info["radii"] > 0).all(-1).sum().item()
@@ -1186,6 +1205,8 @@ def update_config_from_yaml(cfg: Config, yaml_config: Dict) -> Config:
     cfg.data_dir = yaml_config["work_dir"]+"/3d"
     cfg.result_dir = yaml_config["work_dir"]+"/3d"
     cfg.bottom_threshold = yaml_config["simulator_config"]["lift_height"]
+    cfg.sub_gaussian = yaml_config["sub-gaussian"]
+    cfg.init_scale = yaml_config["simulator_config"]["particle_size"]
     return cfg
 
 if __name__ == "__main__":

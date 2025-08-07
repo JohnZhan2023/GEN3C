@@ -160,6 +160,7 @@ def render_mixed_gs(cam, foreground_data, background_data, background_color):
     
     # 2. 渲染前景（使用3DGS）
     if foreground_data is not None and len(foreground_data['means']) > 0:
+
         fg_means = foreground_data['means'].float().to(cam.device)
         fg_quats = foreground_data['quats'].float().to(cam.device)
         fg_scales = torch.exp(foreground_data['scales'].float()).to(cam.device)

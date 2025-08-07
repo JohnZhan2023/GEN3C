@@ -162,13 +162,13 @@ def run(args):
         # save_mask_comparison(original_mask, masks_dict[0], "comparison.png")
         masks_dicts.append(masks_dict)
     # save the first mask of each masks_dicts
-    for i, masks_dict in enumerate(masks_dicts):
-        mask = masks_dict[0]
-        mask = mask.astype(np.uint8)
-        mask = Image.fromarray(mask)
-        mask.save(f"tmp/mask_{i}.png")
+    # for i, masks_dict in enumerate(masks_dicts):
+    #     mask = masks_dict[0]
+    #     mask = mask.astype(np.uint8)
+    #     mask = Image.fromarray(mask)
+    #     mask.save(f"tmp/mask_{i}.png")
     
-    gaussians = GaussianModel(sh_degree=0)
+    gaussians = GaussianModel(sh_degree=0, sub_gaussian = args.sub_gaussian, init_scale = args.init_scale)
     gaussians.load_from_work_dir(work_dir)
 
     T = 49  # 总帧数
@@ -211,6 +211,50 @@ def run(args):
     scene_3d = Scene_3d(work_dir)
 
     scene_3d.load_camera_params(args.camera_list)
+
+
+    #=========================== 优化背景高斯点 ===========================
+    print("Optimizing background dynamics...")
+    gaussians.training_bg_setup(T)
+    for iter_idx in tqdm(range(optimize_iterations//5)):
+        if iter_idx % 10 == 0:
+            render_bg_dynamics(scene_3d, gaussians, render_dir, iter_idx)
+        for i, cam_id in enumerate(args.camera_list):
+            frames_this_traj = frames_all[i]
+            for tid in range(T):
+                cam = scene_3d.get_camera_by_id(i)
+                bg_means = gaussians.get_xyz_bg()
+                bg_quats = gaussians.get_rotation_bg()
+                bg_scales = gaussians.get_scaling_bg()
+                bg_opacities = gaussians.get_opacity_bg()
+                bg_colors = gaussians.get_features_bg(tid)
+                
+                # use 2dgs rendering
+                render_image, render_alpha = render_gs(cam, bg_means, bg_quats, bg_scales, bg_opacities, bg_colors, background_color)  # [1, H, W, 3]
+                render_image = render_image[..., :3]
+                
+                render_image = render_image[..., :3]
+                render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
+                gt_image = frames_this_traj[tid].cuda()
+                mask_np = masks_dicts[i].get(tid)
+                # kernel = np.ones((10, 10), np.uint8)
+                # mask_np = cv2.dilate(mask_np, kernel, iterations=1)
+                mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
+                l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor!=0))
+                # overlay_mask_on_image(render_image, mask_tensor, alpha=0.3, save_path=f"tmp/render_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png")
+                # overlay_mask_on_image(gt_image, mask_tensor, alpha=0.3, save_path=f"tmp/gt_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png")
+                loss = l1_loss_val 
+                loss.backward()
+
+
+        gaussians.optimizer.step()
+        gaussians.optimizer.zero_grad(set_to_none=True)
+
+
+    gaussians.delete_bg_params()
+    print("Background dynamics optimization done.")
+
+    #=========================== 优化背景高斯点 ===========================
 
     # 创建优化器
     gaussians.training_4d_setup(T)
@@ -281,6 +325,7 @@ def run(args):
                 
                 render_alpha = render_alpha.squeeze() # [H, W]
                 mask_np = masks_dicts[i].get(tid)
+                # 对mask进行膨胀操作
                 mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
                 alpha_with_mask = render_alpha * (1-mask_tensor)
                 opacity_outside = alpha_with_mask.mean()
@@ -308,7 +353,48 @@ def run(args):
             gaussians.optimizer.step()
             gaussians.optimizer.zero_grad(set_to_none=True)
 
-
+def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx):
+    T = 49
+    fix_camera = 3  # 使用第3个相机（camera_id=121）
+    img_dir = os.path.join(output_dir, f"render_bg_{iter_idx}")
+    os.makedirs(img_dir, exist_ok=True)
+    
+    # 固定使用第3个相机
+    cam = scene_3d.get_camera_by_id(fix_camera)
+    
+    for tid in range(T):
+        # 获取背景高斯数据
+        bg_means = gaussians.get_xyz_bg()
+        bg_quats = gaussians.get_rotation_bg()
+        bg_scales = gaussians.get_scaling_bg()
+        bg_opacities = gaussians.get_opacity_bg()
+        bg_colors = gaussians.get_features_bg(tid)  # 使用对应时间步的背景颜色
+        
+        # 只渲染背景
+        render_image, render_alpha = render_gs(cam, bg_means, bg_quats, bg_scales, bg_opacities, bg_colors, background_color)  # [1, H, W, 3]
+        
+        render_image = render_image[..., :3]
+        render_image = render_image.squeeze(0)  # [H, W, 3]
+        render_image = render_image.detach().cpu().numpy()  # 转换为numpy数组
+        render_image = (render_image * 255).clip(0, 255).astype(np.uint8)  # 转换到0-255范围
+        
+        # 确保图像维度是[H, W, 3]
+        if render_image.shape[0] == 3:  # 如果维度是[3, H, W]
+            render_image = render_image.transpose(1, 2, 0)
+        
+        # 保存为PNG图像
+        imageio.imsave(os.path.join(img_dir, f"{tid:04d}.png"), render_image)
+    
+    # 把所有PNG合成为视频
+    images = []
+    for tid in range(T):
+        img_path = os.path.join(img_dir, f"{tid:04d}.png")
+        images.append(imageio.imread(img_path))
+        os.remove(img_path)  # 删除临时PNG文件
+    
+    # 保存视频
+    imageio.mimsave(os.path.join(output_dir, f"render_video_{iter_idx:04d}_{fix_camera}_bg.mp4"), images, fps=24)
+    return img_dir
 
 def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=None, is_bg=False):
     T = 49
@@ -347,7 +433,7 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
             bg_quats = gaussians.get_rotation_bg()
             bg_scales = gaussians.get_scaling_bg()
             bg_opacities = gaussians.get_opacity_bg()
-            bg_colors = gaussians.get_features_bg()
+            bg_colors = gaussians.get_features_bg(tid)
             
             background_data = {
                 'means': bg_means,
@@ -459,6 +545,8 @@ if __name__ == "__main__":
         args.optimize_iterations = config["optimization_config"]["num_inference_steps"]
         args.camera_list = config["optimization_config"]["camera_list"]
         args.sdedit_strength = config["optimization_config"]["sdedit_strength"]
+        args.sub_gaussian = config["sub-gaussian"]
+        args.init_scale = config["simulator_config"]["particle_size"]
         print("args.camera_list", args.camera_list)
         print("args.sdedit_strength", args.sdedit_strength)
 
