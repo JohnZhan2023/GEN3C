@@ -215,10 +215,16 @@ class GaussianModel:
     def training_bg_setup(self, frames_num):
         """为背景高斯点设置优化参数"""
         self._xyz_bg.requires_grad_(False)
-        self._scaling_bg.requires_grad_(False)
+        self._scaling_bg.requires_grad_(True)
         self._rotation_bg.requires_grad_(False)
         self._opacity_bg.requires_grad_(True)
+        
         optimize_params = []
+        optimize_params.append({
+            "params": self._scaling_bg,
+            "lr": 5e-3,
+            "name": "scaling_bg",
+        })
         for t_idx in range(frames_num):
             sh0 = getattr(self, f"t_shs_bg_{t_idx:03d}")
             sh0.requires_grad_(True)
@@ -227,6 +233,7 @@ class GaussianModel:
                 "lr": 3e-3,
                 "name": f"sh0_{t_idx:03d}",
             })
+            
 
         self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
         return True

@@ -1,0 +1,59 @@
+scene_name: smoke
+work_dir: "3d_result/smoke"
+data_path: "examples/imgs/smoke"
+prompt: "Smoke rising from the stove"
+seed: 23
+sub-gaussian: 0
+
+
+
+gen3c_config:
+  center_depth: 1.0
+  center_depth_y: 0.0
+  x_radius: 0.0
+  y_radius: 0.0
+  z_radius: 0.0
+  radius: 1.8
+  trajectory: "right"
+  tilt_angle: 0.0
+
+
+segment_config:
+  video_path: "3d_result/smoke/merged_video.mp4"
+
+simulator_config:
+  min_bound: [-1.000, -1.088, -0.588]
+  max_bound: [1.148, 1.181, 1.1094]
+  dt: 6e-4
+  substeps: 10
+  particle_size: 0.005
+  grid_density: 32
+  material:
+    type: "MPM"
+    E: 5e4
+    nu: 0.45
+    rho: 1000.0
+    viscous: True
+    mu: 100000.0
+
+  camera_list: [83, 99, 113, 121, 129, 145, 159]
+  T: 392
+  bottom_threshold: -0.30
+  lift_height: -0.23
+  tilt_angle: 10
+
+video_config:
+  sdedit_strengths: [0.75, 0.8]
+  output_folder: "3d_result/smoke/go_with_flow_full"
+
+
+
+optimization_config:
+  num_inference_steps: 1001
+  sdedit_strength: 0.75
+  camera_list: [83, 99, 113, 121, 129, 145, 159]
+  video_with_flow: 3d_result/smoke/go_with_flow_full
+
+
+
+

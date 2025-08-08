@@ -216,7 +216,7 @@ def run(args):
     #=========================== 优化背景高斯点 ===========================
     print("Optimizing background dynamics...")
     gaussians.training_bg_setup(T)
-    for iter_idx in tqdm(range(optimize_iterations//5)):
+    for iter_idx in tqdm(range(optimize_iterations//10)):
         if iter_idx % 10 == 0:
             render_bg_dynamics(scene_3d, gaussians, render_dir, iter_idx)
         for i, cam_id in enumerate(args.camera_list):
