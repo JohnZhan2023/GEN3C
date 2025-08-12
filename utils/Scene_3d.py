@@ -26,6 +26,7 @@ from plyfile import PlyElement, PlyData
 from scipy.spatial.transform import Rotation as R, Slerp
 import copy
 import sys
+import genesis as gs
 
 
 def proj_uv(xyz, cam):
@@ -94,7 +95,7 @@ class Scene_3d:
         if foreground_gs is None:
             foreground_gs = torch.load(self.foreground_path)
             foreground_gs = foreground_gs['splats']
-        mapping = get_gaussian_mesh_mapping(foreground_gs, mesh, output_dir=self.mesh_dir)
+        # mapping = get_gaussian_mesh_mapping(foreground_gs, mesh, output_dir=self.mesh_dir)
 
         # 3. read the gs data
         gs_data = torch.load(self.foreground_path)
@@ -109,7 +110,7 @@ class Scene_3d:
             if isinstance(self.background_gs[key], torch.Tensor):
                 self.background_gs[key] = self.background_gs[key].to(self.device)
         self.mesh = mesh
-        self.mesh_mapping = mapping
+        # self.mesh_mapping = mapping
         self.merged_gs = None
         
     def init_mesh_pos(self, mesh_pos):
@@ -119,47 +120,6 @@ class Scene_3d:
         else:
             self.mesh_pos = mesh_pos.clone().to(self.device)
 
-    def update_gs_pos(self, mesh_pos):
-        # 1. get the mapping
-        mesh_to_gaussians = self.mesh_mapping['mesh_to_gaussians']
-            
-        # 2. calculate mesh displacement and update the gs pos
-        mesh_displacement = mesh_pos - self.mesh_pos  # 计算网格点的位移
-
-        
-        # Perform coordinate transformation once outside the loop for efficiency
-        displacement_transformed = mesh_displacement
-        
-        for mesh_idx, gaussian_indices in enumerate(mesh_to_gaussians):
-            if len(gaussian_indices) > 0:
-                self.gs_data['means'][gaussian_indices] += displacement_transformed[mesh_idx]
-                
-
-        # 更新网格点位置
-        self.mesh_pos = mesh_pos
-
-    def render_simulation(self, sid):
-        """渲染组合场景（前景+背景）"""
-        # 1. 加载前景和背景的高斯数据
-        foreground_gs = self.gs_data
-        background_gs = self.background_gs
-        
-        # 2. 合并前景和背景数据
-        merged_gs = {
-            'means': torch.cat([foreground_gs['means'], background_gs['means']], dim=0),
-            'quats': torch.cat([foreground_gs['quats'], background_gs['quats']], dim=0),
-            'scales': torch.cat([foreground_gs['scales'], background_gs['scales']], dim=0),
-            'opacities': torch.cat([foreground_gs['opacities'], background_gs['opacities']], dim=0),
-            'sh0': torch.cat([foreground_gs['sh0'], background_gs['sh0']], dim=0),
-            'shN': torch.cat([foreground_gs['shN'], background_gs['shN']], dim=0)
-        }
-        self.prev_merged_gs = self.merged_gs['means'].clone() if self.merged_gs is not None else None
-        self.merged_gs = merged_gs
-        self._save_frame_gaussian(sid)
-        # self.frame_gs.append(merged_gs.copy())
-        for cam in self.camera_list:
-            # self.render_gs_flow(cam, sid)
-            self.render_gs(cam, sid)
         
     def render_gs(self, cam, sid):
         """渲染3D高斯球"""
@@ -277,16 +237,26 @@ class Scene_3d:
         return self.camera_list[img_id]
 
     def save_physical_params(self, sid, jam):
-        particles_xyzs = jam.get_particles() # [N, 3]
+        # import ipdb; ipdb.set_trace()
+
+        # particles_xyzs = jam.get_particles() # [N, 3]
+        particles_xyzs = jam.solver.particles.pos.to_numpy()
 
         np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), particles_xyzs)
 
     def update(self, sid, jam):
-        current_mesh_pos = jam.solver.vverts_render.pos.to_numpy()
-        current_mesh_pos = torch.from_numpy(current_mesh_pos).to(self.device)
+        # import ipdb; ipdb.set_trace()
+        if isinstance(jam.material, gs.materials.Rigid):
+            # 对于刚体，尝试从vgeoms获取顶点位置
+            current_mesh_pos = jam.vgeoms[0].verts.pos.to_numpy()  # 获取第一个可视化几何体的顶点位置
+            current_mesh_pos = torch.from_numpy(current_mesh_pos).to(self.device)
+        else:
+            # 对于其他类型（如MPM），使用原来的方式
+            current_mesh_pos = jam.solver.vverts_render.pos.to_numpy()
+            current_mesh_pos = torch.from_numpy(current_mesh_pos).to(self.device)
+        
         self.save_physical_params(sid, jam)
-        self.update_gs_pos(current_mesh_pos) 
-        # self.render_simulation(sid)
+        # self.update_gs_pos
 
     def interpolate_camera_params(self, inter_num=1):
         sys.path.append("gsplat/examples")

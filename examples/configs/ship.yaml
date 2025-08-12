@@ -1,0 +1,60 @@
+scene_name: ship
+work_dir: "3d_result/ship"
+data_path: "examples/imgs/ship"
+prompt: "A red ship"
+seed: 23
+sub-gaussian: 0
+
+
+
+gen3c_config:
+  center_depth: 0.5
+  center_depth_y: 0.00
+  x_radius: 1.0
+  y_radius: 0.05
+  z_radius: -0.3
+  radius: 1.0
+  trajectory: "spin_left"
+  tilt_angle: 50
+  arc_scale: 0.30
+
+
+segment_config:
+  video_path: "3d_result/ship/merged_video.mp4"
+  points: [[700, 402]]
+  # negative_points: [[680, 552]]
+
+
+simulator_config:
+  min_bound: [-1.000, -3.0, -1.2]
+  max_bound: [1.0, 3.0, 3.0]
+  dt: 6e-4
+  substeps: 10
+  particle_size: 0.005
+  simulation_entity_id: []
+  T: 392
+  bottom_threshold: -100.0
+  camera_list: [83, 99, 113, 121, 129, 145, 159]
+  material:
+    type: "PBD"
+    rho: 2000.0            # 密度
+    density_relaxation: 0.01    # 密度松弛参数
+    viscosity_relaxation: 0.4   # 粘度松弛参数
+  lift_height: -0.4
+  tilt_angle: 0
+
+video_config:
+  sdedit_strengths: [0.75, 0.8]
+  output_folder: "3d_result/ship/go_with_flow"
+
+
+
+optimization_config:
+  num_inference_steps: 1001
+  sdedit_strength: 0.75
+  camera_list: [83, 99, 113, 121, 129, 145, 159]
+  video_with_flow: 3d_result/ship/go_with_flow
+
+
+
+

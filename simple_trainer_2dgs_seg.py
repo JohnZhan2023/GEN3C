@@ -115,7 +115,7 @@ class Config:
     # Reset opacities every this steps
     reset_every: int = 5000
     # Refine GSs every this steps
-    refine_every: int = 100
+    refine_every: int = 500
 
     # Use packed mode for rasterization, this leads to less memory usage but slightly slower.
     packed: bool = False
@@ -163,11 +163,11 @@ class Config:
     normal_start_iter: int = 7_000
 
     # Distortion loss. (experimental)
-    dist_loss: bool = True
+    dist_loss: bool = False
     # Weight for distortion loss
     dist_lambda: float = 1e-1
     # Iteration to start distortion loss regulerization
-    dist_start_iter: int = 3_000
+    dist_start_iter: int = 300
 
     # Model for splatting.
     model_type: Literal["2dgs", "2dgs-inria"] = "2dgs"
@@ -824,22 +824,6 @@ class Runner:
                 step=step,
                 info=info,
             )
-            def dilate_masks_lr(masks, kernel_size=5, iterations=1):
-                # masks: [B, H, W] or [B, 1, H, W]
-                if masks.dim() == 4:
-                    masks = masks.squeeze(1)  # [B, H, W]
-                masks_np = masks.cpu().numpy().astype(np.uint8)
-                # 只在水平方向膨胀
-                kernel = np.ones((1, kernel_size), np.uint8)
-                dilated = []
-                for mask in masks_np:
-                    dilated_mask = cv2.dilate(mask, kernel, iterations=iterations)
-                    dilated.append(dilated_mask)
-                dilated = np.stack(dilated)
-                dilated = torch.from_numpy(dilated).to(masks.device)
-                if dilated.dim() == 3:
-                    dilated = dilated.unsqueeze(1)  # [B, 1, H, W]
-                return dilated
             masks = data["mask"].to(device) if "mask" in data else None
             # if masks is not None:
             #     masks = dilate_masks_lr(masks, kernel_size=3, iterations=1)
@@ -873,21 +857,6 @@ class Runner:
                 cls_output = self.classifier(colors_long)
                 # softmax
                 cls_output = torch.softmax(cls_output, dim=-1)
-                # 计算分类结果并保存为图片
-                # if step % 100 == 0:
-                #     cls_image = cls_output.argmax(dim=-1).reshape(masks.shape)  # [B, H, W]
-                #     # 确保目录存在
-                #     os.makedirs("tmp", exist_ok=True)
-                    
-                #     # 保存预测结果（映射到0,255）
-                #     cls_image_np = cls_image.cpu().numpy().astype(np.uint8) * 255
-                #     cls_image_np = cls_image_np[0]  # [H, W]
-                #     cv2.imwrite(f"tmp/cls_image_{step}.png", cls_image_np)
-                    
-                #     # 保存原始mask进行对比
-                #     mask_np = masks.cpu().numpy().astype(np.uint8) * 255
-                #     mask_np = mask_np[0]  # [H, W]
-                #     cv2.imwrite(f"tmp/original_mask_{step}.png", mask_np)
                 cls_loss = F.cross_entropy(cls_output, masks_long)
                 # 添加3D邻近一致性损失
                 neighbor_loss = self.loss_cls_3d(
@@ -900,20 +869,7 @@ class Runner:
                 cls_loss = (cls_loss + neighbor_loss) * 0.1
             else:
                 cls_loss = 0.0
-                if masks is not None:
-                    pixels = pixels * masks[..., None]
-                    colors = colors * masks[..., None]
 
-                    # 膨胀mask
-                    masks_dilate = masks.float().unsqueeze(1)
-                    masks_dilate = F.max_pool2d(masks_dilate, kernel_size=9, stride=1, padding=1)
-                    masks_dilate = (masks_dilate > 0).squeeze(1)  # [B, H, W]
-
-                    # 计算mask外区域
-                    outside_mask = ~masks_dilate.bool()  # [B, H, W]
-                    outside_alphas = alphas.squeeze(-1) * outside_mask  # [1, H, W]
-                    alpha_loss = outside_alphas.mean()  # 增大权重以强制mask外区域为透明
-                    cls_loss = cls_loss + alpha_loss
                     
         
 
@@ -932,37 +888,60 @@ class Runner:
             # loss = loss + alpha_loss * 1.0
 
 
-            if cfg.depth_loss and step < cfg.depth_end_iter:
-                # depths和depths_gt已经是对齐的深度图 [1, H, W, 1]
-                depths = depths.squeeze(-1)  # [1, H, W]
-                depths_gt = depths_gt.squeeze(-1)  # [1, H, W]
-                assert depths.shape == depths_gt.shape, f"depths and depths_gt shape mismatch: {depths.shape} != {depths_gt.shape}"
-                assert depths.shape == masks.shape, f"depths and masks shape mismatch: {depths.shape} != {masks.shape}"
+            # if cfg.depth_loss and step < cfg.depth_end_iter:
+            #     # depths和depths_gt已经是对齐的深度图 [1, H, W, 1]
+            #     depths = depths.squeeze(-1)  # [1, H, W]
+            #     depths_gt = depths_gt.squeeze(-1)  # [1, H, W]
+            #     assert depths.shape == depths_gt.shape, f"depths and depths_gt shape mismatch: {depths.shape} != {depths_gt.shape}"
+            #     assert depths.shape == masks.shape, f"depths and masks shape mismatch: {depths.shape} != {masks.shape}"
                 
 
-                # # 只在前景区域计算scale和shift
-                depth_masks = torch.ones_like(depths).bool()
-                valid_depths = depths[depth_masks]
-                valid_depths_gt = depths_gt[depth_masks]
+            #     # # 只在前景区域计算scale和shift
+            #     depth_masks = torch.ones_like(depths).bool()
+            #     valid_depths = depths[depth_masks]
+            #     valid_depths_gt = depths_gt[depth_masks]
 
 
-                # 构建最小二乘问题的矩阵
-                A = torch.stack([valid_depths, torch.ones_like(valid_depths)], dim=1)  # [N, 2]
-                b = valid_depths_gt  # [N]
+            #     # 构建最小二乘问题的矩阵
+            #     A = torch.stack([valid_depths, torch.ones_like(valid_depths)], dim=1)  # [N, 2]
+            #     b = valid_depths_gt  # [N]
                 
-                # 求解最小二乘问题: min ||A[scale, shift]^T - b||^2
-                # 使用正规方程: (A^T A) x = A^T b
-                ATA = A.T @ A  # [2, 2]
-                ATb = A.T @ b  # [2]
-                solution = torch.linalg.solve(ATA, ATb)  # [2]
-                scale, shift = solution[0], solution[1]
+            #     # 求解最小二乘问题: min ||A[scale, shift]^T - b||^2
+            #     # 使用正规方程: (A^T A) x = A^T b
+            #     ATA = A.T @ A  # [2, 2]
+            #     ATb = A.T @ b  # [2]
+            #     solution = torch.linalg.solve(ATA, ATb)  # [2]
+            #     scale, shift = solution[0], solution[1]
 
-                # 应用scale和shift到预测的深度图
-                aligned_depths = depths * scale + shift
+            #     # 应用scale和shift到预测的深度图
+            #     aligned_depths = depths * scale + shift
 
-                # 在前景区域计算loss
-                depthloss = F.l1_loss(aligned_depths[masks], depths_gt[masks])
+            #     # 在前景区域计算loss
+            #     depthloss = F.l1_loss(aligned_depths[masks], depths_gt[masks])
+            #     loss += depthloss * cfg.depth_lambda
+            if cfg.depth_loss:
+                points = data["points"].to(device)  # [1, M, 2]
+                depths_gt = data["depths"].to(device)  # [1, M]
+            if cfg.depth_loss:
+                # query depths from depth map
+                points = torch.stack(
+                    [
+                        points[:, :, 0] / (width - 1) * 2 - 1,
+                        points[:, :, 1] / (height - 1) * 2 - 1,
+                    ],
+                    dim=-1,
+                )  # normalize to [-1, 1]
+                grid = points.unsqueeze(2)  # [1, M, 1, 2]
+                depths = F.grid_sample(
+                    depths.permute(0, 3, 1, 2), grid, align_corners=True
+                )  # [1, 1, M, 1]
+                depths = depths.squeeze(3).squeeze(1)  # [1, M]
+                # calculate loss in disparity space
+                disp = torch.where(depths > 0.0, 1.0 / depths, torch.zeros_like(depths))
+                disp_gt = 1.0 / depths_gt  # [1, M]
+                depthloss = F.l1_loss(disp, disp_gt) * self.scene_scale
                 loss += depthloss * cfg.depth_lambda
+
 
             if cfg.normal_loss:
                 if step > cfg.normal_start_iter:
@@ -989,8 +968,6 @@ class Runner:
 
             loss.backward()
             desc = f"loss={loss.item():.3f}| " f"sh degree={sh_degree_to_use}| "
-            if masks is not None and not SEG_FLAG:
-                desc += f"alpha_loss={alpha_loss.item():.6f}| "
             if cfg.depth_loss:
                 desc += f"depth loss={depthloss.item():.6f}| "
             if cfg.dist_loss:
@@ -1440,7 +1417,7 @@ class Runner:
             render_mode="RGB",
             backgrounds=torch.tensor([render_tab_state.backgrounds], device=self.device)
             / 255.0,
-            segmentation = False
+            segmentation = True
         )  # [1, H, W, 3]
         render_tab_state.total_gs_count = len(self.splats["means"])
         render_tab_state.rendered_gs_count = (info["radii"] > 0).all(-1).sum().item()

@@ -9,42 +9,43 @@ sub-gaussian: 0
 
 gen3c_config:
   center_depth: 1.0
-  center_depth_y: 0.0
-  x_radius: 0.0
-  y_radius: 0.0
-  z_radius: 0.0
-  radius: 1.8
-  trajectory: "right"
-  tilt_angle: 0.0
+  center_depth_y: 0.00
+  x_radius: 1.0
+  y_radius: 0.05
+  z_radius: -0.3
+  radius: 1.2
+  trajectory: "spin_right"
+  tilt_angle: 60
+  arc_scale: 0.2
 
 
 segment_config:
   video_path: "3d_result/smoke/merged_video.mp4"
+  points: [[640, 152], [640, 52]]
+  negative_points: [[680, 552]]
+
 
 simulator_config:
-  min_bound: [-1.000, -1.088, -0.588]
-  max_bound: [1.148, 1.181, 1.1094]
+  min_bound: [-1.000, -3.0, -1.2]
+  max_bound: [1.0, 3.0, 3.0]
   dt: 6e-4
   substeps: 10
   particle_size: 0.005
-  grid_density: 32
-  material:
-    type: "MPM"
-    E: 5e4
-    nu: 0.45
-    rho: 1000.0
-    viscous: True
-    mu: 100000.0
-
-  camera_list: [83, 99, 113, 121, 129, 145, 159]
+  simulation_entity_id: [0]
   T: 392
-  bottom_threshold: -0.30
-  lift_height: -0.23
-  tilt_angle: 10
+  bottom_threshold: -100.0
+  camera_list: [83, 99, 113, 121, 129, 145, 159]
+  material:
+    type: "PBD"
+    rho: 2000.0            # 密度
+    density_relaxation: 0.01    # 密度松弛参数
+    viscosity_relaxation: 0.4   # 粘度松弛参数
+  lift_height: -1.0
+  tilt_angle: 0
 
 video_config:
-  sdedit_strengths: [0.75, 0.8]
-  output_folder: "3d_result/smoke/go_with_flow_full"
+  sdedit_strengths: [0.65, 0.75, 0.85]
+  output_folder: "3d_result/smoke/go_with_flow"
 
 
 
@@ -52,7 +53,7 @@ optimization_config:
   num_inference_steps: 1001
   sdedit_strength: 0.75
   camera_list: [83, 99, 113, 121, 129, 145, 159]
-  video_with_flow: 3d_result/smoke/go_with_flow_full
+  video_with_flow: 3d_result/smoke/go_with_flow
 
 
 

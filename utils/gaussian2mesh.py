@@ -78,7 +78,7 @@ def get_gaussian_mesh_mapping(gaussian_data, mesh, output_dir="output"):
 
 def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output", 
                                        voxel_length=0.02, sdf_trunc_factor=3.0,
-                                       depth_trunc=5.0,
+                                       depth_trunc=10.0,
                                        fill_holes=True, bottom_threshold=-1.0):
     """
     从保存的RGB-D图像和相机位姿进行TSDF重建
@@ -129,10 +129,7 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
             raise ValueError(f"深度文件不存在: {depth_file}")
         depth = np.load(depth_file)
         depth_images.append(depth)
-    
-    # camera_path = os.path.join(work_dir, "3d", "camera_paths", "default.json")
-    # from toolkit.camera import load_cameras_from_path
-    # poses, intrinsics = load_cameras_from_path(camera_path)
+        
     camera_folder = os.path.join(work_dir, "camera_pose")
     num_views = len(os.listdir(camera_folder))
     poses = []

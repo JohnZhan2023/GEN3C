@@ -109,16 +109,22 @@ def run_command(command):
         command,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
-        encoding='utf-8'
+        text=False,  # 使用二进制模式
+        bufsize=1
     )
     
     while True:
         output = process.stdout.readline()
-        if output == '' and process.poll() is not None:
+        if not output and process.poll() is not None:
             break
         if output:
-            print(output.strip())
+            try:
+                # 尝试用不同的编码解码，如果失败则忽略错误
+                line = output.decode('utf-8', errors='ignore')
+                print(line.strip())
+            except:
+                # 如果解码完全失败，至少打印一些信息表明命令正在运行
+                print(".", end="", flush=True)
     
     rc = process.poll()
     if rc != 0:
@@ -126,7 +132,7 @@ def run_command(command):
 
 def run_colmap(images_dir, workspace_dir, use_gpu=True):
     """
-    运行COLMAP重建，使用分步骤的方式以获得更好的控制
+    运行COLMAP重建，使用最核心的参数设置
     """
     print("\n开始运行 COLMAP 重建...")
     print(f"工作空间: {workspace_dir}")
@@ -140,59 +146,57 @@ def run_colmap(images_dir, workspace_dir, use_gpu=True):
     # 数据库路径
     database_path = os.path.join(workspace_dir, 'database.db')
     
-    try:
-        # 1. 特征提取
-        print("\n1. 正在进行特征提取...")
-        feature_extractor_cmd = [
-            'colmap', 'feature_extractor',
-            '--database_path', database_path,
-            '--image_path', images_dir,
-            '--SiftExtraction.use_gpu', '1' if use_gpu else '0',
-            '--SiftExtraction.max_num_features', '4096',
-            '--SiftExtraction.max_image_size', '1600'
-        ]
-        run_command(feature_extractor_cmd)
+    # 如果数据库已存在，删除它以确保清洁的开始
+    if os.path.exists(database_path):
+        os.remove(database_path)
+        
+    # 1. 特征提取 - 增加特征点数量
+    print("\n1. 正在进行特征提取...")
+    feature_extractor_cmd = [
+        'colmap', 'feature_extractor',
+        '--database_path', database_path,
+        '--image_path', images_dir,
+        '--ImageReader.camera_model', 'SIMPLE_RADIAL',
+        '--ImageReader.single_camera', '1',
+        '--SiftExtraction.use_gpu', '1' if use_gpu else '0',
+        '--SiftExtraction.max_num_features', '16384',  # 增加特征点数量
+        '--SiftExtraction.peak_threshold', '0.004'     # 降低峰值阈值，提取更多特征
+    ]
+    run_command(feature_extractor_cmd)
 
-        # 2. 特征匹配
-        print("\n2. 正在进行特征匹配...")
-        matcher_cmd = [
-            'colmap', 'sequential_matcher',
-            '--database_path', database_path,
-            '--SiftMatching.use_gpu', '1' if use_gpu else '0',
-            '--SiftMatching.max_ratio', '0.8',
-            '--SiftMatching.max_distance', '0.7',
-            '--SiftMatching.max_num_matches', '10000',
-            '--SequentialMatching.overlap', '10',
-            '--SequentialMatching.quadratic_overlap', '0'
-        ]
-        run_command(matcher_cmd)
+    # 2. 特征匹配 - 增加匹配重叠度
+    print("\n2. 正在进行特征匹配...")
+    matcher_cmd = [
+        'colmap', 'sequential_matcher',
+        '--database_path', database_path,
+        '--SiftMatching.use_gpu', '1' if use_gpu else '0',
+        '--SequentialMatching.overlap', '20',          # 增加重叠帧数
+        '--SequentialMatching.quadratic_overlap', '1'  # 启用二次重叠
+    ]
+    run_command(matcher_cmd)
 
-        # 3. 稀疏重建
-        print("\n3. 正在进行稀疏重建...")
-        mapper_cmd = [
-            'colmap', 'mapper',
-            '--database_path', database_path,
-            '--image_path', images_dir,
-            '--output_path', sparse_dir,
-            '--Mapper.ba_global_max_num_iterations', '10',
-            '--Mapper.ba_local_max_num_iterations', '10',
-            '--Mapper.ba_global_max_refinements', '2',
-            '--Mapper.ba_local_max_refinements', '2',
-            '--Mapper.max_num_models', '1',
-            '--Mapper.extract_colors', '1'
-        ]
-        run_command(mapper_cmd)
+    # 3. 稀疏重建 - 放宽注册条件
+    print("\n3. 正在进行稀疏重建...")
+    mapper_cmd = [
+        'colmap', 'mapper',
+        '--database_path', database_path,
+        '--image_path', images_dir,
+        '--output_path', sparse_dir,
+        '--Mapper.min_num_matches', '8',              # 降低最小匹配点要求
+        '--Mapper.init_min_tri_angle', '3',           # 降低三角化角度要求
+        '--Mapper.multiple_models', '1',              # 允许多个模型
+        '--Mapper.extract_colors', '1'
+    ]
+    run_command(mapper_cmd)
 
-        print(f"\nCOLMAP 重建完成。")
-        print(f"结果保存在: {sparse_dir}")
-
-    except FileNotFoundError:
-        print("\n[错误] COLMAP 未找到。")
-        print("请确保 COLMAP 已安装并已添加到系统的 PATH 环境变量中。")
-        exit(1)
-    except subprocess.CalledProcessError:
-        print(f"\n[错误] COLMAP 运行时出错。请检查上面的日志输出。")
-        exit(1)
+    print(f"\nCOLMAP 重建完成。")
+    print(f"结果保存在: {sparse_dir}")
+    
+    # 检查重建结果
+    if not os.path.exists(os.path.join(sparse_dir, '0')):
+        print("\n警告：没有找到重建结果，重建可能失败。")
+        return False
+    return True
 
 def main():
     parser = argparse.ArgumentParser(description='合并两个图片文件夹并生成视频')

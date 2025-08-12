@@ -37,7 +37,7 @@ def load_video(video_path):
     cap.release()
     return video_path
 
-def generate_masks(video_path, sam2_predictor, points=None, args=None):
+def generate_masks(video_path, sam2_predictor, points=None, negative_points=None, args=None):
     """使用SAM2生成masks"""
     if not video_path.endswith(".mp4"):
         from toolkit.utils import images_to_mp4
@@ -49,26 +49,12 @@ def generate_masks(video_path, sam2_predictor, points=None, args=None):
     # 初始化SAM2（使用视频文件模式）
     with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
         state = sam2_predictor.init_state(video_path)
-        
-        # 获取视频尺寸
-        cap = cv2.VideoCapture(video_path)
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        cap.release()
-        if points is None:
-            def get_points(width, height):
-                #the center point of the video
-                points = [[width/2, height/2], [width/2, height/2]]
-                #the top left point of the video
-                # points.append([width/2, 0])
-                points = np.array(points, dtype=np.float32)
-                labels = np.ones(len(points), dtype=np.int32)  # 所有点都是前景点
-                return points, labels
-            
-            points, labels = get_points(width, height)
-        else:
-            labels = np.ones(len(points), dtype=np.int32)  # 所有点都是前景点
-        
+
+        labels = np.ones(len(points), dtype=np.int32)  # 所有点都是前景点
+        if negative_points is not None:
+            labels = np.concatenate([labels, np.zeros(len(negative_points), dtype=np.int32)])
+            points = np.concatenate([points, negative_points])
+
         # 添加prompt
         frame_idx, object_ids, mask_logits = sam2_predictor.add_new_points_or_box(
             state, 
@@ -384,12 +370,17 @@ def main():
             config = yaml.safe_load(f)
         args.video_path = config["segment_config"]["video_path"]
         args.output_dir = config["work_dir"]
+        args.points = config["segment_config"]["points"]
+        if "negative_points" in config["segment_config"]:
+            args.negative_points = config["segment_config"]["negative_points"]
+        else:
+            args.negative_points = None
     
     # 初始化SAM2
     sam2_predictor = build_sam2_video_predictor(args.model_cfg, args.checkpoint)
     
     # 生成masks
-    masks_dict = generate_masks(args.video_path, sam2_predictor, args)
+    masks_dict = generate_masks(args.video_path, sam2_predictor, args = args, points=args.points, negative_points=args.negative_points)
     print(args.video_path)
     save_results(args.video_path, masks_dict, args.output_dir)
  

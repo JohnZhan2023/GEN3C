@@ -157,7 +157,7 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
         # np.save(depth_path, depth)
     sam2_predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml", "segment_anything/checkpoints/sam2.1_hiera_large.pt")
     rgb_dir = os.path.join(output_dir, "rgb")
-    masks = generate_masks(rgb_dir, sam2_predictor)
+    masks = generate_masks(rgb_dir, sam2_predictor, points=args.points, negative_points=args.negative_points)
     kernel = np.ones((2, 2), np.uint8) 
     for i in range(len(masks)):
         mask_path = os.path.join(output_dir, "masked_rgb", f"mask_{i:04d}.png")
@@ -274,6 +274,11 @@ def main():
         with open(args.config_path, "r") as f:
             config = yaml.safe_load(f)
         args.save_dir = config["work_dir"]
+        args.points = config["segment_config"]["points"]
+        if "negative_points" in config["segment_config"]:
+            args.negative_points = config["segment_config"]["negative_points"]
+        else:
+            args.negative_points = None
     save_dir = args.save_dir
     cam_pose_folder = os.path.join(save_dir, "camera_pose")
     ckpt_folder = os.path.join(save_dir, "3d/ckpts")

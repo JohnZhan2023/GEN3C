@@ -16,10 +16,12 @@ gen3c_config:
   radius: 1.8
   trajectory: "right"
   tilt_angle: 0.0
+  arc_scale: 0.25
 
 
 segment_config:
   video_path: "3d_result/jam_2/merged_video.mp4"
+  points: [[640, 352]]
 
 simulator_config:
   min_bound: [-1.000, -1.088, -0.588]
@@ -28,6 +30,7 @@ simulator_config:
   substeps: 10
   particle_size: 0.005
   grid_density: 32
+  simulation_entity_id: [0]
   material:
     type: "MPM"
     E: 5e4
