@@ -197,6 +197,8 @@ class Config:
     use_fused_bilagrid: bool = False
     # Whether use sub-gaussian
     sub_gaussian: int = 0
+    subgaussian_size_min: float = 0.005
+    subgaussian_size_max: float = 0.006
 
     def adjust_steps(self, factor: float):
         self.eval_steps = [int(i * factor) for i in self.eval_steps]
@@ -237,6 +239,7 @@ def create_splats_with_optimizers(
     bottom_threshold: float = 0.0,
     physical_params: Optional[torch.Tensor] = None,
     sub_gaussian: int = 0,
+    subgaussian_size: float = 0.02
 ) -> Tuple[torch.nn.ParameterDict, Dict[str, torch.optim.Optimizer]]:
     if physical_params is not None:
         # 保存anchor points用于后续渲染
@@ -258,8 +261,8 @@ def create_splats_with_optimizers(
 
     N = points.shape[0]
     # 对于每个高斯点设置固定的scale
-    fixed_scale = 0.006 if sub_gaussian > 0 else init_scale # 设置一个较小的固定scale值
-    scales = torch.log(torch.ones((N, 3)) * fixed_scale)  # [N, 3]
+    fixed_scale = subgaussian_size if sub_gaussian > 0 else init_scale # 设置一个较小的固定scale值
+    scales = torch.log(torch.ones((N, 1)) * fixed_scale)  # [N, 3]
     quats = torch.rand((N, 4))  # [N, 4]
     opacities = torch.logit(torch.full((N,), init_opacity))  # [N,]
 
@@ -375,6 +378,7 @@ class Runner:
             bottom_threshold=cfg.bottom_threshold,
             physical_params=physical_params,
             sub_gaussian=cfg.sub_gaussian,
+            subgaussian_size = cfg.subgaussian_size_min
         )
         print("Model initialized. Number of GS:", len(self.splats["means"]))
 
@@ -495,14 +499,18 @@ class Runner:
         corresponding_anchors = anchor_points[anchor_indices]  # [N*10, 3]
         # 计算实际位置: anchor + tanh(offset) * init_scale
         if sub_gaussian > 0:
-            means = corresponding_anchors + torch.tanh(offsets) * self.cfg.init_scale
+            means = corresponding_anchors + torch.tanh(offsets) * (self.cfg.init_scale - self.cfg.subgaussian_size_max)
         else:
             means = anchor_points
         
         # quats = F.normalize(self.splats["quats"], dim=-1)  # [N, 4]
         # rasterization does normalization internally
         quats = self.splats["quats"]  # [N, 4]
-        scales = torch.exp(self.splats["scales"])  # [N, 3]
+        scales = self.splats["scales"]  # [N, 1]
+        scales = torch.exp(scales)  # [N, 1]
+        # truncate the scales to be in the range of [self.cfg.subgaussian_size, self.cfg.init_scale]
+        scales = torch.clamp(scales, min=self.cfg.subgaussian_size_min, max=self.cfg.subgaussian_size_max)  # [N, 1]
+        scales = scales.repeat(1, 3)  # [N, 3]
         opacities = torch.sigmoid(self.splats["opacities"])  # [N,]
 
         image_ids = kwargs.pop("image_ids", None)
@@ -939,6 +947,9 @@ class Runner:
             ellipse_time += max(time.time() - tic, 1e-10)
 
             colors = torch.clamp(colors, 0.0, 1.0)
+            # add the masks to the pixels and colors
+            colors = colors * masks.unsqueeze(-1)
+            pixels = pixels * masks.unsqueeze(-1)
             canvas_list = [pixels, colors]
 
             if world_rank == 0:
@@ -1207,6 +1218,8 @@ def update_config_from_yaml(cfg: Config, yaml_config: Dict) -> Config:
     cfg.bottom_threshold = yaml_config["simulator_config"]["lift_height"]
     cfg.sub_gaussian = yaml_config["sub-gaussian"]
     cfg.init_scale = yaml_config["simulator_config"]["particle_size"]
+    cfg.subgaussian_size_min = yaml_config["simulator_config"]["subgaussian_size_min"]
+    cfg.subgaussian_size_max = yaml_config["simulator_config"]["subgaussian_size_max"]
     return cfg
 
 if __name__ == "__main__":

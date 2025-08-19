@@ -357,6 +357,50 @@ def filter_gaussians_by_mask(gaussian_model, masks_dict, cameras, video_path):
     
     return result
 
+def save_specific_frame(video_path, masks_dict, output_dir, target_frame=121):
+    """保存特定帧的分割结果"""
+    print(f"正在保存第{target_frame}帧的分割结果...")
+    
+    # 读取视频
+    cap = cv2.VideoCapture(video_path)
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    
+    # 跳转到目标帧
+    cap.set(cv2.CAP_PROP_POS_FRAMES, target_frame)
+    ret, frame = cap.read()
+    if not ret:
+        print(f"无法读取第{target_frame}帧")
+        cap.release()
+        return
+        
+    if target_frame in masks_dict:
+        # 获取mask并确保它是2D的
+        mask = masks_dict[target_frame]
+        if mask.ndim == 3:
+            mask = mask[0]  # 取第一个通道
+        
+        # 调整mask大小以匹配视频帧
+        if mask.shape[:2] != (height, width):
+            mask = cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
+        
+        # 创建二值mask
+        foreground_mask = (mask > 0).astype(np.uint8)  # 前景mask
+        
+        # 创建一个全黑的图像
+        result = np.zeros_like(frame)
+        
+        # 只在mask区域内保留原始图像
+        result[foreground_mask > 0] = frame[foreground_mask > 0]
+        
+        # 保存结果
+        cv2.imwrite(os.path.join(output_dir, "segment.png"), result)
+        print(f"已保存分割结果到: {os.path.join(output_dir, 'segment.png')}")
+    else:
+        print(f"第{target_frame}帧没有对应的mask")
+    
+    cap.release()
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config_path", type=str, required=False, help="输入视频路径")
@@ -383,6 +427,9 @@ def main():
     masks_dict = generate_masks(args.video_path, sam2_predictor, args = args, points=args.points, negative_points=args.negative_points)
     print(args.video_path)
     save_results(args.video_path, masks_dict, args.output_dir)
+    
+    # 保存第121帧的分割结果
+    save_specific_frame(args.video_path, masks_dict, args.output_dir, target_frame=121)
  
 
 if __name__ == "__main__":

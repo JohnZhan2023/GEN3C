@@ -237,11 +237,11 @@ class Scene_3d:
         return self.camera_list[img_id]
 
     def save_physical_params(self, sid, jam):
-        # import ipdb; ipdb.set_trace()
-
-        # particles_xyzs = jam.get_particles() # [N, 3]
-        particles_xyzs = jam.solver.particles.pos.to_numpy()
-
+        # 获取粒子位置并确保维度正确
+        particles_xyzs = jam.solver.particles.pos.to_numpy()  # [2, N, 3]
+        if particles_xyzs.shape[0] == 2:
+            particles_xyzs = particles_xyzs[0]  # 只取第一个维度，得到[N, 3]
+        
         np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), particles_xyzs)
 
     def update(self, sid, jam):

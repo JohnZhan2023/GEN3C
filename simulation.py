@@ -25,9 +25,13 @@ def main(config_path):
     simulation_entity_id = config['simulator_config']['simulation_entity_id']
     entities = [entities[i] for i in simulation_entity_id]
 
+    if config['simulator_config']['camera_pos'] is not None:
+        camera_pos = config['simulator_config']['camera_pos']
+    else:
+        camera_pos = (2.0, -1.0, 0.5)
     cam = scene.add_camera(
         res    = (512, 512),
-        pos    = (1.0, -0.0, 0.0),
+        pos    = camera_pos,
         lookat = (0, 0, 0.0),
         fov    = 60,
         GUI    = False
