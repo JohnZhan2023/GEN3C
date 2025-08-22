@@ -45,8 +45,8 @@ simulator_config:
   lift_height: -0.23
   tilt_angle: 10
   camera_pos: [-2.0, 0.0, 1.0]
-  subgaussian_size_min: 0.005
-  subgaussian_size_max: 0.006
+  subgaussian_size_min: 0.002
+  subgaussian_size_max: 0.009
 
 video_config:
   sdedit_strengths: [0.75, 0.8]

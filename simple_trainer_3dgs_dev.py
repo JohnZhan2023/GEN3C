@@ -273,7 +273,7 @@ def create_splats_with_optimizers(
         # name, value, lr
         ("anchor_points", anchor_points, 0.0),  # anchor points不学习
         ("means", torch.nn.Parameter(points), means_lr),  # offset可以学习
-        ("scales", torch.nn.Parameter(scales), 0.0),  # scale不学习
+        ("scales", torch.nn.Parameter(scales), scales_lr),  # scale不学习
         ("quats", torch.nn.Parameter(quats), quats_lr),
         ("opacities", torch.nn.Parameter(opacities), opacities_lr),
     ]
@@ -499,7 +499,7 @@ class Runner:
         corresponding_anchors = anchor_points[anchor_indices]  # [N*10, 3]
         # 计算实际位置: anchor + tanh(offset) * init_scale
         if sub_gaussian > 0:
-            means = corresponding_anchors + torch.tanh(offsets) * (self.cfg.init_scale - self.cfg.subgaussian_size_max)
+            means = corresponding_anchors + torch.tanh(offsets) * self.cfg.init_scale
         else:
             means = anchor_points
         
@@ -738,6 +738,11 @@ class Runner:
                     loss
                     + cfg.scale_reg * torch.abs(torch.exp(self.splats["scales"])).mean()
                 )
+            
+            # Add scale minimum penalty - penalize when scale is smaller than subgaussian_size_max
+            scales = torch.exp(self.splats["scales"])  # [N, 1]
+            scale_min_penalty = F.relu(cfg.subgaussian_size_max - scales).mean()
+            loss = loss + scale_min_penalty # 0.1是权重系数，可以根据需要调整
 
             loss.backward()
 
@@ -750,16 +755,9 @@ class Runner:
                 # monitor the pose error if we inject noise
                 pose_err = F.l1_loss(camtoworlds_gt, camtoworlds)
                 desc += f"pose err={pose_err.item():.6f}| "
+            desc += f"scale_min_penalty={scale_min_penalty.item():.6f}| "  # 添加scale惩罚项到进度条显示
             pbar.set_description(desc)
 
-            # write images (gt and render)
-            # if world_rank == 0 and step % 800 == 0:
-            #     canvas = torch.cat([pixels, colors], dim=2).detach().cpu().numpy()
-            #     canvas = canvas.reshape(-1, *canvas.shape[2:])
-            #     imageio.imwrite(
-            #         f"{self.render_dir}/train_rank{self.world_rank}.png",
-            #         (canvas * 255).astype(np.uint8),
-            #     )
 
             if world_rank == 0 and cfg.tb_every > 0 and step % cfg.tb_every == 0:
                 mem = torch.cuda.max_memory_allocated() / 1024**3
