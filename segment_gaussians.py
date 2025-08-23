@@ -72,8 +72,8 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
     
     # 获取图像尺寸（从内参矩阵推断）
     K = intrinsics[0]
-    width = int(K[0, 2] * 2)  # cx * 2
-    height = int(K[1, 2] * 2)  # cy * 2
+    width = 1280  # cx * 2
+    height = 704  # cy * 2
     image_size = (width, height)
     
     # 渲染RGB-D图像
@@ -165,12 +165,6 @@ def generate_circular_rgbd_from_foreground(foreground_splats, cam_pose_folder, m
         # 归一化到0~1
         if mask.max() > 1.0:
             mask = mask / 255.0
-        # 转成uint8
-        mask_uint8 = (mask > 0.5).astype(np.uint8)
-        # 膨胀
-        mask_dilated = cv2.dilate(mask_uint8, kernel, iterations=1)
-        # 再转回float32
-        mask = mask_dilated.astype(np.float32)
         # 后续处理...
         # print(f"mask range: {mask.min()}, {mask.max()}")
         mask_path = os.path.join(output_dir, "masked_rgb", f"mask_{i:04d}.png")

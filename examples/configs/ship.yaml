@@ -8,20 +8,20 @@ sub-gaussian: 0
 
 
 gen3c_config:
-  center_depth: 0.5
-  center_depth_y: 0.00
+  center_depth: 0.8
+  center_depth_y: 0.02
   x_radius: 1.0
   y_radius: 0.05
   z_radius: -0.3
   radius: 1.0
   trajectory: "spin_left"
-  tilt_angle: 50
-  arc_scale: 0.30
+  tilt_angle: 30
+  arc_scale: 0.50
 
 
 segment_config:
   video_path: "3d_result/ship/merged_video.mp4"
-  points: [[700, 402]]
+  points: [[640, 452]]
   # negative_points: [[680, 552]]
 
 

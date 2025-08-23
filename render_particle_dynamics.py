@@ -30,12 +30,7 @@ import cv2
 import warnings
 from utils.Scene_3d import Scene_3d
 from toolkit.render import render_gs, render_mixed_gs
-import sys
-sys.path.append("segment_anything")
-from sam2.build_sam import build_sam2_video_predictor
-from seg_video import load_video, generate_masks, save_results
-from toolkit.imaging import process_mask_dict, save_mask_comparison 
-from toolkit.flow_visualization import process_image_sequence
+from toolkit.optical_flow import render_optical_flow_2, flow_to_image
 
 warnings.filterwarnings("ignore")
 
@@ -95,7 +90,7 @@ def run(args):
     work_dir = args.work_dir
 
     
-    gaussians = GaussianModel(sh_degree=0, sub_gaussian=args.sub_gaussian)
+    gaussians = GaussianModel(sh_degree=0, init_scale=args.init_scale, sub_gaussian=args.sub_gaussian)
     gaussians.load_from_work_dir(work_dir)
 
     T = 49  # 总帧数
@@ -115,15 +110,15 @@ def run(args):
     scene_3d.load_camera_params(args.camera_list)
 
     for i, camera_id in enumerate(args.camera_list):
-        img_dir = render_final_result(scene_3d, gaussians, render_dir, fix_camera=i)
         flow_dir = os.path.join(render_dir, f"render_video_{args.camera_list[i]}_flow")
         os.makedirs(flow_dir, exist_ok=True)
-        process_image_sequence(img_dir, flow_dir)
-    render_final_result(scene_3d, gaussians, render_dir, fix_camera=None)
+        img_dir = render_final_result(scene_3d, gaussians, render_dir, flow_dir, fix_camera=i)
+
+    # render_final_result(scene_3d, gaussians, render_dir, fix_camera=None)
 
 
 
-def render_final_result(scene_3d, gaussians, output_dir, fix_camera=None):
+def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=None):
     T = 49
     # camera_list = [0, 10, 65, 108, 45]
     camera_list = scene_3d.camera_list
@@ -134,13 +129,10 @@ def render_final_result(scene_3d, gaussians, output_dir, fix_camera=None):
         img_dir = os.path.join(output_dir, f"render_video_all")
 
     os.makedirs(img_dir, exist_ok=True)
-    cams = scene_3d.interpolate_camera_params(inter_num=9)
 
-    for tid in range(T):
-        if fix_camera is not None:
-            cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
-        else:
-            cam = cams[tid]
+    for tid in range(0, T):
+        cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
+
         # 获取前景高斯数据
         fg_means = gaussians.get_xyz(tid)
         fg_quats = gaussians.get_rotation(tid)
@@ -155,6 +147,23 @@ def render_final_result(scene_3d, gaussians, output_dir, fix_camera=None):
             'opacities': fg_opacities,
             'colors': fg_colors
         }
+        if tid > 0:
+            prev_gs = {
+                "means": gaussians.get_xyz(tid - 1),
+                "quats": gaussians.get_rotation(tid - 1),
+                "scales": gaussians.get_scaling(tid - 1),
+                "opacities": gaussians.get_opacity(tid - 1),
+                "colors": gaussians.get_features(tid - 1)
+            }
+            render_image_flow, flow = render_optical_flow_2(cam, foreground_data, prev_gs)
+            # 保存光流数据
+            if flow is not None:
+                flow_np = flow.detach().cpu().numpy()
+                flow_path = os.path.join(flow_dir, f"flow_{tid}.npy")
+                np.save(flow_path, flow_np)
+                flow_vis = flow.permute(1, 2, 0)
+                flow_img = flow_to_image(flow_vis)
+                cv2.imwrite(os.path.join(flow_dir, f"flow_{tid}.png"), flow_img)
         
         # 获取背景高斯数据
         bg_means = gaussians.get_xyz_bg()
@@ -182,6 +191,7 @@ def render_final_result(scene_3d, gaussians, output_dir, fix_camera=None):
         # analyze the render_image's value range
         # print(f"render_image's value range: {render_image.min()}, {render_image.max()}")
         render_image = (render_image * 255).clip(0, 255).astype(np.uint8)  # 转换到0-255范围
+            
         
         # 确保图像维度是[H, W, 3]
         if render_image.shape[0] == 3:  # 如果维度是[3, H, W]
@@ -221,6 +231,7 @@ if __name__ == "__main__":
         args.work_dir = config["work_dir"]
         args.camera_list = config["simulator_config"]["camera_list"]
         args.sub_gaussian = config["sub-gaussian"]
+        args.init_scale = config["simulator_config"]["particle_size"]
         print("args.camera_list", args.camera_list)
 
 

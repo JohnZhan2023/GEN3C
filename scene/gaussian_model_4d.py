@@ -37,7 +37,7 @@ def analyze_tensor_stats(name, tensor):
 
 class GaussianModel:
     ###### ------------------ Basic Gaussian Attributes ------------------ ######
-    def __init__(self, sh_degree=3, sub_gaussian=0, init_scale=0.03):
+    def __init__(self, sh_degree=3, sub_gaussian=0, init_scale=0.03, subgaussian_size_min=0.001, subgaussian_size_max=0.01):
         """
         args:
             previous_gaussian : GaussianModel; We take all of its 3DGS particles, freeze them and use them for rendering only.
@@ -51,6 +51,8 @@ class GaussianModel:
         self.percent_dense = 0
         self.spatial_lr_scale = 0
         self.init_scale = init_scale  # 添加init_scale参数
+        self.subgaussian_size_min = subgaussian_size_min
+        self.subgaussian_size_max = subgaussian_size_max
 
         # background gs
         self._xyz_bg = torch.empty(0)
@@ -86,7 +88,6 @@ class GaussianModel:
 
 
         scales = first_frame_gs['scales'].cuda()
-        scales.clamp_(min = -15.0)
         rotation = first_frame_gs['quats'].cuda()
         rotation = F.normalize(rotation, dim=-1)
         # load the visual_redundancy_mask
@@ -110,7 +111,9 @@ class GaussianModel:
         for frame_id in range(self.num_frames):
             # 加载当前帧的physical params作为anchor points
             genesis_points = load_physical_params(work_dir, frame_id*8)
-            setattr(self, f"anchor_points_{frame_id:03d}", genesis_points.cuda() + offset.cuda())
+            anchor_points = genesis_points.cuda() + offset.cuda()
+            setattr(self, f"anchor_points_{frame_id:03d}", anchor_points)
+            setattr(self, f"anchor_points_back_{frame_id:03d}", anchor_points.clone().detach())
             
             # 所有帧的means都初始化为first_frame_gs中的值
             means = first_frame_gs['means'].cuda().clone()
@@ -171,6 +174,7 @@ class GaussianModel:
         for t_idx in range(frames_num):
             xyz = getattr(self, f"t_xyz_{t_idx:03d}")
             rotation = getattr(self, f"t_rotation_{t_idx:03d}")
+            anchor_points = getattr(self, f"anchor_points_{t_idx:03d}")
             
             # 对于physical_bone_mask为1的点，不能优化xyz，其他参数可以优化
             # 对于physical_bone_mask为0的点，所有参数都可以优化
@@ -205,11 +209,18 @@ class GaussianModel:
             
 
             # add the optimizable xyz to the optimize_params
+            # optimize_params.append({
+            #     "params": xyz,
+            #     "lr": 8e-3,
+            #     "name": f"xyz_{t_idx:03d}",
+            # })
             optimize_params.append({
-                "params": xyz,
-                "lr": 8e-3,
-                "name": f"xyz_{t_idx:03d}",
+                "params": anchor_points,
+                "lr": 4e-4,
+                "name": f"anchor_points_{t_idx:03d}",
             })
+            anchor_points.requires_grad_(True)
+
         self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
 
     def training_bg_setup(self, frames_num):
@@ -262,13 +273,20 @@ class GaussianModel:
         """
         xyz = getattr(self, f"t_xyz_{t:03d}")  # [N, 3]
         anchor_points = getattr(self, f"anchor_points_{t:03d}")  # [N, 3]
+        N = anchor_points.shape[0]
         if self.sub_gaussian > 0:
-            anchor_points = anchor_points.repeat_interleave(self.sub_gaussian, dim=0)
+            anchor_indices = torch.arange(N, device=anchor_points.device).repeat_interleave(self.sub_gaussian)
+            corresponding_anchors = anchor_points[anchor_indices]  # [N*10, 3]
             # 直接激活并叠加到当前帧的anchor points上
-            actual_xyz = anchor_points + torch.tanh(xyz) * self.init_scale
+            actual_xyz = corresponding_anchors + torch.tanh(xyz) * self.init_scale
         else:
             actual_xyz = anchor_points
         return actual_xyz
+
+    def get_anchor_points(self, t=0):
+        """获取指定帧的anchor points"""
+        anchor_points = getattr(self, f"anchor_points_back_{t:03d}")
+        return anchor_points
     
     def get_features(self, t=0):
         """获取指定帧的特征（球谐系数）"""
@@ -289,6 +307,7 @@ class GaussianModel:
         #     opacity_list.append(opacity)
         # return torch.cat(opacity_list, dim=0).squeeze(1)
         opacity = getattr(self, f"opacity_{0:03d}")
+        opacity = torch.sigmoid(opacity)
         return opacity.squeeze(1)
     
     def get_scaling(self, t=0):
@@ -303,6 +322,9 @@ class GaussianModel:
         #     scaling_list.append(scaling)
         # return torch.cat(scaling_list, dim=0)
         scaling = getattr(self, f"scaling_{0:03d}")
+        scaling = torch.exp(scaling)
+        if scaling.shape[1] == 1:
+            scaling = scaling.repeat(1, 3)
         return scaling
 
     def get_xyz_bg(self):
@@ -321,7 +343,7 @@ class GaussianModel:
         Args:
             t: 时间帧
         """
-        opacity_bg = self._opacity_bg.squeeze(1)
+        opacity_bg = self.get_opacity_bg()
         opacity = self.get_opacity(t)
         return torch.cat([opacity_bg.detach(), opacity], dim=0)
     
@@ -331,7 +353,7 @@ class GaussianModel:
         Args:
             t: 时间帧
         """
-        scaling_bg = self._scaling_bg
+        scaling_bg = self.get_scaling_bg()
         scaling = self.get_scaling(t)
         return torch.cat([scaling_bg.detach(), scaling], dim=0)
     
@@ -351,11 +373,15 @@ class GaussianModel:
     
     def get_scaling_bg(self):
         """获取背景高斯点缩放"""
-        return self._scaling_bg
+        scaling_bg = self._scaling_bg
+        scaling_bg = torch.exp(scaling_bg)
+        return scaling_bg
     
     def get_opacity_bg(self):
         """获取背景高斯点不透明度"""
-        return self._opacity_bg.squeeze(1)
+        opacity_bg = self._opacity_bg.squeeze(1)
+        opacity_bg = torch.sigmoid(opacity_bg)
+        return opacity_bg
     
     def get_features_bg(self, t=0):
         sh0 = getattr(self, f"t_shs_bg_{t:03d}")

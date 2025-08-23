@@ -4,27 +4,12 @@ from utils.gaussian2mesh import get_gaussian_mesh_mapping, tsdf_reconstruction_f
 import torch.nn.functional as F
 import imageio
 import numpy as np
-import trimesh
-from torchvision.utils import flow_to_image
 import pickle
-from depth_diff_gaussian_rasterization_min import GaussianRasterizationSettings, GaussianRasterizer
-# this is the own customed in HUGS paper
-from diff_gaussian_rasterization import GaussianRasterizer as GaussianRasterizer_hugs
 from gsplat.rendering import rasterization_2dgs
-from gaussian_renderer import render_w_shit_flow, render_w_shit_da, render_w_shit
 from typing import List
-from arguments import GSParams
-from utils.general import build_rotation
-from PIL import Image
-from torchvision.transforms import ToPILImage, ToTensor
 from toolkit.camera import Camera
-import shutil
-import math
-import cv2
+
 from toolkit.flow_visualization import process_image_sequence
-from plyfile import PlyElement, PlyData
-from scipy.spatial.transform import Rotation as R, Slerp
-import copy
 import sys
 import genesis as gs
 
@@ -71,9 +56,9 @@ class Scene_3d:
         os.makedirs(self.gaussians_dir, exist_ok=True)
         os.makedirs(self.physical_params_dir, exist_ok=True)
         # 0. delete the old render_dir
-        import shutil
-        if os.path.exists(self.render_dir):
-            shutil.rmtree(self.render_dir)
+        # import shutil
+        # if os.path.exists(self.render_dir):
+        #     shutil.rmtree(self.render_dir)
         os.makedirs(self.render_dir, exist_ok=True)
         # 2. generate the mesh
         self.setup_scene()

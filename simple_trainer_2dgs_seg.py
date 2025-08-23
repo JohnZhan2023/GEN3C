@@ -1417,7 +1417,7 @@ class Runner:
             render_mode="RGB",
             backgrounds=torch.tensor([render_tab_state.backgrounds], device=self.device)
             / 255.0,
-            segmentation = True
+            segmentation = False
         )  # [1, H, W, 3]
         render_tab_state.total_gs_count = len(self.splats["means"])
         render_tab_state.rendered_gs_count = (info["radii"] > 0).all(-1).sum().item()

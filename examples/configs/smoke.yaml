@@ -44,7 +44,7 @@ simulator_config:
   tilt_angle: 0
 
 video_config:
-  sdedit_strengths: [0.65, 0.75, 0.85]
+  sdedit_strengths: [0.45, 0.55, 0.65, 0.75, 0.85, 0.95]
   output_folder: "3d_result/smoke/go_with_flow"
 
 

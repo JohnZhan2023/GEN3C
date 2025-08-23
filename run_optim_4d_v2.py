@@ -16,6 +16,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from tqdm import tqdm
+import torch.functional as F
 
 from pytorch3d.renderer import PerspectiveCameras
 
@@ -34,6 +35,7 @@ from sam2.build_sam import build_sam2_video_predictor
 from seg_video import load_video, generate_masks, save_results
 from toolkit.imaging import process_mask_dict, save_mask_comparison 
 from toolkit.flow_visualization import process_image_sequence
+
 warnings.filterwarnings("ignore")
 
 # background_color=[209/255.0, 173/255.0, 124/255.0]
@@ -152,12 +154,13 @@ def run(args):
     masks_dicts = []
     sam2_predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml", "segment_anything/checkpoints/sam2.1_hiera_large.pt")
     for camera_id in args.camera_list:
-        video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength:.3f}/without_mask")
+        # video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength:.3f}/without_mask")
+        video_dir = f"{args.work_dir}/render_output"
         if camera_id in [83, 99]:
             points = [[1280/3, 704/2], [1280/2, 704/2]]
         else:
-            points = None
-        masks_dict = generate_masks(video_dir+"/output.mp4", sam2_predictor, points=points)
+            points = [[1280/2, 704/2]]
+        masks_dict = generate_masks(video_dir + f"/render_video_{camera_id}.mp4", sam2_predictor, points=points)
         # original_mask = masks_dict[0].copy()
         # save_mask_comparison(original_mask, masks_dict[0], "comparison.png")
         masks_dicts.append(masks_dict)
@@ -214,45 +217,45 @@ def run(args):
 
 
     #=========================== 优化背景高斯点 ===========================
-    print("Optimizing background dynamics...")
-    gaussians.training_bg_setup(T)
-    for iter_idx in tqdm(range(optimize_iterations//10)):
-        if iter_idx % 10 == 0:
-            render_bg_dynamics(scene_3d, gaussians, render_dir, iter_idx)
-        for i, cam_id in enumerate(args.camera_list):
-            frames_this_traj = frames_all[i]
-            for tid in range(T):
-                cam = scene_3d.get_camera_by_id(i)
-                bg_means = gaussians.get_xyz_bg()
-                bg_quats = gaussians.get_rotation_bg()
-                bg_scales = gaussians.get_scaling_bg()
-                bg_opacities = gaussians.get_opacity_bg()
-                bg_colors = gaussians.get_features_bg(tid)
+    # print("Optimizing background dynamics...")
+    # gaussians.training_bg_setup(T)
+    # for iter_idx in tqdm(range(optimize_iterations//10)):
+    #     if iter_idx % 10 == 0:
+    #         render_bg_dynamics(scene_3d, gaussians, render_dir, iter_idx)
+    #     for i, cam_id in enumerate(args.camera_list):
+    #         frames_this_traj = frames_all[i]
+    #         for tid in range(T):
+    #             cam = scene_3d.get_camera_by_id(i)
+    #             bg_means = gaussians.get_xyz_bg()
+    #             bg_quats = gaussians.get_rotation_bg()
+    #             bg_scales = gaussians.get_scaling_bg()
+    #             bg_opacities = gaussians.get_opacity_bg()
+    #             bg_colors = gaussians.get_features_bg(tid)
                 
-                # use 2dgs rendering
-                render_image, render_alpha = render_gs(cam, bg_means, bg_quats, bg_scales, bg_opacities, bg_colors, background_color)  # [1, H, W, 3]
-                render_image = render_image[..., :3]
+    #             # use 2dgs rendering
+    #             render_image, render_alpha = render_gs(cam, bg_means, bg_quats, bg_scales, bg_opacities, bg_colors, background_color)  # [1, H, W, 3]
+    #             render_image = render_image[..., :3]
                 
-                render_image = render_image[..., :3]
-                render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
-                gt_image = frames_this_traj[tid].cuda()
-                mask_np = masks_dicts[i].get(tid)
-                # kernel = np.ones((10, 10), np.uint8)
-                # mask_np = cv2.dilate(mask_np, kernel, iterations=1)
-                mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
-                l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor!=0))
-                # overlay_mask_on_image(render_image, mask_tensor, alpha=0.3, save_path=f"tmp/render_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png")
-                # overlay_mask_on_image(gt_image, mask_tensor, alpha=0.3, save_path=f"tmp/gt_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png")
-                loss = l1_loss_val 
-                loss.backward()
+    #             render_image = render_image[..., :3]
+    #             render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
+    #             gt_image = frames_this_traj[tid].cuda()
+    #             mask_np = masks_dicts[i].get(tid)
+    #             # kernel = np.ones((10, 10), np.uint8)
+    #             # mask_np = cv2.dilate(mask_np, kernel, iterations=1)
+    #             mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
+    #             l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor!=0))
+    #             # overlay_mask_on_image(render_image, mask_tensor, alpha=0.3, save_path=f"tmp/render_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png")
+    #             # overlay_mask_on_image(gt_image, mask_tensor, alpha=0.3, save_path=f"tmp/gt_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png")
+    #             loss = l1_loss_val 
+    #             loss.backward()
 
 
-        gaussians.optimizer.step()
-        gaussians.optimizer.zero_grad(set_to_none=True)
+    #     gaussians.optimizer.step()
+    #     gaussians.optimizer.zero_grad(set_to_none=True)
 
 
-    gaussians.delete_bg_params()
-    print("Background dynamics optimization done.")
+    # gaussians.delete_bg_params()
+    # print("Background dynamics optimization done.")
 
     #=========================== 优化背景高斯点 ===========================
 
@@ -325,24 +328,21 @@ def run(args):
                 
                 render_alpha = render_alpha.squeeze() # [H, W]
                 mask_np = masks_dicts[i].get(tid)
-                # 对mask进行膨胀操作
+
+                # mask loss
                 mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
                 alpha_with_mask = render_alpha * (1-mask_tensor)
                 opacity_outside = alpha_with_mask.mean()
+                # visual loss
                 l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor==0))
 
-                # # 保存带有绿色遮罩的图片
-                # if iter_idx % 100 == 0:  # 每100次迭代保存一次
-                #     os.makedirs("tmp", exist_ok=True)
-                #     render_img_for_mask = render_image.permute(1, 2, 0)  # 转换回[H, W, 3]格式
-                #     overlay_mask_on_image(
-                #         render_img_for_mask, 
-                #         mask_tensor,
-                #         save_path=f"tmp/masked_render_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png"
-                #     )
-                
-                # mask loss
-                loss = l1_loss_val + opacity_outside
+                # physic loss: sim loss and uncompressable loss
+                xyzs = gaussians.get_xyz(tid)
+                anchor_points = gaussians.get_anchor_points(tid)
+                sim_loss = F.l1_loss(xyzs, anchor_points) * 0.1
+
+                # merge loss
+                loss = l1_loss_val + opacity_outside + sim_loss
                 
                 # 对于后500个迭代，非第一个相机的损失权重为1/3
                 if iter_idx >= 500 and i > 0:
@@ -373,6 +373,7 @@ def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx):
         # 只渲染背景
         render_image, render_alpha = render_gs(cam, bg_means, bg_quats, bg_scales, bg_opacities, bg_colors, background_color)  # [1, H, W, 3]
         
+
         render_image = render_image[..., :3]
         render_image = render_image.squeeze(0)  # [H, W, 3]
         render_image = render_image.detach().cpu().numpy()  # 转换为numpy数组

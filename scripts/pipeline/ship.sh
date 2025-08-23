@@ -1,8 +1,6 @@
 CUDA_HOME=$CONDA_PREFIX PYTHONPATH=$(pwd) python cosmos_predict1/diffusion/inference/gen3c_single_image.py --config_path ../../examples/configs/ship.yaml
 
 
-python submodules/vggt/demo_colmap.py --config_path examples/configs/ship.yaml
-scripts/img-to-3D/colmap.sh 3d_result/ship/images 3d_result/ship
 python colmap.py  3d_result/ship/ship_spin_left_images 3d_result/ship/ship_spin_right_images  3d_result/ship
 
 

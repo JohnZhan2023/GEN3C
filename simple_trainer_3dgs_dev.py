@@ -268,6 +268,7 @@ def create_splats_with_optimizers(
 
     if sub_gaussian == 0:
         means_lr = 0.0
+        scales_lr = 0.0
 
     params = [
         # name, value, lr
@@ -742,7 +743,7 @@ class Runner:
             # Add scale minimum penalty - penalize when scale is smaller than subgaussian_size_max
             scales = torch.exp(self.splats["scales"])  # [N, 1]
             scale_min_penalty = F.relu(cfg.subgaussian_size_max - scales).mean()
-            loss = loss + scale_min_penalty # 0.1是权重系数，可以根据需要调整
+            loss = loss + scale_min_penalty * 0 # 0.1是权重系数，可以根据需要调整
 
             loss.backward()
 

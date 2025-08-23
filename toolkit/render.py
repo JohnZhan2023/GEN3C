@@ -121,8 +121,8 @@ def render_mixed_gs(cam, foreground_data, background_data, background_color):
     if background_data is not None and len(background_data['means']) > 0:
         bg_means = background_data['means'].float().to(cam.device)
         bg_quats = background_data['quats'].float().to(cam.device)
-        bg_scales = torch.exp(background_data['scales'].float()).to(cam.device)
-        bg_opacities = torch.sigmoid(background_data['opacities'].float()).to(cam.device)
+        bg_scales = background_data['scales'].float().to(cam.device)
+        bg_opacities = background_data['opacities'].float().to(cam.device)
         bg_colors = background_data['colors'].float().to(cam.device)
         
         (
@@ -163,8 +163,8 @@ def render_mixed_gs(cam, foreground_data, background_data, background_color):
 
         fg_means = foreground_data['means'].float().to(cam.device)
         fg_quats = foreground_data['quats'].float().to(cam.device)
-        fg_scales = torch.exp(foreground_data['scales'].float()).to(cam.device)
-        fg_opacities = torch.sigmoid(foreground_data['opacities'].float()).to(cam.device)
+        fg_scales = foreground_data['scales'].float().to(cam.device)
+        fg_opacities = foreground_data['opacities'].float().to(cam.device)
         fg_colors = foreground_data['colors'].float().to(cam.device)
         
         # 对于3DGS，使用透明背景以便后续合成
