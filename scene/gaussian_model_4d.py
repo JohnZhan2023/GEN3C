@@ -216,7 +216,7 @@ class GaussianModel:
             # })
             optimize_params.append({
                 "params": anchor_points,
-                "lr": 4e-4,
+                "lr": 1e-4,
                 "name": f"anchor_points_{t_idx:03d}",
             })
             anchor_points.requires_grad_(True)

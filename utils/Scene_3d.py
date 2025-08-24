@@ -73,7 +73,7 @@ class Scene_3d:
         mesh, _ = tsdf_reconstruction_from_saved_data(
             work_dir=self.work_dir,
             output_dir=self.mesh_dir,
-            bottom_threshold=self.bottom_threshold
+            bottom_threshold=self.bottom_threshold,
         )
 
         # 2. get the mapping

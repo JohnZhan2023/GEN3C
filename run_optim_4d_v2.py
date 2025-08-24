@@ -16,7 +16,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from tqdm import tqdm
-import torch.functional as F
+import torch.nn.functional as F
 
 from pytorch3d.renderer import PerspectiveCameras
 
@@ -153,23 +153,21 @@ def run(args):
     work_dir = args.work_dir
     masks_dicts = []
     sam2_predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml", "segment_anything/checkpoints/sam2.1_hiera_large.pt")
-    for camera_id in args.camera_list:
-        # video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength:.3f}/without_mask")
-        video_dir = f"{args.work_dir}/render_output"
-        if camera_id in [83, 99]:
-            points = [[1280/3, 704/2], [1280/2, 704/2]]
-        else:
-            points = [[1280/2, 704/2]]
-        masks_dict = generate_masks(video_dir + f"/render_video_{camera_id}.mp4", sam2_predictor, points=points)
+    for i, camera_id in enumerate(args.camera_list):
+        video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength[i]:.3f}/without_mask")
+        # video_dir = f"{args.work_dir}/render_output"
+        points = args.sam_prompt[i]
+        # masks_dict = generate_masks(video_dir + f"/render_video_{camera_id}.mp4", sam2_predictor, points=points)
+        masks_dict = generate_masks(video_dir + "/output.mp4", sam2_predictor, points=points)
         # original_mask = masks_dict[0].copy()
         # save_mask_comparison(original_mask, masks_dict[0], "comparison.png")
         masks_dicts.append(masks_dict)
     # save the first mask of each masks_dicts
-    # for i, masks_dict in enumerate(masks_dicts):
-    #     mask = masks_dict[0]
-    #     mask = mask.astype(np.uint8)
-    #     mask = Image.fromarray(mask)
-    #     mask.save(f"tmp/mask_{i}.png")
+    for i, masks_dict in enumerate(masks_dicts):
+        mask = masks_dict[0]
+        mask = mask.astype(np.uint8)
+        mask = Image.fromarray(mask)
+        mask.save(f"tmp/mask_{i}.png")
     
     gaussians = GaussianModel(sh_degree=0, sub_gaussian = args.sub_gaussian, init_scale = args.init_scale)
     gaussians.load_from_work_dir(work_dir)
@@ -177,8 +175,8 @@ def run(args):
     T = 49  # 总帧数
     frames_all = []
     # 加载视频帧
-    for camera_id in args.camera_list:
-        video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength:.3f}/without_mask/output")
+    for i, camera_id in enumerate(args.camera_list):
+        video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength[i]:.3f}/without_mask/output")
         frames = sorted(os.listdir(video_dir))
         frames = [os.path.join(video_dir, frame) for frame in frames]
         frames_this_traj = []
@@ -263,13 +261,6 @@ def run(args):
     gaussians.training_4d_setup(T)
 
     for iter_idx in tqdm(range(optimize_iterations)):
-        if iter_idx % 100 == 0:
-            for i, camera_id in enumerate(args.camera_list):
-                img_dir = render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
-                # flow_dir = os.path.join(render_dir, f"render_video_{iter_idx:04d}_{i:04d}_flow")
-                # os.makedirs(flow_dir, exist_ok=True)
-                # process_image_sequence(img_dir, flow_dir)
-            render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None)
 
   
         if iter_idx == 500:
@@ -280,6 +271,14 @@ def run(args):
             camera_indices = [3]  # 只优化第一个相机
         else:
             camera_indices = list(range(len(args.camera_list)))  # 优化所有相机
+
+        camera_indices = list(range(len(args.camera_list)))
+        if iter_idx % 100 == 0 :
+            for i, camera_id in enumerate(args.camera_list):
+                if i not in camera_indices:
+                    continue
+                img_dir = render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i, masks_dicts=masks_dicts)
+            render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None, masks_dicts=masks_dicts)
         
         for i, cam_id in enumerate(args.camera_list):
             # 跳过不在当前优化范围内的相机
@@ -291,11 +290,11 @@ def run(args):
                 cam = scene_3d.get_camera_by_id(i)
                 
                 # 获取前景高斯数据
-                fg_means = gaussians.get_xyz(tid)
-                fg_quats = gaussians.get_rotation(tid)
-                fg_scales = gaussians.get_scaling(tid)
-                fg_opacities = gaussians.get_opacity(tid)
-                fg_colors = gaussians.get_features(tid)
+                fg_means = gaussians.get_xyz(tid).float()
+                fg_quats = gaussians.get_rotation(tid).float()
+                fg_scales = gaussians.get_scaling(tid).float()
+                fg_opacities = gaussians.get_opacity(tid).float()
+                fg_colors = gaussians.get_features(tid).float()
                 
                 foreground_data = {
                     'means': fg_means,
@@ -306,11 +305,11 @@ def run(args):
                 }
                 
                 # 获取背景高斯数据
-                bg_means = gaussians.get_xyz_bg()
-                bg_quats = gaussians.get_rotation_bg()
-                bg_scales = gaussians.get_scaling_bg()
-                bg_opacities = gaussians.get_opacity_bg()
-                bg_colors = gaussians.get_features_bg()
+                bg_means = gaussians.get_xyz_bg().float()
+                bg_quats = gaussians.get_rotation_bg().float()
+                bg_scales = gaussians.get_scaling_bg().float()
+                bg_opacities = gaussians.get_opacity_bg().float()
+                bg_colors = gaussians.get_features_bg().float()
                 
                 background_data = {
                     'means': bg_means,
@@ -332,14 +331,14 @@ def run(args):
                 # mask loss
                 mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
                 alpha_with_mask = render_alpha * (1-mask_tensor)
-                opacity_outside = alpha_with_mask.mean()
+                opacity_outside = alpha_with_mask.mean() * 1.0  # 增加opacity loss的权重
                 # visual loss
-                l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor==0))
+                l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor==0)) * 10
 
                 # physic loss: sim loss and uncompressable loss
                 xyzs = gaussians.get_xyz(tid)
                 anchor_points = gaussians.get_anchor_points(tid)
-                sim_loss = F.l1_loss(xyzs, anchor_points) * 0.1
+                sim_loss = F.l1_loss(xyzs, anchor_points) * 10000  # 适当降低sim_loss的权重
 
                 # merge loss
                 loss = l1_loss_val + opacity_outside + sim_loss
@@ -347,6 +346,14 @@ def run(args):
                 # 对于后500个迭代，非第一个相机的损失权重为1/3
                 if iter_idx >= 500 and i > 0:
                     loss = loss * (1.0 / 2.0)
+                
+                # 打印各个损失值
+                if iter_idx % 10 == 0 and tid == 0 and i == 0:  # 每10次迭代打印一次
+                    print(f"Iter {iter_idx}, Camera {i}, Frame {tid} | "
+                          f"L1 Loss: {l1_loss_val:.4f}, "
+                          f"Opacity Loss: {opacity_outside:.4f}, "
+                          f"Sim Loss: {sim_loss:.4f}, "
+                          f"Total Loss: {loss:.4f}")
                 
                 loss.backward()
             # 优化步骤
@@ -397,7 +404,7 @@ def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx):
     imageio.mimsave(os.path.join(output_dir, f"render_video_{iter_idx:04d}_{fix_camera}_bg.mp4"), images, fps=24)
     return img_dir
 
-def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=None, is_bg=False):
+def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=None, is_bg=False, masks_dicts=None):
     T = 49
     # camera_list = [0, 10, 65, 108, 45]
     # camera_list = scene_3d.camera_list
@@ -457,8 +464,15 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
             render_image, render_alpha = render_gs(cam, bg_means, bg_quats, bg_scales, bg_opacities, bg_colors, background_color)  # [1, H, W, 3]
         render_image = render_image[..., :3]
         render_image = render_image.squeeze(0)  # [H, W, 3]
-        render_image = render_image.detach().cpu().numpy()  # 转换为numpy数组
-        render_image = (render_image * 255).clip(0, 255).astype(np.uint8)  # 转换到0-255范围
+        
+        # 如果提供了masks_dicts且fix_camera不为None，添加mask覆盖
+        if masks_dicts is not None and fix_camera is not None:
+            mask_np = masks_dicts[fix_camera].get(tid)
+            mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
+            render_image = overlay_mask_on_image(render_image, mask_tensor, alpha=0.3)
+        else:
+            render_image = render_image.detach().cpu().numpy()  # 转换为numpy数组
+            render_image = (render_image * 255).clip(0, 255).astype(np.uint8)  # 转换到0-255范围
         
         # 确保图像维度是[H, W, 3]
         if render_image.shape[0] == 3:  # 如果维度是[3, H, W]
@@ -548,6 +562,7 @@ if __name__ == "__main__":
         args.sdedit_strength = config["optimization_config"]["sdedit_strength"]
         args.sub_gaussian = config["sub-gaussian"]
         args.init_scale = config["simulator_config"]["particle_size"]
+        args.sam_prompt = config["optimization_config"]["sam_prompt"]
         print("args.camera_list", args.camera_list)
         print("args.sdedit_strength", args.sdedit_strength)
 

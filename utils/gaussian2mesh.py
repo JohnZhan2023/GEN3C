@@ -77,8 +77,8 @@ def get_gaussian_mesh_mapping(gaussian_data, mesh, output_dir="output"):
 
 
 def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output", 
-                                       voxel_length=0.02, sdf_trunc_factor=3.0,
-                                       depth_trunc=10.0,
+                                       voxel_length=0.02, sdf_trunc_factor=1.5,  # 降低截断因子，使其能捕获更多半透明区域
+                                       depth_trunc=20.0,
                                        fill_holes=True, bottom_threshold=-1.0):
     """
     从保存的RGB-D图像和相机位姿进行TSDF重建
@@ -89,12 +89,9 @@ def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output",
             - work_dir/rgbd/depth/ - 深度图像文件夹  
             - work_dir/camera_pose/ - 相机位姿文件夹
         output_dir: 输出文件夹路径 (默认"output")
-        voxel_length: TSDF体素大小 (默认0.04)
-        sdf_trunc_factor: SDF截断因子，相对于voxel_length (默认3.0)
-        depth_scale: 深度缩放因子 (默认1.0)
-        depth_trunc: 深度截断值 (默认5.0)
-        remove_statistical_outlier: 是否移除统计离群点 (默认True)
-        remove_duplicate_vertices: 是否移除重复顶点 (默认True)
+        voxel_length: TSDF体素大小 (默认0.02)
+        sdf_trunc_factor: SDF截断因子，相对于voxel_length (默认1.5，降低以捕获更多半透明区域)
+        depth_trunc: 深度截断值 (默认10.0)
         fill_holes: 是否填充孔洞 (默认True)
         bottom_threshold: 底面阈值，大于此值的部分将被切除（可选）
     
@@ -434,26 +431,24 @@ def postprocess_mesh_connect_and_ground(mesh):
 
 def tsdf_fusion_from_rgbd(
     rgb_images, depth_images, poses, intrinsics,
-    voxel_size=0.004, sdf_trunc=0.02, depth_trunc=3.0,
+    voxel_size=0.02, sdf_trunc=0.01, depth_trunc=10.0,  # 调整这些参数以捕获更多半透明区域
     output_dir="output", bottom_threshold=0.2, fill_holes=True
 ):
     """
     使用TSDF体素融合从RGB-D序列重建mesh，支持掩码去除背景。
+    为了捕获烟雾的半透明区域，使用了更小的sdf_trunc值。
 
     Args:
         rgb_images: RGB图像列表，每个元素为numpy数组 (H, W, 3)，值范围[0, 255] 或 [0, 1]
         depth_images: 深度图像列表，每个元素为numpy数组 (H, W)
         poses: 相机位姿列表，每个元素为4x4 numpy数组 (camera to world)
         intrinsics: 相机内参列表，每个元素为3x3或4x4 numpy数组
-        voxel_size: TSDF体素大小
-        sdf_trunc: SDF截断因子
-        depth_trunc: 深度截断值
+        voxel_size: TSDF体素大小 (默认0.02)
+        sdf_trunc: SDF截断值，较小的值可以捕获更多半透明区域 (默认0.03)
+        depth_trunc: 深度截断值 (默认10.0)
         output_dir: 输出文件夹路径
         bottom_threshold: 底面阈值，大于此值的部分将被切除（可选）
         fill_holes: 是否填充孔洞（默认True）
-
-    Returns:
-        mesh_o3d: open3d.geometry.TriangleMesh对象
     """
     import open3d as o3d
     import numpy as np
@@ -463,6 +458,7 @@ def tsdf_fusion_from_rgbd(
     print("开始TSDF体素融合 ...")
     print(f"voxel_size: {voxel_size}, sdf_trunc: {sdf_trunc}, depth_trunc: {depth_trunc}")
 
+    # 使用更小的weight_threshold来捕获半透明区域
     volume = o3d.pipelines.integration.ScalableTSDFVolume(
         voxel_length=voxel_size,
         sdf_trunc=sdf_trunc,

@@ -90,40 +90,41 @@ def render_gs(cam, means, quats, scales, opacities, colors, background_color):
     return render_colors, render_alphas
 
 
-def render_mixed_gs(cam, foreground_data, background_data, background_color):
+def render_mixed_gs(cam, foreground_data=None, background_data=None, background_color=None):
     """
-    混合渲染：前景用3DGS，背景用2DGS
-    
-    Args:
-        cam: 相机对象
-        foreground_data: dict，包含前景高斯参数 {means, quats, scales, opacities, colors}
-        background_data: dict，包含背景高斯参数 {means, quats, scales, opacities, colors}
-        background_color: 背景颜色
-    
-    Returns:
-        混合渲染的图像和alpha
+    混合渲染：前景使用3DGS，背景使用2DGS
     """
-    # 确保输入是float32类型
-    worldtocam = torch.linalg.inv(cam.camtoworld).float()
-    K = cam.K.float()
-    # 确保在正确的设备上
-    worldtocam = worldtocam.to(cam.device)
-    K = cam.K.to(cam.device)
-
-    # unsqueeze the first dimension
-    worldtocam = worldtocam.unsqueeze(0)
-    K = K.unsqueeze(0)
+    # 确保所有输入都在正确的设备上
+    worldtocam = cam.worldtocam.float().to(cam.device)
+    K = cam.K.float().to(cam.device)
     
-    # 准备背景颜色张量
-    bg_color_tensor = torch.tensor(background_color).to(cam.device).view(1, 3)
+    # gsplat需要[N, 4, 4]和[N, 3, 3]的形状，其中N是batch size
+    worldtocam = worldtocam.unsqueeze(0)  # [1, 4, 4]
+    K = K.unsqueeze(0)  # [1, 3, 3]
+    
+    # 设置背景颜色
+    if background_color is None:
+        background_color = [0, 0, 0]
+    bg_color_tensor = torch.tensor(background_color, dtype=torch.float32, device=cam.device).view(1, 3)
     
     # 1. 渲染背景（使用2DGS）
     if background_data is not None and len(background_data['means']) > 0:
-        bg_means = background_data['means'].float().to(cam.device)
-        bg_quats = background_data['quats'].float().to(cam.device)
-        bg_scales = background_data['scales'].float().to(cam.device)
-        bg_opacities = background_data['opacities'].float().to(cam.device)
-        bg_colors = background_data['colors'].float().to(cam.device)
+        bg_means = background_data['means'].float().to(cam.device)  # [N, 3]
+        bg_quats = background_data['quats'].float().to(cam.device)  # [N, 4]
+        bg_scales = background_data['scales'].float().to(cam.device)  # [N, 3]
+        bg_opacities = background_data['opacities'].float().to(cam.device)  # [N]
+        bg_colors = background_data['colors'].float().to(cam.device)  # [N, 3]
+        
+        # 确保bg_colors是[N, K, 3]的形状
+        if len(bg_colors.shape) == 2:  # [N, 3]
+            bg_colors = bg_colors.unsqueeze(1)  # [N, 1, 3]
+        elif len(bg_colors.shape) > 3:  # [N, 1, 1, 3] or more
+            bg_colors = bg_colors.squeeze()  # 移除所有维度为1的维度
+            if len(bg_colors.shape) == 2:  # [N, 3]
+                bg_colors = bg_colors.unsqueeze(1)  # [N, 1, 3]
+
+        # 检查所有张量的形状是否正确
+        assert len(bg_colors.shape) == 3 and bg_colors.shape[-1] == 3, f"bg_colors shape should be [N, K, 3], got {bg_colors.shape}"
         
         (
             bg_render_colors,

@@ -20,6 +20,7 @@ python simulation.py --config examples/configs/smoke.yaml
 
 python simple_trainer_3dgs_dev.py --config examples/configs/smoke.yaml
 
+conda activate /svl/u/zzli/conda/envs/wpenv
 python render_particle_dynamics.py --config examples/configs/smoke.yaml
 
 python run_video_model_v2.py --config examples/configs/smoke.yaml

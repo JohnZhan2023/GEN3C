@@ -197,8 +197,6 @@ class Config:
     use_fused_bilagrid: bool = False
     # Whether use sub-gaussian
     sub_gaussian: int = 0
-    subgaussian_size_min: float = 0.005
-    subgaussian_size_max: float = 0.006
 
     def adjust_steps(self, factor: float):
         self.eval_steps = [int(i * factor) for i in self.eval_steps]
@@ -379,7 +377,6 @@ class Runner:
             bottom_threshold=cfg.bottom_threshold,
             physical_params=physical_params,
             sub_gaussian=cfg.sub_gaussian,
-            subgaussian_size = cfg.subgaussian_size_min
         )
         print("Model initialized. Number of GS:", len(self.splats["means"]))
 
@@ -510,7 +507,6 @@ class Runner:
         scales = self.splats["scales"]  # [N, 1]
         scales = torch.exp(scales)  # [N, 1]
         # truncate the scales to be in the range of [self.cfg.subgaussian_size, self.cfg.init_scale]
-        scales = torch.clamp(scales, min=self.cfg.subgaussian_size_min, max=self.cfg.subgaussian_size_max)  # [N, 1]
         scales = scales.repeat(1, 3)  # [N, 3]
         opacities = torch.sigmoid(self.splats["opacities"])  # [N,]
 
@@ -740,10 +736,10 @@ class Runner:
                     + cfg.scale_reg * torch.abs(torch.exp(self.splats["scales"])).mean()
                 )
             
-            # Add scale minimum penalty - penalize when scale is smaller than subgaussian_size_max
-            scales = torch.exp(self.splats["scales"])  # [N, 1]
-            scale_min_penalty = F.relu(cfg.subgaussian_size_max - scales).mean()
-            loss = loss + scale_min_penalty * 0 # 0.1是权重系数，可以根据需要调整
+            # # Add scale minimum penalty - penalize when scale is smaller than subgaussian_size_max
+            # scales = torch.exp(self.splats["scales"])  # [N, 1]
+            # scale_min_penalty = F.relu(cfg.subgaussian_size_max - scales).mean()
+            # loss = loss + scale_min_penalty * 0 # 0.1是权重系数，可以根据需要调整
 
             loss.backward()
 
@@ -756,7 +752,6 @@ class Runner:
                 # monitor the pose error if we inject noise
                 pose_err = F.l1_loss(camtoworlds_gt, camtoworlds)
                 desc += f"pose err={pose_err.item():.6f}| "
-            desc += f"scale_min_penalty={scale_min_penalty.item():.6f}| "  # 添加scale惩罚项到进度条显示
             pbar.set_description(desc)
 
 
@@ -1217,8 +1212,6 @@ def update_config_from_yaml(cfg: Config, yaml_config: Dict) -> Config:
     cfg.bottom_threshold = yaml_config["simulator_config"]["lift_height"]
     cfg.sub_gaussian = yaml_config["sub-gaussian"]
     cfg.init_scale = yaml_config["simulator_config"]["particle_size"]
-    cfg.subgaussian_size_min = yaml_config["simulator_config"]["subgaussian_size_min"]
-    cfg.subgaussian_size_max = yaml_config["simulator_config"]["subgaussian_size_max"]
     return cfg
 
 if __name__ == "__main__":

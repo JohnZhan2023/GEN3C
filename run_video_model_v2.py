@@ -131,7 +131,7 @@ def main_cut_and_drag(args):
     num_inference_steps = args.num_inference_steps # cartridge
     degradation = args.degradation # cartridge
 
-    prompt = "A puddle of jam spreading on the table" # cartridge
+    prompt = args.prompt # cartridge
 
     model_name = "I2V5B_final_i38800_nearest_lora_weights"
     low_vram = True
@@ -214,6 +214,7 @@ def main():
         output_folder = config["video_config"]["output_folder"]
         args.sdedit_strengths = config["video_config"]["sdedit_strengths"]
         camera_list = config["simulator_config"]["camera_list"]
+        args.prompt = config["prompt"]
         for camera_id in camera_list:
             input_flow_list.append(os.path.join(args.input_folder, 'render_output', f'render_video_{camera_id}_flow'))
             input_video_list.append(os.path.join(args.input_folder, 'render_output', f'render_video_{camera_id}.mp4'))
