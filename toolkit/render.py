@@ -157,7 +157,7 @@ def render_mixed_gs(cam, foreground_data=None, background_data=None, background_
     else:
         # 如果没有背景高斯，使用纯色背景
         bg_render_colors = bg_color_tensor.view(1, 1, 1, 3).expand(1, cam.height, cam.width, 3)
-        bg_render_alphas = torch.ones(1, cam.height, cam.width, 1, device=cam.device)
+        bg_render_alphas = torch.zeros(1, cam.height, cam.width, 1, device=cam.device)  # 改为0，这样背景完全透明
     
     # 2. 渲染前景（使用3DGS）
     if foreground_data is not None and len(foreground_data['means']) > 0:

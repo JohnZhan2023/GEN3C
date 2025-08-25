@@ -260,9 +260,8 @@ def run(args):
     # 创建优化器
     gaussians.training_4d_setup(T)
 
-    for iter_idx in tqdm(range(optimize_iterations)):
-
-  
+    pbar = tqdm(range(optimize_iterations))
+    for iter_idx in pbar:
         if iter_idx == 500:
             gaussians.save_all_frames(output_dir)
         
@@ -272,14 +271,20 @@ def run(args):
         else:
             camera_indices = list(range(len(args.camera_list)))  # 优化所有相机
 
-        camera_indices = list(range(len(args.camera_list)))
-        if iter_idx % 100 == 0 :
+        if iter_idx % 100 == 0 and iter_idx > 0:
             for i, camera_id in enumerate(args.camera_list):
                 if i not in camera_indices:
                     continue
-                img_dir = render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i, masks_dicts=masks_dicts)
-            render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None, masks_dicts=masks_dicts)
+                img_dir = render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
+            # render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None, masks_dicts=masks_dicts)
         
+        # 用于记录当前迭代的平均loss
+        avg_l1_loss = 0
+        avg_opacity_loss = 0
+        avg_sim_loss = 0
+        avg_total_loss = 0
+        n_samples = 0
+
         for i, cam_id in enumerate(args.camera_list):
             # 跳过不在当前优化范围内的相机
             if i not in camera_indices:
@@ -305,22 +310,22 @@ def run(args):
                 }
                 
                 # 获取背景高斯数据
-                bg_means = gaussians.get_xyz_bg().float()
-                bg_quats = gaussians.get_rotation_bg().float()
-                bg_scales = gaussians.get_scaling_bg().float()
-                bg_opacities = gaussians.get_opacity_bg().float()
-                bg_colors = gaussians.get_features_bg().float()
+                # bg_means = gaussians.get_xyz_bg().float()
+                # bg_quats = gaussians.get_rotation_bg().float()
+                # bg_scales = gaussians.get_scaling_bg().float()
+                # bg_opacities = gaussians.get_opacity_bg().float()
+                # bg_colors = gaussians.get_features_bg().float()
                 
-                background_data = {
-                    'means': bg_means,
-                    'quats': bg_quats,
-                    'scales': bg_scales,
-                    'opacities': bg_opacities,
-                    'colors': bg_colors
-                }
+                # background_data = {
+                #     'means': bg_means,
+                #     'quats': bg_quats,
+                #     'scales': bg_scales,
+                #     'opacities': bg_opacities,
+                #     'colors': bg_colors
+                # }
 
                 # 使用混合渲染：前景3DGS + 背景2DGS
-                render_image, render_alpha = render_mixed_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+                render_image, render_alpha = render_mixed_gs(cam, foreground_data, background_color = background_color)  # [1, H, W, 3]
                 render_image = render_image[..., :3]
                 render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
                 gt_image = frames_this_traj[tid].cuda()
@@ -331,7 +336,7 @@ def run(args):
                 # mask loss
                 mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
                 alpha_with_mask = render_alpha * (1-mask_tensor)
-                opacity_outside = alpha_with_mask.mean() * 1.0  # 增加opacity loss的权重
+                opacity_outside = alpha_with_mask.mean() * 10.0  # 恢复原始权重
                 # visual loss
                 l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor==0)) * 10
 
@@ -347,18 +352,30 @@ def run(args):
                 if iter_idx >= 500 and i > 0:
                     loss = loss * (1.0 / 2.0)
                 
-                # 打印各个损失值
-                if iter_idx % 10 == 0 and tid == 0 and i == 0:  # 每10次迭代打印一次
-                    print(f"Iter {iter_idx}, Camera {i}, Frame {tid} | "
-                          f"L1 Loss: {l1_loss_val:.4f}, "
-                          f"Opacity Loss: {opacity_outside:.4f}, "
-                          f"Sim Loss: {sim_loss:.4f}, "
-                          f"Total Loss: {loss:.4f}")
+                # 累积loss值
+                avg_l1_loss += l1_loss_val.item()
+                avg_opacity_loss += opacity_outside.item()
+                avg_sim_loss += sim_loss.item()
+                avg_total_loss += loss.item()
+                n_samples += 1
                 
                 loss.backward()
             # 优化步骤
             gaussians.optimizer.step()
             gaussians.optimizer.zero_grad(set_to_none=True)
+        
+        # 计算平均loss并更新进度条
+        if n_samples > 0:
+            avg_l1_loss /= n_samples
+            avg_opacity_loss /= n_samples
+            avg_sim_loss /= n_samples
+            avg_total_loss /= n_samples
+            pbar.set_postfix({
+                'L1': f'{avg_l1_loss:.4f}',
+                'Opacity': f'{avg_opacity_loss:.4f}',
+                'Sim': f'{avg_sim_loss:.4f}',
+                'Total': f'{avg_total_loss:.4f}'
+            })
 
 def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx):
     T = 49

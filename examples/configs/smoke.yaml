@@ -44,14 +44,14 @@ simulator_config:
   tilt_angle: 0
 
 video_config:
-  sdedit_strengths: [0.35, 0.40]
+  sdedit_strengths: [0.45, 0.55, 0.65, 0.75, 0.85]
   output_folder: "3d_result/smoke/go_with_flow"
 
 
 
 optimization_config:
   num_inference_steps: 501
-  sdedit_strength: [0.55, 0.55, 0.45, 0.55, 0.55, 0.55, 0.55]  # 添加一个值使长度匹配
+  sdedit_strength: [0.55, 0.55, 0.55, 0.65, 0.55, 0.55, 0.55]  # 添加一个值使长度匹配
   camera_list: [83, 99, 113, 121, 129, 145, 159]
   video_with_flow: 3d_result/smoke/go_with_flow
   sam_prompt: [[[427, 176]], [[500, 176]], [[500, 176]], [[640, 176]], [[640, 176]], [[700, 176]], [[750, 176]]]  # 预先计算好的值：1280/3≈427, 704/4=176

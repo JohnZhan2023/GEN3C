@@ -82,6 +82,11 @@ class GaussianModel:
         self._rotation_bg = background_gs['quats'].cuda().requires_grad_(False)
         self._opacity_bg = background_gs['opacities'].cuda().unsqueeze(1).requires_grad_(False)
 
+        # 初始化时间属性
+        num_bg_gaussians = self._xyz_bg.shape[0]
+        self._t0_bg = torch.zeros(num_bg_gaussians, device=self._xyz_bg.device)
+        self._duration_bg = torch.full((num_bg_gaussians,), 49, device=self._xyz_bg.device)
+
         # set the foreground gs using the first frame
         gs_dir = os.path.join(work_dir, "3d", "ckpts")
         first_frame_gs = torch.load(os.path.join(gs_dir, "ckpt_9999_rank0.pt"))['splats']
@@ -198,6 +203,14 @@ class GaussianModel:
                 })
 
                 sh0.requires_grad_(True)
+
+                # scales = getattr(self, f"scaling_{t_idx:03d}")
+                # scales.requires_grad_(True)
+                # optimize_params.append({
+                #     "params": scales,
+                #     "lr": 1e-3,
+                #     "name": f"scales_{t_idx:03d}",
+                # })
             
             # 旋转参数 - 所有点都可以优化
             optimize_params.append({
@@ -386,3 +399,29 @@ class GaussianModel:
     def get_features_bg(self, t=0):
         sh0 = getattr(self, f"t_shs_bg_{t:03d}")
         return sh0
+
+    def get_visible_bg_mask(self, t_current):
+        """获取在当前时间点可见的背景高斯点mask
+        
+        Args:
+            t_current (float): 当前时间点
+            
+        Returns:
+            torch.Tensor: 布尔mask,表示每个背景高斯是否可见
+        """
+        # 将连续时间取整为离散帧
+        t_frame = torch.floor(t_current).long()
+        
+        # 将t0限制在0-49范围内
+        t0_frame = torch.floor(torch.clamp(self._t0_bg, 0, 49)).long()
+        
+        # 将duration限制在0到(49-t0)范围内
+        max_duration = 49 - t0_frame
+        duration_frame = torch.floor(torch.clamp(self._duration_bg, 0, max_duration)).long()
+        
+        # 计算结束时间
+        t_end = t0_frame + duration_frame
+        
+        # 判断当前帧是否在有效范围内
+        visible_mask = (t_frame >= t0_frame) & (t_frame < t_end)
+        return visible_mask

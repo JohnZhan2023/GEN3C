@@ -132,7 +132,7 @@ def config_scene_3d(config, scene_3d):
             pbd_options=gs.options.PBDOptions(
                 lower_bound = min_bound,
                 upper_bound = max_bound,
-                gravity = (0, 0, 6),  # 向上的重力使烟雾上升
+                gravity = (0, 0, 3.0),  # 减小向上的重力使烟雾上升更慢
                 particle_size = float(sim_config['particle_size']),
             ),
         )
