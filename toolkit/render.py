@@ -50,14 +50,18 @@ def render_gs(cam, means, quats, scales, opacities, colors, background_color):
     # 1. 获取高斯球数据并确保所有张量都在正确的设备上
     means = means.float().to(cam.device)  # [N, 3] 
     quats = quats.float().to(cam.device)  # [N, 4]
-    scales = torch.exp(scales.float()).to(cam.device)  # [N, 3]
-    opacities = torch.sigmoid(opacities.float()).to(cam.device)  # [N]
+    scales = scales.float().to(cam.device)  # [N, 3]
+    opacities = opacities.float().to(cam.device)  # [N]
     
     # 2. 获取颜色数据并归一化到[0,1]范围
     colors = colors.float().to(cam.device)  # [N, K, 3]
 
     # 4. 确保所有张量都在同一设备上
     assert means.device == quats.device == scales.device == opacities.device == colors.device == worldtocam.device == K.device, f"设备不匹配: means={means.device}, quats={quats.device}, scales={scales.device}, opacities={opacities.device}, colors={colors.device}, worldtocam={worldtocam.device}, K={K.device}"
+    
+    # 确保width和height是int类型
+    width = int(cam.width)
+    height = int(cam.height)
     
     (
         render_colors,
@@ -75,8 +79,8 @@ def render_gs(cam, means, quats, scales, opacities, colors, background_color):
         colors=colors,
         viewmats=worldtocam,
         Ks=K,
-        width=cam.width,
-        height=cam.height,
+        width=width,
+        height=height,
         packed=False,
         absgrad=False,
         sparse_grad=False,
@@ -85,7 +89,7 @@ def render_gs(cam, means, quats, scales, opacities, colors, background_color):
         near_plane=0.2,
         far_plane=200.0,
         radius_clip=0.0,
-        backgrounds=torch.tensor(background_color).to(cam.device).view(1, 3),
+        backgrounds=torch.tensor(background_color, dtype=torch.float32).to(cam.device).view(1, 3),
     )
     return render_colors, render_alphas
 
@@ -106,6 +110,10 @@ def render_mixed_gs(cam, foreground_data=None, background_data=None, background_
     if background_color is None:
         background_color = [0, 0, 0]
     bg_color_tensor = torch.tensor(background_color, dtype=torch.float32, device=cam.device).view(1, 3)
+    
+    # 确保width和height是int类型
+    width = int(cam.width)
+    height = int(cam.height)
     
     # 1. 渲染背景（使用2DGS）
     if background_data is not None and len(background_data['means']) > 0:
@@ -142,8 +150,8 @@ def render_mixed_gs(cam, foreground_data=None, background_data=None, background_
             colors=bg_colors,
             viewmats=worldtocam,
             Ks=K,
-            width=cam.width,
-            height=cam.height,
+            width=width,
+            height=height,
             packed=False,
             absgrad=False,
             sparse_grad=False,

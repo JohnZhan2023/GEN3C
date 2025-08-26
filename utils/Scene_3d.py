@@ -243,9 +243,13 @@ class Scene_3d:
         self.save_physical_params(sid, jam)
         # self.update_gs_pos
 
-    def interpolate_camera_params(self, inter_num=1):
-        sys.path.append("gsplat/examples")
-        from datasets.traj import generate_interpolated_path
+    def interpolate_camera_params(self, inter_num=9):
+        """插值相机参数"""
+        # from gsplat.examples.datasets.traj import generate_interpolated_path
+        import sys
+        import os
+        sys.path.append(os.path.join(os.path.dirname(__file__), "../gsplat/examples/datasets"))
+        from traj import generate_interpolated_path
         # get the current camtoworld
         camtoworlds = []
         Ks = []

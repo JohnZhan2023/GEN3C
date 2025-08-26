@@ -1,7 +1,7 @@
 scene_name: smoke_2
 work_dir: "3d_result/smoke_2"
 data_path: "examples/imgs/smoke_2"
-prompt: "Thick white smoke rising from a manhole, forming a dense semi-spherical cloud that ascends upward, the smoke begins above the surface so the entire manhole cover remains fully visible, clear street storefront background, sharp details, high contrast."
+prompt: "Thick white smoke rising from a manhole cover, forming a dense semi-spherical cloud that ascends upward, the smoke begins above the surface so the entire manhole cover remains fully visible, clear street storefront background, sharp details, high contrast."
 seed: 23
 sub-gaussian: 0
 
@@ -29,7 +29,7 @@ simulator_config:
   max_bound: [1.0, 8.0, 8.0]
   dt: 5e-4
   substeps: 10
-  particle_size: 0.01
+  particle_size: 0.005
   simulation_entity_id: [0]
   T: 392
   bottom_threshold: -100.0
@@ -37,7 +37,7 @@ simulator_config:
   material:
     type: "PBD"
     rho: 1.0            # 密度
-    density_relaxation: 0.01    # 密度松弛参数
+    density_relaxation: 0.05    # 密度松弛参数
     viscosity_relaxation: 0.05   # 粘度松弛参数
   lift_height: 0.0
   tilt_angle: 0
@@ -50,7 +50,7 @@ video_config:
 
 
 optimization_config:
-  num_inference_steps: 501
+  num_inference_steps: 1001
   sdedit_strength: [0.55, 0.55, 0.55, 0.55, 0.55, 0.55, 0.55]  # 添加一个值使长度匹配
   camera_list: [83, 99, 113, 121, 129, 145, 159]
   video_with_flow: 3d_result/smoke_2/go_with_flow

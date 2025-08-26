@@ -47,29 +47,35 @@ class Camera(nn.Module):
         if no_loss_mask is None:
             no_loss_mask = torch.zeros_like(self.original_image).bool()  # Do not remove image
         self.no_loss_mask = no_loss_mask.to(self.data_device)
-        self.image_width = self.original_image.shape[2]
-        self.image_height = self.original_image.shape[1]
+        self.image_width = float(self.original_image.shape[2])
+        self.image_height = float(self.original_image.shape[1])
 
         if gt_alpha_mask is not None:
             self.original_image *= gt_alpha_mask.to(self.data_device)
         else:
-            self.original_image *= torch.ones((1, self.image_height, self.image_width), device=self.data_device)
+            self.original_image *= torch.ones((1, int(self.image_height), int(self.image_width)), device=self.data_device)
 
         self.zfar = 100.0
         self.znear = 0.01
 
         self.trans = trans
-        self.scale = scale
+        self.scale = float(scale)
 
-        self.world_view_transform = torch.tensor(getWorld2View2(R, T, trans, scale)).transpose(0, 1).cuda()
+        self.world_view_transform = torch.tensor(getWorld2View2(R, T, trans, scale), dtype=torch.float32).transpose(0, 1).cuda()
         self.projection_matrix = getProjectionMatrix(znear=self.znear, zfar=self.zfar, fovX=self.FoVx, fovY=self.FoVy).transpose(0,1).cuda()
         self.full_proj_transform = (self.world_view_transform.unsqueeze(0).bmm(self.projection_matrix.unsqueeze(0))).squeeze(0)
         self.camera_center = self.world_view_transform.inverse()[3, :3]
         
         tan_fovx = np.tan(self.FoVx / 2.0)
         tan_fovy = np.tan(self.FoVy / 2.0)
-        self.focal_y = self.image_height / (2.0 * tan_fovy)
-        self.focal_x = self.image_width / (2.0 * tan_fovx)
+        self.focal_y = float(self.image_height) / (2.0 * tan_fovy)
+        self.focal_x = float(self.image_width) / (2.0 * tan_fovx)
+        
+        # 确保所有矩阵都是float类型
+        self.world_view_transform = self.world_view_transform.float()
+        self.projection_matrix = self.projection_matrix.float()
+        self.full_proj_transform = self.full_proj_transform.float()
+        self.camera_center = self.camera_center.float()
 
 
 class MiniCam:

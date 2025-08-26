@@ -114,7 +114,7 @@ def run(args):
         os.makedirs(flow_dir, exist_ok=True)
         img_dir = render_final_result(scene_3d, gaussians, render_dir, flow_dir, fix_camera=i)
 
-    # render_final_result(scene_3d, gaussians, render_dir, fix_camera=None)
+    render_final_result(scene_3d, gaussians, render_dir,flow_dir=None, fix_camera=None)
 
 
 
@@ -129,10 +129,13 @@ def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=No
         img_dir = os.path.join(output_dir, f"render_video_all")
 
     os.makedirs(img_dir, exist_ok=True)
+    cams = scene_3d.interpolate_camera_params(inter_num=9)
 
     for tid in range(0, T):
-        cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
-
+        if fix_camera is not None:
+            cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
+        else:
+            cam = cams[tid]
         # 获取前景高斯数据
         fg_means = gaussians.get_xyz(tid)
         fg_quats = gaussians.get_rotation(tid)
@@ -157,7 +160,7 @@ def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=No
             }
             render_image_flow, flow = render_optical_flow_2(cam, foreground_data, prev_gs)
             # 保存光流数据
-            if flow is not None:
+            if flow is not None and flow_dir is not None:
                 flow_np = flow.detach().cpu().numpy()
                 flow_path = os.path.join(flow_dir, f"flow_{tid}.npy")
                 np.save(flow_path, flow_np)

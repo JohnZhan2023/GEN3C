@@ -60,6 +60,14 @@ class GaussianModel:
         self._scaling_bg = torch.empty(0)
         self._rotation_bg = torch.empty(0)
         self._opacity_bg = torch.empty(0)
+        
+        # 添加梯度统计相关的属性
+        self._xyz_bg_grad_accum = None  # 累积的位置梯度
+        self._xyz_bg_grad_n = None      # 梯度计数器
+        self._last_densification_step = 0  # 上次致密化的步数
+        self._densification_interval = 10  # 致密化间隔
+        self._grad_threshold = 0.01     # 梯度阈值
+        self._max_bg_gaussians = 500000  # 最大背景高斯数量
 
         self.sub_gaussian = sub_gaussian
 
@@ -76,7 +84,7 @@ class GaussianModel:
         # load background gs
         background_gs_dir = os.path.join(work_dir, "background/background.pt")
         background_gs = torch.load(background_gs_dir)['splats']
-        self._xyz_bg = background_gs['means'].cuda().requires_grad_(False)
+        self._xyz_bg = background_gs['means'].cuda().requires_grad_(True)  # 修改这里，允许梯度
         # self._shs_bg = background_gs['sh0'].cuda().requires_grad_(False)
         self._scaling_bg = background_gs['scales'].cuda().requires_grad_(False)
         self._rotation_bg = background_gs['quats'].cuda().requires_grad_(False)
@@ -238,12 +246,17 @@ class GaussianModel:
 
     def training_bg_setup(self, frames_num):
         """为背景高斯点设置优化参数"""
-        self._xyz_bg.requires_grad_(False)
+        self._xyz_bg.requires_grad_(True)  # 确保xyz可以被优化
         self._scaling_bg.requires_grad_(True)
         self._rotation_bg.requires_grad_(False)
         self._opacity_bg.requires_grad_(True)
         
         optimize_params = []
+        optimize_params.append({
+            "params": self._xyz_bg,  # 添加xyz到优化参数
+            "lr": 1e-4,
+            "name": "xyz_bg",
+        })
         optimize_params.append({
             "params": self._scaling_bg,
             "lr": 5e-3,
@@ -257,7 +270,6 @@ class GaussianModel:
                 "lr": 3e-3,
                 "name": f"sh0_{t_idx:03d}",
             })
-            
 
         self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
         return True
@@ -342,7 +354,7 @@ class GaussianModel:
 
     def get_xyz_bg(self):
         """获取背景高斯点位置"""
-        return self._xyz_bg.detach()
+        return self._xyz_bg  # 不要detach，保留梯度信息
     
     def get_features_all(self, t=0):
         """获取指定帧的所有特征（包括背景）"""
@@ -387,18 +399,20 @@ class GaussianModel:
     def get_scaling_bg(self):
         """获取背景高斯点缩放"""
         scaling_bg = self._scaling_bg
-        scaling_bg = torch.exp(scaling_bg)
+        scaling_bg = torch.exp(scaling_bg).float()
+        if scaling_bg.shape[1] == 1:
+            scaling_bg = scaling_bg.repeat(1, 3)
         return scaling_bg
     
     def get_opacity_bg(self):
         """获取背景高斯点不透明度"""
         opacity_bg = self._opacity_bg.squeeze(1)
-        opacity_bg = torch.sigmoid(opacity_bg)
+        opacity_bg = torch.sigmoid(opacity_bg).float()
         return opacity_bg
     
     def get_features_bg(self, t=0):
         sh0 = getattr(self, f"t_shs_bg_{t:03d}")
-        return sh0
+        return sh0.float()
 
     def get_visible_bg_mask(self, t_current):
         """获取在当前时间点可见的背景高斯点mask
@@ -407,7 +421,7 @@ class GaussianModel:
             t_current (float): 当前时间点
             
         Returns:
-            torch.Tensor: 布尔mask,表示每个背景高斯是否可见
+            torch.Tensor: float类型的mask,表示每个背景高斯是否可见
         """
         # 将连续时间取整为离散帧
         t_frame = torch.floor(t_current).long()
@@ -422,6 +436,125 @@ class GaussianModel:
         # 计算结束时间
         t_end = t0_frame + duration_frame
         
-        # 判断当前帧是否在有效范围内
-        visible_mask = (t_frame >= t0_frame) & (t_frame < t_end)
+        # 判断当前帧是否在有效范围内，并转换为float类型
+        visible_mask = ((t_frame >= t0_frame) & (t_frame < t_end)).float()
         return visible_mask
+
+    def accumulate_bg_gradients(self):
+        """收集背景高斯的梯度信息"""
+        if self._xyz_bg.grad is not None:
+            if self._xyz_bg_grad_accum is None:
+                self._xyz_bg_grad_accum = torch.zeros_like(self._xyz_bg)
+                self._xyz_bg_grad_n = torch.zeros(self._xyz_bg.shape[0], 
+                                                device=self._xyz_bg.device)
+            
+            # 累积梯度的平方(用于衡量梯度大小)
+            grad_norm = torch.norm(self._xyz_bg.grad.detach(), dim=1)  # [N]
+            
+            self._xyz_bg_grad_accum += self._xyz_bg.grad.detach() ** 2
+            self._xyz_bg_grad_n += 1
+        else:
+            print("Warning: xyz_bg.grad is None!")  # 添加警告信息
+
+    def get_bg_gradients_stats(self):
+        """获取背景高斯的梯度统计信息"""
+        if self._xyz_bg_grad_accum is None:
+            return None
+        
+        # 计算平均梯度
+        avg_grad = torch.sqrt(self._xyz_bg_grad_accum / self._xyz_bg_grad_n.unsqueeze(1))
+        grad_norm = torch.norm(avg_grad, dim=1)  # [N]
+        
+        return grad_norm
+
+    def reset_bg_gradients_stats(self):
+        """重置梯度统计信息"""
+        self._xyz_bg_grad_accum = None
+        self._xyz_bg_grad_n = None
+
+    def densify_background_gaussians(self, iteration, min_opacity=0.001):
+        """背景高斯球的致密化操作
+        
+        Args:
+            iteration: 当前迭代步数
+            min_opacity: 最小不透明度阈值,低于此值的高斯球不参与分裂
+        """
+        # 检查是否需要进行致密化
+        if iteration - self._last_densification_step < self._densification_interval:
+            return False
+        
+        # 获取梯度统计
+        grad_stats = self.get_bg_gradients_stats()
+        if grad_stats is None:
+            return False
+        
+        # 获取当前高斯球的参数
+        opacity = self.get_opacity_bg()  # [N]
+        scaling = self.get_scaling_bg()  # [N, 3]
+        rotation = self.get_rotation_bg()  # [N, 4]
+        
+        # 选择需要分裂的高斯球
+        split_mask = (grad_stats > self._grad_threshold) & (opacity > min_opacity)
+        split_indices = torch.where(split_mask)[0]
+        
+        if len(split_indices) == 0:
+            return False
+            
+        # 限制分裂数量,避免高斯球数量过多
+        if len(split_indices) > 1000:
+            split_indices = split_indices[:1000]
+        
+        # 检查是否超过最大高斯球数量限制
+        current_gaussians = len(self._xyz_bg)
+        if current_gaussians >= self._max_bg_gaussians:
+            return False
+            
+        # 为选中的高斯球创建新的高斯球
+        num_splits = len(split_indices)
+        device = self._xyz_bg.device
+        
+        # 1. 保持原有张量不变
+        old_xyz = self._xyz_bg
+        old_scaling = self._scaling_bg
+        old_rotation = self._rotation_bg
+        old_opacity = self._opacity_bg
+        
+        # 2. 在相同位置创建新的高斯球
+        new_xyz = old_xyz[split_indices].detach().clone()  # 完全相同的位置
+        new_scaling = old_scaling[split_indices].detach().clone()
+        new_rotation = old_rotation[split_indices].detach().clone()
+        new_opacity = old_opacity[split_indices].detach().clone()
+        
+        # 3. 合并原有和新的高斯球
+        combined_xyz = torch.cat([old_xyz, new_xyz], dim=0)
+        combined_scaling = torch.cat([old_scaling, new_scaling], dim=0)
+        combined_rotation = torch.cat([old_rotation, new_rotation], dim=0)
+        combined_opacity = torch.cat([old_opacity, new_opacity], dim=0)
+        
+        # 4. 更新参数
+        self._xyz_bg = torch.nn.Parameter(combined_xyz, requires_grad=True)
+        self._scaling_bg = torch.nn.Parameter(combined_scaling, requires_grad=True)
+        self._rotation_bg = torch.nn.Parameter(combined_rotation, requires_grad=False)
+        self._opacity_bg = torch.nn.Parameter(combined_opacity, requires_grad=True)
+        
+        # 5. 为每一帧添加新的SH系数
+        for t_idx in range(self.num_frames):
+            sh0 = getattr(self, f"t_shs_bg_{t_idx:03d}")
+            new_sh0 = sh0[split_indices].detach().clone()
+            combined_sh0 = torch.cat([sh0, new_sh0], dim=0)
+            setattr(self, f"t_shs_bg_{t_idx:03d}", torch.nn.Parameter(combined_sh0, requires_grad=True))
+        
+        # 6. 更新时间属性
+        self._t0_bg = torch.cat([self._t0_bg, torch.zeros(num_splits, device=device)], dim=0)
+        self._duration_bg = torch.cat([self._duration_bg, torch.full((num_splits,), 49, device=device)], dim=0)
+        
+        # 7. 重置优化器
+        self.training_bg_setup(self.num_frames)
+        
+        # 8. 更新最后致密化步数
+        self._last_densification_step = iteration
+        
+        # 9. 重置梯度统计
+        self.reset_bg_gradients_stats()
+        
+        return len(split_indices)
