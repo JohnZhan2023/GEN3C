@@ -51,6 +51,7 @@ video_config:
 
 optimization_config:
   num_inference_steps: 1001
+  num_inference_steps_bg: 248
   sdedit_strength: [0.55, 0.55, 0.55, 0.55, 0.55, 0.55, 0.55]  # 添加一个值使长度匹配
   camera_list: [83, 99, 113, 121, 129, 145, 159]
   video_with_flow: 3d_result/smoke_2/go_with_flow
