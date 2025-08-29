@@ -6,7 +6,6 @@ from typing import Tuple, List
 import matplotlib.pyplot as plt
 from tqdm import tqdm
 import torch
-from utils.camera import Camera
 import math
 
 from depth_diff_gaussian_rasterization_min import GaussianRasterizationSettings, GaussianRasterizer
@@ -126,7 +125,7 @@ def process_image_sequence(input_dir: str, output_dir: str):
         # cv2.imwrite(flow_vis_path, cv2.cvtColor(flow_rgb, cv2.COLOR_RGB2BGR))
 
 
-def get_optical_flow(gs_data, prev_gs_data, camera: Camera):
+def get_optical_flow(gs_data, prev_gs_data, camera):
     viewmatrix, full_proj_transform, fovx, fovy, campos= camera.get_graphics_camera()
     height, width = camera.height, camera.width
     tanfovx = math.tan(fovx * 0.5)
@@ -187,7 +186,7 @@ def get_optical_flow(gs_data, prev_gs_data, camera: Camera):
 
     
   
-def proj_uv(xyz: torch.Tensor, camera: Camera):
+def proj_uv(xyz: torch.Tensor, camera):
     """
     将3D点投影到相机平面上得到UV坐标
     

@@ -36,6 +36,7 @@ class Scene_3d:
     def __init__(self, 
                  work_dir: str,
                  bottom_threshold: float = -1.0,
+                 further_sim = False
                  ):
         # read the gaussian
         self.work_dir = work_dir
@@ -48,7 +49,10 @@ class Scene_3d:
         self.render_dir = os.path.join(work_dir, "render_output")
         self.scene_info_path = os.path.join(work_dir, "scene_info.json")  # 添加场景信息路径
         self.mesh_path = os.path.join(self.mesh_dir, "mesh_postprocessed.obj")
-        self.physical_params_dir = os.path.join(work_dir, "physical_params")
+        if not further_sim:
+            self.physical_params_dir = os.path.join(work_dir, "physical_params")
+        else:
+            self.physical_params_dir = os.path.join(work_dir, "physical_params_further_sim")
         self.bottom_threshold = bottom_threshold
         # ensure the directory exists
         os.makedirs(self.mesh_dir, exist_ok=True)
@@ -223,11 +227,10 @@ class Scene_3d:
 
     def save_physical_params(self, sid, jam):
         # 获取粒子位置并确保维度正确
-        particles_xyzs = jam.solver.particles.pos.to_numpy()  # [2, N, 3]
-        if particles_xyzs.shape[0] == 2:
-            particles_xyzs = particles_xyzs[0]  # 只取第一个维度，得到[N, 3]
-        
-        np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), particles_xyzs)
+        particles_xyzs = jam.solver.particles.pos.to_numpy()[None, ...]  # [1, 2, N, 3]
+        particles_vels = jam.solver.particles.vel.to_numpy()[None, ...]  # [1, 2, N, 3]
+        particles = np.concatenate([particles_xyzs, particles_vels], axis=0)
+        np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), particles)
 
     def update(self, sid, jam):
         # import ipdb; ipdb.set_trace()

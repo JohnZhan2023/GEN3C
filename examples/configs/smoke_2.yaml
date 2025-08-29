@@ -25,23 +25,35 @@ segment_config:
 
 
 simulator_config:
-  min_bound: [-1.000, -3.0, -1.2]
-  max_bound: [1.0, 8.0, 8.0]
+  # 全局场景配置
   dt: 5e-4
   substeps: 10
-  particle_size: 0.005
-  simulation_entity_id: [0]
   T: 392
-  bottom_threshold: -100.0
   camera_list: [83, 99, 113, 121, 129, 145, 159]
-  material:
-    type: "PBD"
-    rho: 1.0            # 密度
-    density_relaxation: 0.05    # 密度松弛参数
-    viscosity_relaxation: 0.05   # 粘度松弛参数
-  lift_height: 0.0
-  tilt_angle: 0
-  camera_pos: [0.0, -1.5, 0.5]
+  camera_pos: [0.0, -1.0, 0.2]
+
+  simulation_entity_id: [0]
+  
+  # 场景配置
+  min_bound: [-1.000, -3.0, -1.2]
+  max_bound: [1.0, 8.0, 8.0]
+  bottom_threshold: -100.0
+  
+  # 实体配置列表
+  entities:
+    - type: "smoke"
+      particle_size: 0.005
+      material:
+        type: "PBD"
+        rho: 1.0            # 密度
+        density_relaxation: 0.01    # 密度松弛参数
+        viscosity_relaxation: 0.05   # 粘度松弛参数
+      transform:
+        position: [0.0, 0.0, 0.0]
+        rotation: [0.0, 0.0, 0.0]
+        lift_height: 0.0
+      visual:
+        color: [0.7, 0.7, 0.7, 0.5]
 
 video_config:
   sdedit_strengths: [0.55, 0.65]
@@ -50,7 +62,7 @@ video_config:
 
 
 optimization_config:
-  num_inference_steps: 1001
+  num_inference_steps: 501
   num_inference_steps_bg: 248
   sdedit_strength: [0.55, 0.55, 0.55, 0.55, 0.55, 0.55, 0.55]  # 添加一个值使长度匹配
   camera_list: [83, 99, 113, 121, 129, 145, 159]

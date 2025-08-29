@@ -91,17 +91,24 @@ def run(args):
 
     
     gaussians = GaussianModel(sh_degree=0, init_scale=args.init_scale, sub_gaussian=args.sub_gaussian)
-    gaussians.load_from_work_dir(work_dir)
+    if args.further_sim:
+        print("loading further sim")
+        gaussians.load_from_work_dir_further(work_dir)
+        output_dir = args.work_dir
+
+        render_dir = os.path.join(output_dir, "render_output_further_sim")
+        os.makedirs(output_dir, exist_ok=True)
+
+    else:
+        print("loading normal sim")
+        gaussians.load_from_work_dir(work_dir)
+        # 设置输出目录
+        output_dir = args.work_dir
+
+        render_dir = os.path.join(output_dir, "render_output")
+        os.makedirs(output_dir, exist_ok=True)
 
     T = 49  # 总帧数
-
-
-    # 设置输出目录
-    output_dir = args.work_dir
-
-    render_dir = os.path.join(output_dir, "render_output")
-    os.makedirs(output_dir, exist_ok=True)
-
 
 
     ###### ------------------ Load Scene ------------------ ######
@@ -136,7 +143,7 @@ def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=No
             cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
         else:
             cam = cams[tid]
-        # 获取前景高斯数据
+        # 获取前景高斯数据并打印统计信息
         fg_means = gaussians.get_xyz(tid)
         fg_quats = gaussians.get_rotation(tid)
         fg_scales = gaussians.get_scaling(tid)
@@ -226,6 +233,7 @@ if __name__ == "__main__":
     # parser.add_argument("--optimize_iterations", type=int, default=501)
     parser.add_argument("--config", type=str, required=False,
                       help='Path to config file')
+    parser.add_argument("--further_sim", action='store_true', help='Whether to load further simulation')
     args = parser.parse_args()
     if args.config is not None:
         with open(args.config, 'r') as f:
@@ -234,7 +242,7 @@ if __name__ == "__main__":
         args.work_dir = config["work_dir"]
         args.camera_list = config["simulator_config"]["camera_list"]
         args.sub_gaussian = config["sub-gaussian"]
-        args.init_scale = config["simulator_config"]["particle_size"]
+        args.init_scale = config["simulator_config"]["entities"][0]["particle_size"]
         print("args.camera_list", args.camera_list)
 
 

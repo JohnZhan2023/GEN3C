@@ -107,7 +107,6 @@ def config_scene_3d(config, scene_3d):
 
     if config["scene_name"] == "smoke_2":
         sim_config = config['simulator_config']
-        material_config = sim_config['material']
         
         # 从YAML加载边界并转换为元组
         min_bound = tuple(float(x) for x in sim_config['min_bound'])
@@ -132,24 +131,40 @@ def config_scene_3d(config, scene_3d):
             pbd_options=gs.options.PBDOptions(
                 lower_bound = min_bound,
                 upper_bound = max_bound,
-                gravity = (0, 0, 3.0),  # 减小向上的重力使烟雾上升更慢
-                particle_size = float(sim_config['particle_size']),
+                gravity = (0, 0, 8.0),  # 减小向上的重力使烟雾上升更慢
+                particle_size = float(sim_config['entities'][0]['particle_size']),  # 使用第一个实体的粒子大小作为全局设置
             ),
         )
         
-        # 使用PBD.Liquid材料模拟烟雾效果
-        smoke = scene.add_entity(
-            material = gs.materials.PBD.Liquid(
-                rho = float(material_config['rho']),  # 密度
-                density_relaxation = float(material_config['density_relaxation']),  # 密度松弛参数
-                viscosity_relaxation = float(material_config['viscosity_relaxation']),  # 粘度松弛参数
-            ),
-            morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, -sim_config['lift_height']), euler = (0, 0, 0)),
-            surface = gs.surfaces.Default(
-                color = (0.7, 0.7, 0.7, 0.5),  # 烟雾的颜色和透明度
-                vis_mode = 'particle',  # 使用粒子模式可视化
+        # 创建实体列表
+        entities = []
+        for entity_config in sim_config['entities']:
+            material_config = entity_config['material']
+            transform_config = entity_config['transform']
+            visual_config = entity_config['visual']
+            
+            # 创建实体
+            entity = scene.add_entity(
+                material = gs.materials.PBD.Liquid(
+                    rho = float(material_config['rho']),  # 密度
+                    density_relaxation = float(material_config['density_relaxation']),  # 密度松弛参数
+                    viscosity_relaxation = float(material_config['viscosity_relaxation']),  # 粘度松弛参数
+                ),
+                morph = gs.morphs.Mesh(
+                    file=scene_3d.mesh_path,  # mesh_path将在运行时设置
+                    pos = (
+                        transform_config['position'][0],
+                        transform_config['position'][1],
+                        transform_config['position'][2] - transform_config['lift_height']
+                    ),
+                    euler = tuple(transform_config['rotation'])
+                ),
+                surface = gs.surfaces.Default(
+                    color = tuple(visual_config['color']),  # 颜色和透明度
+                    vis_mode = 'particle',  # 使用粒子模式可视化
+                )
             )
-        )
+            entities.append(entity)
         
         return scene
     if config["scene_name"] == "apple":

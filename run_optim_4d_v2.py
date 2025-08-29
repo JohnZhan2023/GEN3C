@@ -40,7 +40,7 @@ warnings.filterwarnings("ignore")
 
 # background_color=[209/255.0, 173/255.0, 124/255.0]
 background_color = [0, 0, 0]
-OPTIMIZE_BG_DYNAMICS = True
+OPTIMIZE_BG_DYNAMICS = False
 
 
 def overlay_mask_on_image(render_image, mask_tensor, alpha=0.3, save_path=None):
@@ -166,12 +166,12 @@ def run(args):
         masks_dicts.append(masks_dict)
     # save the first mask of each masks_dicts
     for i, masks_dict in enumerate(masks_dicts):
-        mask = masks_dict[0]
+        mask = masks_dict[48]
         mask = mask.astype(np.uint8)
         mask = Image.fromarray(mask)
         mask.save(f"tmp/mask_{i}.png")
     
-    gaussians = GaussianModel(sh_degree=0, sub_gaussian = args.sub_gaussian, init_scale = args.init_scale)
+    gaussians = GaussianModel(sh_degree=0, sub_gaussian = args.sub_gaussian, init_scale = args.init_scale, dt=args.dt)
     gaussians.load_from_work_dir(work_dir)
 
     T = 49  # 总帧数
@@ -222,13 +222,14 @@ def run(args):
         gaussians.training_bg_setup(T)
         camera_indices = [3]  # 只优化第一个相机
         for iter_idx in tqdm(range(args.num_inference_steps_bg)):
-            if iter_idx % 100 == 0:
-                render_bg_dynamics(scene_3d, gaussians, render_dir, iter_idx)
+
             for i, cam_id in enumerate(args.camera_list):
                 if i not in camera_indices:
                     continue
                 frames_this_traj = frames_all[i]
                 for tid in range(T):
+                    if tid != 48:
+                        continue
                     cam = scene_3d.get_camera_by_id(i)
                     bg_means = gaussians.get_xyz_bg()
                     bg_quats = gaussians.get_rotation_bg()
@@ -236,17 +237,6 @@ def run(args):
                     bg_opacities = gaussians.get_opacity_bg()
                     bg_colors = gaussians.get_features_bg(tid)
 
-                    # 获取可见性mask
-                    # visible_mask = gaussians.get_visible_bg_mask(tid)
-                    
-                    # 使用mask过滤高斯点
-                    # bg_means = bg_means[visible_mask > 0]
-                    # bg_quats = bg_quats[visible_mask > 0]
-                    # bg_scales = bg_scales[visible_mask > 0]
-                    # bg_opacities = bg_opacities[visible_mask > 0]
-                    # bg_colors = bg_colors[visible_mask > 0]
-    
-                    
                     # use 2dgs rendering
                     render_image, render_alpha = render_gs(cam, bg_means, bg_quats, bg_scales, bg_opacities, bg_colors, background_color)  # [1, H, W, 3]
                     render_image = render_image[..., :3]
@@ -274,7 +264,8 @@ def run(args):
                 print(f"Densified: {densified}")
             gaussians.optimizer.step()
             gaussians.optimizer.zero_grad(set_to_none=True)
-
+            if iter_idx % 50 == 0:
+                render_bg_dynamics(scene_3d, gaussians, render_dir, iter_idx)
 
         gaussians.delete_bg_params()
         print("Background dynamics optimization finished.")
@@ -286,11 +277,8 @@ def run(args):
 
     pbar = tqdm(range(optimize_iterations))
     for iter_idx in pbar:
-        if iter_idx == 500:
-            gaussians.save_all_frames(output_dir)
-        
         # 前500个迭代只优化第一个相机视角
-        if iter_idx < 500:
+        if iter_idx < optimize_iterations//2:
             camera_indices = [3]  # 只优化第一个相机
         else:
             camera_indices = list(range(len(args.camera_list)))  # 优化所有相机
@@ -332,21 +320,6 @@ def run(args):
                     'opacities': fg_opacities,
                     'colors': fg_colors
                 }
-                
-                # 获取背景高斯数据
-                # bg_means = gaussians.get_xyz_bg().float()
-                # bg_quats = gaussians.get_rotation_bg().float()
-                # bg_scales = gaussians.get_scaling_bg().float()
-                # bg_opacities = gaussians.get_opacity_bg().float()
-                # bg_colors = gaussians.get_features_bg().float()
-                
-                # background_data = {
-                #     'means': bg_means,
-                #     'quats': bg_quats,
-                #     'scales': bg_scales,
-                #     'opacities': bg_opacities,
-                #     'colors': bg_colors
-                # }
 
                 # 使用混合渲染：前景3DGS + 背景2DGS
                 render_image, render_alpha = render_mixed_gs(cam, foreground_data, background_color = background_color)  # [1, H, W, 3]
@@ -400,6 +373,8 @@ def run(args):
                 'Sim': f'{avg_sim_loss:.4f}',
                 'Total': f'{avg_total_loss:.4f}'
             })
+
+    gaussians.save_generative_simulation()
 
 def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx):
     T = 49
@@ -597,9 +572,10 @@ if __name__ == "__main__":
         args.camera_list = config["optimization_config"]["camera_list"]
         args.sdedit_strength = config["optimization_config"]["sdedit_strength"]
         args.sub_gaussian = config["sub-gaussian"]
-        args.init_scale = config["simulator_config"]["particle_size"]
+        args.init_scale = config["simulator_config"]["entities"][0]["particle_size"]
         args.sam_prompt = config["optimization_config"]["sam_prompt"]
         args.num_inference_steps_bg = config["optimization_config"]["num_inference_steps_bg"]
+        args.dt = float(config["simulator_config"]["dt"]) * float(config["simulator_config"]["substeps"])
         print("args.camera_list", args.camera_list)
         print("args.sdedit_strength", args.sdedit_strength)
 

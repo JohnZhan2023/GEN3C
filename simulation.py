@@ -7,24 +7,45 @@ from utils.Scene_3d import Scene_3d
 import genesis as gs
 from simulation_config import config_scene_3d
 import time
+import glob
+import os
+import numpy as np
 
 def load_config(config_path):
     with open(config_path, 'r') as f:
         return yaml.safe_load(f)
 
-def main(config_path):
+def load_physical_params(phys_dir: str, frame_id: int) -> torch.Tensor:
+    """加载physical_params作为前景高斯点"""
+    params_path = os.path.join(phys_dir, f"{frame_id:04d}.npy")
+    params = np.load(params_path)
+    return torch.from_numpy(params).float()
+
+def load_custom_particles(config):
+    f"""
+    Load custom particles from a pt file
+    find the pt file starting with generative_simulation and sort
+    return a list [dict,dict,dict,...]
+    """
+    pt_files = glob.glob(os.path.join(config['work_dir'], 'generative_simulation*.pt'))
+    if len(pt_files) == 0:
+        return None
+    pt_files.sort()
+    result = [torch.load(pt_file) for pt_file in pt_files]
+    return result
+
+def main(config_path, further_sim):
     config = load_config(config_path)
     gs.init(backend=gs.cuda)
+    generative_simulation = load_custom_particles(config)
+    phys_dir = os.path.join(config['work_dir'], 'physical_params')
 
-    scene_3d = Scene_3d(work_dir=config['work_dir'], bottom_threshold=config['simulator_config']['bottom_threshold'])
+    particles_vel = load_physical_params(phys_dir, 384)[1]
+    scene_3d = Scene_3d(work_dir=config['work_dir'], bottom_threshold=config['simulator_config']['bottom_threshold'], further_sim=further_sim)
 
     vis_frequency = 8
 
     scene = config_scene_3d(config, scene_3d)
-    entities = scene.entities
-    simulation_entity_id = config['simulator_config']['simulation_entity_id']
-    entities = [entities[i] for i in simulation_entity_id]
-
     if 'camera_pos' in config['simulator_config']:
         camera_pos = config['simulator_config']['camera_pos']
     else:
@@ -37,7 +58,22 @@ def main(config_path):
         GUI    = False
     )
 
+    # 最后才构建场景
     scene.build()
+    entities = scene.entities
+    simulation_entity_id = config['simulator_config']['simulation_entity_id']
+    entities = [entities[i] for i in simulation_entity_id]
+
+    # 先加载和设置粒子数据
+    if generative_simulation is not None and further_sim:
+        print("further sim")
+        for i, generative_simulation_i in enumerate(generative_simulation):
+            entities[i].activate()  # 激活实体
+            # 设置位置和速度
+            entities[i].set_position(generative_simulation_i['xyz'])
+            # entities[i].set_velocity(generative_simulation_i['velocity'])
+            entities[i].set_velocity(particles_vel)
+ 
     cam.start_recording()
     camera_list = config['simulator_config']['camera_list']
     scene_3d.load_camera_params(camera_list)
@@ -53,11 +89,13 @@ def main(config_path):
             render_out = cam.render()
             for entity in entities:
                 scene_3d.update(i, entity)
+
     cam.stop_recording(save_to_filename = scene_3d.simulation_dir + '/object.mp4', fps = 90)
 
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', type=str, required=True, help='Path to config file')
+    parser.add_argument('--further_sim', action='store_true', help='Whether to further simulate')
     args = parser.parse_args()
-    main(args.config)
+    main(args.config, args.further_sim)

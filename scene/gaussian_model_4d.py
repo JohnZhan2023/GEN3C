@@ -25,9 +25,9 @@ from utils.general import (
     rotation2normal,
 )
 
-def load_physical_params(work_dir: str, frame_id: int) -> torch.Tensor:
+def load_physical_params(phys_dir: str, frame_id: int) -> torch.Tensor:
     """加载physical_params作为前景高斯点"""
-    params_path = os.path.join(work_dir, "physical_params", f"{frame_id:04d}.npy")
+    params_path = os.path.join(phys_dir, f"{frame_id:04d}.npy")
     params = np.load(params_path)
     return torch.from_numpy(params).float()
 
@@ -37,7 +37,7 @@ def analyze_tensor_stats(name, tensor):
 
 class GaussianModel:
     ###### ------------------ Basic Gaussian Attributes ------------------ ######
-    def __init__(self, sh_degree=3, sub_gaussian=0, init_scale=0.03, subgaussian_size_min=0.001, subgaussian_size_max=0.01):
+    def __init__(self, sh_degree=3, sub_gaussian=0, init_scale=0.03, subgaussian_size_min=0.001, subgaussian_size_max=0.01, dt=0.01):
         """
         args:
             previous_gaussian : GaussianModel; We take all of its 3DGS particles, freeze them and use them for rendering only.
@@ -53,6 +53,7 @@ class GaussianModel:
         self.init_scale = init_scale  # 添加init_scale参数
         self.subgaussian_size_min = subgaussian_size_min
         self.subgaussian_size_max = subgaussian_size_max
+        self.dt = float(dt)
 
         # background gs
         self._xyz_bg = torch.empty(0)
@@ -120,14 +121,14 @@ class GaussianModel:
         physical_params_files.sort()
         self.num_frames = len(physical_params_files)
 
-        physic_anchor_points = load_physical_params(work_dir, 0)
+        physic_anchor_points = load_physical_params(physical_params_dir, 0)[0]
 
         offset = first_frame_gs['anchor_points'] - physic_anchor_points.cuda()
 
         # 对每一帧设置anchor points和means
         for frame_id in range(self.num_frames):
             # 加载当前帧的physical params作为anchor points
-            genesis_points = load_physical_params(work_dir, frame_id*8)
+            genesis_points = load_physical_params(physical_params_dir, frame_id*8)[0]
             anchor_points = genesis_points.cuda() + offset.cuda()
             setattr(self, f"anchor_points_{frame_id:03d}", anchor_points)
             setattr(self, f"anchor_points_back_{frame_id:03d}", anchor_points.clone().detach())
@@ -150,6 +151,78 @@ class GaussianModel:
 
         return True
 
+    def load_from_work_dir_further(self, work_dir):
+        self.work_dir = work_dir
+        # load background gs
+        background_gs_dir = os.path.join(work_dir, "background/background.pt")
+        background_gs = torch.load(background_gs_dir)['splats']
+        self._xyz_bg = background_gs['means'].cuda().requires_grad_(True)
+        self._shs_bg = background_gs['sh0'].cuda().requires_grad_(True)
+        self._scaling_bg = background_gs['scales'].cuda().requires_grad_(False)
+        self._rotation_bg = background_gs['quats'].cuda().requires_grad_(False)
+        self._opacity_bg = background_gs['opacities'].cuda().unsqueeze(1).requires_grad_(False)
+        
+        # 记录原始背景高斯球的数量
+        self._original_bg_count = self._xyz_bg.shape[0]
+
+        # 初始化时间属性，设置为可学习的参数，使用float类型
+        num_bg_gaussians = self._xyz_bg.shape[0]
+        self._t0_bg = torch.nn.Parameter(torch.ones(num_bg_gaussians, dtype=torch.float32, device=self._xyz_bg.device)*24, requires_grad=True)
+        self._duration_bg = torch.nn.Parameter(torch.full((num_bg_gaussians,), 100.0, dtype=torch.float32, device=self._xyz_bg.device), requires_grad=True)
+
+        # set the foreground gs using the first frame
+        first_frame_gs = torch.load(os.path.join(work_dir, "generative_simulation.pt"))
+
+        # 逐个加载数据并进行逆激活
+        scales = torch.log(first_frame_gs['scaling'].cuda())  # exp的逆操作是log
+        rotation = F.normalize(first_frame_gs['rotation'].cuda(), dim=-1)  # 四元数保持归一化
+        xyzs = first_frame_gs['xyzs'].cuda()  # xyz不需要逆激活
+        opacities = torch.logit(first_frame_gs['opacities'].cuda().unsqueeze(1))  # sigmoid的逆操作是logit
+        shs = first_frame_gs['shs'].cuda()  # 颜色值需要保持在合理范围内
+        
+        # 设置第0帧的参数
+        setattr(self, f"t_xyz_{0:03d}", xyzs)
+        setattr(self, f"t_rotation_{0:03d}", rotation)
+        setattr(self, f"opacity_{0:03d}", opacities)
+        setattr(self, f"scaling_{0:03d}", scales)
+        setattr(self, f"sh0_{0:03d}", shs)  # 限制颜色值范围
+
+        # 加载所有帧的physical params作为anchor points
+        physical_params_dir = os.path.join(work_dir, "physical_params_further_sim")
+        physical_params_files = [f for f in os.listdir(physical_params_dir) if f.endswith('.npy')]
+        physical_params_files.sort()
+        self.num_frames = len(physical_params_files)
+
+        physic_anchor_points = load_physical_params(physical_params_dir, 0)[0]
+        offset = xyzs - physic_anchor_points.cuda()
+
+        # 对每一帧设置anchor points和means
+        for frame_id in range(self.num_frames):
+            # 加载当前帧的physical params作为anchor points
+            genesis_points = load_physical_params(physical_params_dir, frame_id*8)[0]
+            anchor_points = genesis_points.cuda() + offset
+            setattr(self, f"anchor_points_{frame_id:03d}", anchor_points)
+            setattr(self, f"anchor_points_back_{frame_id:03d}", anchor_points.clone().detach())
+            
+            # 所有帧的means都初始化为first_frame_gs中的值
+            setattr(self, f"t_xyz_{frame_id:03d}", xyzs.clone())
+            
+            # 设置其他参数
+            if frame_id > 0:  # 第0帧已经设置过了
+                setattr(self, f"opacity_{frame_id:03d}", opacities.clone())
+                setattr(self, f"scaling_{frame_id:03d}", scales.clone())
+                setattr(self, f"sh0_{frame_id:03d}", shs.clone())
+                setattr(self, f"t_rotation_{frame_id:03d}", rotation.clone())
+
+        # 清理不需要的数据
+        del scales, rotation, xyzs, opacities, shs, offset
+        del first_frame_gs
+        torch.cuda.empty_cache()
+
+            # 设置背景 - 移除这部分，因为我们现在共用一个颜色参数
+            # setattr(self, f"t_shs_bg_{frame_id:03d}", background_gs['sh0'].cuda())
+
+        return True
     
     def save_all_frames(self, work_dir):
         """
@@ -595,5 +668,47 @@ class GaussianModel:
         return spatial_opacity * temporal_opacity
     
     def get_features_bg(self, t=0):
-        """获取背景高斯点的特征（现在所有帧共用同一个特征）"""
+        """获取背景高斯点的特征（现在所有帧共用同一个特征）
+        对于新添加的点，返回红色的球谐系数
+        """
+        if hasattr(self, '_new_xyz_bg'):
+            # 分割原始点和新点的特征
+            original_features = self._shs_bg[:self._original_bg_count].float()
+            # 为新点创建红色的特征
+            new_features = torch.zeros_like(self._shs_bg[self._original_bg_count:]).float()
+            
+            # 设置为红色 [N, 1, 3]
+            new_features[:, :, 0] = 5.0  # R通道设置为较大的值
+            new_features[:, :, 1] = 0.0  # G通道
+            new_features[:, :, 2] = 0.0  # B通道
+
+            
+            return torch.cat([original_features, new_features], dim=0)
         return self._shs_bg.float()
+
+    def save_generative_simulation(self):
+        """
+        save the xyz and calculate the velocity
+        """
+        T = self.num_frames
+        xyz = self.get_xyz(T-1)
+        velocity = self.get_velocity()
+        torch.save({'xyz': xyz, 
+                    'velocity': velocity,
+                    'xyzs': self.get_xyz(T-1),
+                    'opacities': self.get_opacity(T-1),
+                    'scaling': self.get_scaling(T-1),
+                    'rotation': self.get_rotation(T-1),
+                    'shs': self.get_features(T-1),
+                    },
+                    os.path.join(self.work_dir, "generative_simulation.pt"))
+
+    def get_velocity(self):
+        """
+        calculate the velocity of the gaussian points
+        """
+        T = self.num_frames
+        xyz = self.get_xyz(T-1)
+        prev_xyz = self.get_xyz(T-2)
+        velocity = (xyz - prev_xyz) / self.dt
+        return velocity
