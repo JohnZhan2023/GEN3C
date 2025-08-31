@@ -241,7 +241,7 @@ def create_splats_with_optimizers(
 ) -> Tuple[torch.nn.ParameterDict, Dict[str, torch.optim.Optimizer]]:
     if physical_params is not None:
         # 保存anchor points用于后续渲染
-        anchor_points = physical_params[:, :3] + torch.tensor([0, 0, bottom_threshold])  # [N, 3]
+        anchor_points = physical_params[0, :, :3] + torch.tensor([0, 0, bottom_threshold])  # [N, 3]
         # 初始化N*10个offset points
         N = len(anchor_points)
         if sub_gaussian > 0:
@@ -1211,7 +1211,7 @@ def update_config_from_yaml(cfg: Config, yaml_config: Dict) -> Config:
     cfg.result_dir = yaml_config["work_dir"]+"/3d"
     cfg.bottom_threshold = yaml_config["simulator_config"]["lift_height"]
     cfg.sub_gaussian = yaml_config["sub-gaussian"]
-    cfg.init_scale = yaml_config["simulator_config"]["particle_size"]
+    cfg.init_scale = yaml_config["simulator_config"]["entities"][0]["particle_size"]
     return cfg
 
 if __name__ == "__main__":

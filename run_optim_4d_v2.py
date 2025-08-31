@@ -172,7 +172,7 @@ def run(args):
         mask.save(f"tmp/mask_{i}.png")
     
     gaussians = GaussianModel(sh_degree=0, sub_gaussian = args.sub_gaussian, init_scale = args.init_scale, dt=args.dt)
-    gaussians.load_from_work_dir(work_dir)
+
 
     T = 49  # 总帧数
     frames_all = []
@@ -205,7 +205,12 @@ def run(args):
     output_dir = args.output_dir
     gaussians_dir = os.path.join(output_dir, "gaussians")  # 高斯数据保存目录
     images_dir = os.path.join(output_dir, "images")  # 添加图像保存目录
-    render_dir = os.path.join(output_dir, "optimization_render")
+    if OPTIMIZE_BG_DYNAMICS:
+        render_dir = os.path.join(output_dir, "optimization_render_bg")
+    elif args.further_sim:
+        render_dir = os.path.join(output_dir, "optimization_render_further_sim")
+    else:
+        render_dir = os.path.join(output_dir, "optimization_render")
     os.makedirs(output_dir, exist_ok=True)
     os.makedirs(gaussians_dir, exist_ok=True)
     os.makedirs(images_dir, exist_ok=True)  # 创建图像保存目录
@@ -219,13 +224,12 @@ def run(args):
     #=========================== 优化背景高斯点 ===========================
     if OPTIMIZE_BG_DYNAMICS:
         print("Optimizing background dynamics...")
+        # gaussians.training_bg_setup(T)
+        gaussians.load_normal_background(work_dir, T)
         gaussians.training_bg_setup(T)
-        camera_indices = [3]  # 只优化第一个相机
         for iter_idx in tqdm(range(args.num_inference_steps_bg)):
 
             for i, cam_id in enumerate(args.camera_list):
-                if i not in camera_indices:
-                    continue
                 frames_this_traj = frames_all[i]
                 for tid in range(T):
                     if tid != 48:
@@ -256,6 +260,8 @@ def run(args):
                     
                     # 收集梯度信息
                     gaussians.accumulate_bg_gradients()
+                if iter_idx % 50 == 0:
+                    render_bg_dynamics(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
 
 
             # 检查是否需要进行致密化
@@ -264,13 +270,28 @@ def run(args):
                 print(f"Densified: {densified}")
             gaussians.optimizer.step()
             gaussians.optimizer.zero_grad(set_to_none=True)
-            if iter_idx % 50 == 0:
-                render_bg_dynamics(scene_3d, gaussians, render_dir, iter_idx)
 
-        gaussians.delete_bg_params()
+
+        gaussians.save_optimized_background()
         print("Background dynamics optimization finished.")
+        exit()
 
     #=========================== 优化背景高斯点 ===========================
+
+    if args.further_sim:
+        gaussians.load_from_work_dir_further(work_dir)
+        output_dir = args.work_dir
+
+        render_dir = os.path.join(output_dir, "optimization_render_further_sim")
+        os.makedirs(output_dir, exist_ok=True)
+
+    else:
+        gaussians.load_from_work_dir(work_dir)
+        # 设置输出目录
+        output_dir = args.work_dir
+
+        render_dir = os.path.join(output_dir, "optimization_render")
+        os.makedirs(output_dir, exist_ok=True)
 
     # 创建优化器
     gaussians.training_4d_setup(T)
@@ -278,18 +299,20 @@ def run(args):
     pbar = tqdm(range(optimize_iterations))
     for iter_idx in pbar:
         # 前500个迭代只优化第一个相机视角
-        if iter_idx < optimize_iterations//2:
-            camera_indices = [3]  # 只优化第一个相机
-        else:
-            camera_indices = list(range(len(args.camera_list)))  # 优化所有相机
+        # if iter_idx < (optimize_iterations*2)//3:
+        #     camera_indices = [1]  # 只优化第一个相机
+        # else:
+        #     camera_indices = list(range(len(args.camera_list)))  # 优化所有相机  # 只优化第一个相机
+            # camera_indices = [3, 0, 6]
 
-        if iter_idx % 100 == 0 and iter_idx > 0:
+        if iter_idx % 50 == 0 and iter_idx > 0:
             for i, camera_id in enumerate(args.camera_list):
-                if i not in camera_indices:
-                    continue
                 img_dir = render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
             render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None)
-        
+        if iter_idx < (optimize_iterations*2)//3:
+            camera_indices = [1]  # 只优化第一个相机
+        else:
+            camera_indices = list(range(len(args.camera_list)))  # 优化所有相机  # 只优化第一个相机
         # 用于记录当前迭代的平均loss
         avg_l1_loss = 0
         avg_opacity_loss = 0
@@ -335,18 +358,20 @@ def run(args):
                 alpha_with_mask = render_alpha * (1-mask_tensor)
                 opacity_outside = alpha_with_mask.mean() * 10.0  # 恢复原始权重
                 # visual loss
+                # l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor==0)) * 20
+
                 l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor==0)) * 20
 
                 # physic loss: sim loss and uncompressable loss
                 xyzs = gaussians.get_xyz(tid)
                 anchor_points = gaussians.get_anchor_points(tid)
-                sim_loss = F.l1_loss(xyzs, anchor_points) * 5000  # 适当降低sim_loss的权重
+                sim_loss = F.l1_loss(xyzs, anchor_points) * 10000  # 适当降低sim_loss的权重
 
                 # merge loss
                 loss = l1_loss_val + opacity_outside + sim_loss
                 
                 # 对于后500个迭代，非第一个相机的损失权重为1/3
-                if iter_idx >= 500 and i != 3:
+                if iter_idx >= (optimize_iterations*2)//3 and i != 1:
                     loss = loss * (1.0 / 3.0)
                 
                 # 累积loss值
@@ -376,9 +401,8 @@ def run(args):
 
     gaussians.save_generative_simulation()
 
-def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx):
+def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx, fix_camera=1):
     T = 49
-    fix_camera = 3  # 使用第3个相机（camera_id=121）
     img_dir = os.path.join(output_dir, f"render_bg_{iter_idx}")
     os.makedirs(img_dir, exist_ok=True)
     
@@ -423,7 +447,7 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
     T = 49
     img_dir = os.path.join(output_dir, f"render_video_{iter_idx}_{fix_camera}")
     os.makedirs(img_dir, exist_ok=True)
-    cams = scene_3d.interpolate_camera_params(inter_num=9)
+    cams = scene_3d.interpolate_camera_params(inter_num=25)
 
     for tid in range(T):
         if fix_camera is not None:
@@ -560,6 +584,7 @@ if __name__ == "__main__":
     # parser.add_argument("--optimize_iterations", type=int, default=501)
     parser.add_argument("--config", type=str, required=False,
                       help='Path to config file')
+    parser.add_argument("--further_sim", action='store_true', help='Whether to further simulate')
     args = parser.parse_args()
     if args.config is not None:
         with open(args.config, 'r') as f:
@@ -567,10 +592,15 @@ if __name__ == "__main__":
             config = yaml.safe_load(f)
         args.work_dir = config["work_dir"]
         args.video_path = config["optimization_config"]["video_with_flow"]
+        if args.further_sim:
+            args.video_path = config["optimization_config"]["video_with_flow"] + "_further_sim"
         args.output_dir = config["work_dir"]
         args.optimize_iterations = config["optimization_config"]["num_inference_steps"]
         args.camera_list = config["optimization_config"]["camera_list"]
-        args.sdedit_strength = config["optimization_config"]["sdedit_strength"]
+        if OPTIMIZE_BG_DYNAMICS:
+            args.sdedit_strength = config["optimization_config"]["bg_sdedit_strength"]
+        else:
+            args.sdedit_strength = config["optimization_config"]["sdedit_strength"]
         args.sub_gaussian = config["sub-gaussian"]
         args.init_scale = config["simulator_config"]["entities"][0]["particle_size"]
         args.sam_prompt = config["optimization_config"]["sam_prompt"]

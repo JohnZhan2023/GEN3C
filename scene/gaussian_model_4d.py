@@ -67,7 +67,7 @@ class GaussianModel:
         self._xyz_bg_grad_accum = None  # 累积的位置梯度
         self._xyz_bg_grad_n = None      # 梯度计数器
         self._last_densification_step = 0  # 上次致密化的步数
-        self._densification_interval = 50  # 致密化间隔
+        self._densification_interval = 500  # 致密化间隔
         self._grad_threshold = 0.005     # 梯度阈值
         self._max_bg_gaussians = 500000  # 最大背景高斯数量
 
@@ -81,14 +81,19 @@ class GaussianModel:
 
     ###### ------------------ I/O ------------------ ######
 
-    def load_from_work_dir(self, work_dir):
+    def load_normal_background(self, work_dir, T):
+        """加载普通的背景高斯（用于优化）
+        
+        Args:
+            work_dir: 工作目录
+        """
+        self.num_frames = T
         self.work_dir = work_dir
-        # load background gs
         background_gs_dir = os.path.join(work_dir, "background/background.pt")
         background_gs = torch.load(background_gs_dir)['splats']
         self._xyz_bg = background_gs['means'].cuda().requires_grad_(True)
         self._shs_bg = background_gs['sh0'].cuda().requires_grad_(True)
-        self._scaling_bg = background_gs['scales'].cuda().requires_grad_(False)
+        self._scaling_bg = background_gs['scales'].cuda().requires_grad_(True)
         self._rotation_bg = background_gs['quats'].cuda().requires_grad_(False)
         self._opacity_bg = background_gs['opacities'].cuda().unsqueeze(1).requires_grad_(False)
         
@@ -99,6 +104,31 @@ class GaussianModel:
         num_bg_gaussians = self._xyz_bg.shape[0]
         self._t0_bg = torch.nn.Parameter(torch.ones(num_bg_gaussians, dtype=torch.float32, device=self._xyz_bg.device)*24, requires_grad=True)
         self._duration_bg = torch.nn.Parameter(torch.full((num_bg_gaussians,), 100.0, dtype=torch.float32, device=self._xyz_bg.device), requires_grad=True)
+
+    def load_optimized_background(self, work_dir):
+        """加载优化后的背景高斯
+        
+        Args:
+            work_dir: 工作目录
+        """
+        background_gs_dir = os.path.join(work_dir, "optimized_background/background.pt")
+            
+        background_gs = torch.load(background_gs_dir)['splats']
+        self._xyz_bg = background_gs['means'].cuda().requires_grad_(False)
+        self._shs_bg = background_gs['sh0'].cuda().requires_grad_(False)
+        self._scaling_bg = background_gs['scales'].cuda().requires_grad_(False)
+        self._rotation_bg = background_gs['quats'].cuda().requires_grad_(False)
+        self._opacity_bg = background_gs['opacities'].cuda().requires_grad_(False)
+        self._t0_bg = background_gs['t0'].cuda().requires_grad_(False)
+        self._duration_bg = background_gs['duration'].cuda().requires_grad_(False)
+        
+        # 记录原始背景高斯球的数量
+        self._original_bg_count = self._xyz_bg.shape[0]
+
+    def load_from_work_dir(self, work_dir):
+        self.work_dir = work_dir
+        # 加载优化后的背景高斯
+        self.load_optimized_background(work_dir)
 
         # set the foreground gs using the first frame
         gs_dir = os.path.join(work_dir, "3d", "ckpts")
@@ -153,22 +183,8 @@ class GaussianModel:
 
     def load_from_work_dir_further(self, work_dir):
         self.work_dir = work_dir
-        # load background gs
-        background_gs_dir = os.path.join(work_dir, "background/background.pt")
-        background_gs = torch.load(background_gs_dir)['splats']
-        self._xyz_bg = background_gs['means'].cuda().requires_grad_(True)
-        self._shs_bg = background_gs['sh0'].cuda().requires_grad_(True)
-        self._scaling_bg = background_gs['scales'].cuda().requires_grad_(False)
-        self._rotation_bg = background_gs['quats'].cuda().requires_grad_(False)
-        self._opacity_bg = background_gs['opacities'].cuda().unsqueeze(1).requires_grad_(False)
-        
-        # 记录原始背景高斯球的数量
-        self._original_bg_count = self._xyz_bg.shape[0]
-
-        # 初始化时间属性，设置为可学习的参数，使用float类型
-        num_bg_gaussians = self._xyz_bg.shape[0]
-        self._t0_bg = torch.nn.Parameter(torch.ones(num_bg_gaussians, dtype=torch.float32, device=self._xyz_bg.device)*24, requires_grad=True)
-        self._duration_bg = torch.nn.Parameter(torch.full((num_bg_gaussians,), 100.0, dtype=torch.float32, device=self._xyz_bg.device), requires_grad=True)
+        # 加载优化后的背景高斯
+        self.load_optimized_background(work_dir)
 
         # set the foreground gs using the first frame
         first_frame_gs = torch.load(os.path.join(work_dir, "generative_simulation.pt"))
@@ -181,11 +197,11 @@ class GaussianModel:
         shs = first_frame_gs['shs'].cuda()  # 颜色值需要保持在合理范围内
         
         # 设置第0帧的参数
-        setattr(self, f"t_xyz_{0:03d}", xyzs)
-        setattr(self, f"t_rotation_{0:03d}", rotation)
-        setattr(self, f"opacity_{0:03d}", opacities)
-        setattr(self, f"scaling_{0:03d}", scales)
-        setattr(self, f"sh0_{0:03d}", shs)  # 限制颜色值范围
+        setattr(self, f"t_xyz_{0:03d}", torch.nn.Parameter(xyzs))
+        setattr(self, f"t_rotation_{0:03d}", torch.nn.Parameter(rotation))
+        setattr(self, f"opacity_{0:03d}", torch.nn.Parameter(opacities))
+        setattr(self, f"scaling_{0:03d}", torch.nn.Parameter(scales))
+        setattr(self, f"sh0_{0:03d}", torch.nn.Parameter(shs))  # 限制颜色值范围
 
         # 加载所有帧的physical params作为anchor points
         physical_params_dir = os.path.join(work_dir, "physical_params_further_sim")
@@ -201,18 +217,18 @@ class GaussianModel:
             # 加载当前帧的physical params作为anchor points
             genesis_points = load_physical_params(physical_params_dir, frame_id*8)[0]
             anchor_points = genesis_points.cuda() + offset
-            setattr(self, f"anchor_points_{frame_id:03d}", anchor_points)
+            setattr(self, f"anchor_points_{frame_id:03d}", torch.nn.Parameter(anchor_points))
             setattr(self, f"anchor_points_back_{frame_id:03d}", anchor_points.clone().detach())
             
             # 所有帧的means都初始化为first_frame_gs中的值
-            setattr(self, f"t_xyz_{frame_id:03d}", xyzs.clone())
+            setattr(self, f"t_xyz_{frame_id:03d}", torch.nn.Parameter(xyzs.clone()))
             
             # 设置其他参数
             if frame_id > 0:  # 第0帧已经设置过了
-                setattr(self, f"opacity_{frame_id:03d}", opacities.clone())
-                setattr(self, f"scaling_{frame_id:03d}", scales.clone())
-                setattr(self, f"sh0_{frame_id:03d}", shs.clone())
-                setattr(self, f"t_rotation_{frame_id:03d}", rotation.clone())
+                setattr(self, f"opacity_{frame_id:03d}", torch.nn.Parameter(opacities.clone()))
+                setattr(self, f"scaling_{frame_id:03d}", torch.nn.Parameter(scales.clone()))
+                setattr(self, f"sh0_{frame_id:03d}", torch.nn.Parameter(shs.clone()))
+                setattr(self, f"t_rotation_{frame_id:03d}", torch.nn.Parameter(rotation.clone()))
 
         # 清理不需要的数据
         del scales, rotation, xyzs, opacities, shs, offset
@@ -494,32 +510,15 @@ class GaussianModel:
             self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
         else:
             # 如果没有新的高斯球，就创建一个虚拟参数，避免优化器报错
-            dummy_param = nn.Parameter(torch.zeros(1, device=self._xyz_bg.device), requires_grad=False)
-            self.optimizer = torch.optim.Adam([{"params": dummy_param, "lr": 0}], lr=0.008, eps=1e-15, betas=(0.0, 0.99))
+            # dummy_param = nn.Parameter(torch.zeros(1, device=self._xyz_bg.device), requires_grad=False)
+            optimize_params.extend([
+                {"params": self._scaling_bg, "lr": 0.10, "name": "scaling_bg"},
+            ])
+            self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
         
         return True
 
-    def delete_bg_params(self):
-        """删除背景高斯点参数"""
-        self._xyz_bg.requires_grad_(False)
-        self._shs_bg.requires_grad_(False)
-        self._scaling_bg.requires_grad_(False)
-        self._rotation_bg.requires_grad_(False)
-        self._opacity_bg.requires_grad_(False)
-        del self.optimizer
 
-        # save all bg params as pt file 
-        torch.save({'splats': 
-                {'means': self._xyz_bg, 
-                'sh0': self._shs_bg, 
-                'scales': self._scaling_bg, 
-                'quats': self._rotation_bg, 
-                'opacities': self._opacity_bg,
-                't0': self._t0_bg, 
-                'duration': self._duration_bg,
-                }
-            }, 
-            os.path.join(self.work_dir, "background/background_fix.pt"))
 
 ###### ------------------ Getters ------------------ ######
 
@@ -712,3 +711,33 @@ class GaussianModel:
         prev_xyz = self.get_xyz(T-2)
         velocity = (xyz - prev_xyz) / self.dt
         return velocity
+        
+    def save_optimized_background(self):
+        """
+        保存优化后的背景高斯到指定目录
+        保存路径为：work_dir/optimized_background/background.pt
+        """
+        # 创建保存目录
+        save_dir = os.path.join(self.work_dir, "optimized_background")
+        os.makedirs(save_dir, exist_ok=True)
+        
+        # 准备需要保存的数据
+        # 对scales和opacity进行逆激活
+        scales = self._scaling_bg.detach()  # scales在模型中使用exp激活
+        opacity = self._opacity_bg.detach()  # opacity在模型中使用sigmoid激活
+        
+        background_data = {
+            'splats': {
+                'means': self._xyz_bg.detach().cpu(),  # 位置
+                'sh0': self._shs_bg.detach().cpu(),    # 球谐系数
+                'scales': scales.cpu(),  # 缩放已经是log空间
+                'quats': self._rotation_bg.detach().cpu(),  # 旋转
+                'opacities': opacity.cpu(),  # 不透明度已经是logit空间
+                't0': self._t0_bg.detach().cpu(),  # 时间参数
+                'duration': self._duration_bg.detach().cpu()  # 持续时间
+            }
+        }
+        
+        # 保存数据
+        save_path = os.path.join(save_dir, "background.pt")
+        torch.save(background_data, save_path)

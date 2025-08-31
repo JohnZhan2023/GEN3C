@@ -1,8 +1,8 @@
 scene_name: smoke_2
 work_dir: "3d_result/smoke_2"
 data_path: "examples/imgs/smoke_2"
-prompt: "Thick white smoke rising from a manhole cover, forming a dense semi-spherical cloud that ascends upward, the smoke begins above the surface so the entire manhole cover remains fully visible, clear street storefront background, sharp details, high contrast."
-seed: 23
+prompt: "Thick white smoke rising from a manhole cover slowly, forming a dense semi-spherical cloud that ascends upward, the smoke begins above the surface so the entire manhole cover remains fully visible, static street storefront background, sharp details, high contrast."
+seed: 49
 sub-gaussian: 0
 
 
@@ -26,11 +26,12 @@ segment_config:
 
 simulator_config:
   # 全局场景配置
-  dt: 5e-4
-  substeps: 10
+  dt: 4e-4
+  substeps: 5
+  grid_density: 32
   T: 392
-  camera_list: [83, 99, 113, 121, 129, 145, 159]
-  camera_pos: [0.0, -1.0, 0.2]
+  camera_list: [83, 121, 159]
+  camera_pos: [0.0, -1.5, 0.1]
 
   simulation_entity_id: [0]
   
@@ -38,16 +39,34 @@ simulator_config:
   min_bound: [-1.000, -3.0, -1.2]
   max_bound: [1.0, 8.0, 8.0]
   bottom_threshold: -100.0
+  lift_height: 0.0
   
   # 实体配置列表
   entities:
+    # MPM配置
+    # - type: "smoke"
+    #   particle_size: 0.005
+    #   material:
+    #     type: "MPM"
+    #     rho: 5.0              # 进一步降低密度，使其更容易受到扰动
+    #     E: 1.0               # 大幅降低杨氏模量，减少粒子间的约束
+    #     nu: 0.49             # 接近0.5的泊松比，使其更容易体积膨胀
+    #     mu: 0.01             # 大幅降低粘度，减少粒子间的粘性约束
+    #   transform:
+    #     position: [0.0, 0.0, 0.0]
+    #     rotation: [0.0, 0.0, 0.0]
+    #     lift_height: 0.0
+    #   visual:
+    #     color: [0.7, 0.7, 0.7, 0.5]
+
+    # PBD配置
     - type: "smoke"
       particle_size: 0.005
       material:
         type: "PBD"
-        rho: 1.0            # 密度
-        density_relaxation: 0.01    # 密度松弛参数
-        viscosity_relaxation: 0.05   # 粘度松弛参数
+        rho: 200.0           # PBD密度参数
+        density_relaxation: 0.8  # 密度松弛参数
+        viscosity_relaxation: 0.0 # 粘度松弛参数
       transform:
         position: [0.0, 0.0, 0.0]
         rotation: [0.0, 0.0, 0.0]
@@ -56,18 +75,21 @@ simulator_config:
         color: [0.7, 0.7, 0.7, 0.5]
 
 video_config:
-  sdedit_strengths: [0.55, 0.65]
+  sdedit_strengths: [0.55, 0.60, 0.65, 0.70]
   output_folder: "3d_result/smoke_2/go_with_flow"
 
 
 
 optimization_config:
-  num_inference_steps: 501
-  num_inference_steps_bg: 248
-  sdedit_strength: [0.55, 0.55, 0.55, 0.55, 0.55, 0.55, 0.55]  # 添加一个值使长度匹配
-  camera_list: [83, 99, 113, 121, 129, 145, 159]
+  num_inference_steps: 201
+  num_inference_steps_bg: 201
+  camera_list: [83, 121, 159]
   video_with_flow: 3d_result/smoke_2/go_with_flow
-  sam_prompt: [[[426, 352]], [[426, 352]], [[426, 352]] ,[[640, 352]],[[654, 352]],[[754, 352]], [[854, 352]]]
+
+  sdedit_strength: [0.65, 0.65, 0.65]  # 添加一个值使长度匹配
+  bg_sdedit_strength: [0.60, 0.75, 0.90]  # 添加一个值使长度匹配
+  # camera_list: [83, 99, 113, 121, 129, 145, 159]
+  sam_prompt: [[[426, 352]], [[640, 352]], [[854, 352]]]
 
 
 

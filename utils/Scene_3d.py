@@ -222,13 +222,18 @@ class Scene_3d:
         # save as the pt
         torch.save({'splats': self.gs_data}, os.path.join(self.simulation_dir, f"frame_gs_{sid:04d}.pt"))
 
-    def get_camera_by_id(self, img_id):
-        return self.camera_list[img_id]
+    def get_camera_by_id(self, cam_id):
+        return self.camera_list[cam_id]
 
     def save_physical_params(self, sid, jam):
         # 获取粒子位置并确保维度正确
-        particles_xyzs = jam.solver.particles.pos.to_numpy()[None, ...]  # [1, 2, N, 3]
-        particles_vels = jam.solver.particles.vel.to_numpy()[None, ...]  # [1, 2, N, 3]
+        particles_xyzs = jam.solver.particles.pos.to_numpy()
+        particles_vels = jam.solver.particles.vel.to_numpy()
+        if len(particles_xyzs.shape) == 3:
+            particles_xyzs = particles_xyzs[0]
+            particles_vels = particles_vels[0]
+        particles_xyzs = particles_xyzs[None, ...]
+        particles_vels = particles_vels[None, ...]
         particles = np.concatenate([particles_xyzs, particles_vels], axis=0)
         np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), particles)
 

@@ -105,6 +105,73 @@ def config_scene_3d(config, scene_3d):
         
         return scene
 
+    # if config["scene_name"] == "smoke_2":
+    #     sim_config = config['simulator_config']
+        
+    #     # 从YAML加载边界并转换为元组
+    #     min_bound = tuple(float(x) for x in sim_config['min_bound'])
+    #     max_bound = tuple(float(x) for x in sim_config['max_bound'])
+        
+    #     scene = gs.Scene(
+    #         show_viewer = False,
+    #         sim_options=gs.options.SimOptions(
+    #             dt = float(sim_config['dt']),
+    #             substeps = int(sim_config['substeps']),
+    #             gravity = (0, 0, 0),
+    #         ),
+    #         vis_options = gs.options.VisOptions(
+    #             show_world_frame = True,
+    #             world_frame_size = 1.0,
+    #             show_link_frame  = False,
+    #             show_cameras     = False,
+    #             plane_reflection = True,
+    #             ambient_light    = (0.1, 0.1, 0.1),
+    #         ),
+    #         renderer=gs.renderers.Rasterizer(),
+    #         mpm_options = gs.options.MPMOptions(
+    #             lower_bound = min_bound,
+    #             upper_bound = max_bound,
+    #             grid_density = int(sim_config['grid_density']),
+    #             particle_size = float(sim_config['entities'][0]['particle_size']),
+    #             gravity = (0, 0, 5),  # 向上的重力使烟雾上升
+    #         ),
+    #     )
+        
+    #     # 创建实体列表
+    #     entities = []
+    #     for entity_config in sim_config['entities']:
+    #         material_config = entity_config['material']
+    #         transform_config = entity_config['transform']
+    #         visual_config = entity_config['visual']
+            
+    #         # 创建实体
+    #         entity = scene.add_entity(
+    #             material = gs.materials.MPM.Liquid(
+    #                 E = float(material_config['E']),
+    #                 nu = float(material_config['nu']),
+    #                 rho = float(material_config['rho']),
+    #                 viscous = True,
+    #                 mu = float(material_config['mu']),
+    #                 sampler = "pbs",
+    #             ),
+    #             morph = gs.morphs.Mesh(
+    #                 file=scene_3d.mesh_path,  # mesh_path将在运行时设置
+    #                 pos = (
+    #                     transform_config['position'][0],
+    #                     transform_config['position'][1],
+    #                     transform_config['position'][2] - transform_config['lift_height']
+    #                 ),
+    #                 euler = tuple(transform_config['rotation'])
+    #             ),
+    #             surface = gs.surfaces.Default(
+    #                 color = tuple(visual_config['color']),  # 颜色和透明度
+    #                 vis_mode = 'particle',  # 使用粒子模式可视化
+    #             )
+    #         )
+    #         entities.append(entity)
+        
+    #     return scene
+
     if config["scene_name"] == "smoke_2":
         sim_config = config['simulator_config']
         
@@ -117,7 +184,7 @@ def config_scene_3d(config, scene_3d):
             sim_options=gs.options.SimOptions(
                 dt = float(sim_config['dt']),
                 substeps = int(sim_config['substeps']),
-                gravity = (0, 0, 0),
+                gravity = (0, 0, -9.8),  # 使用标准重力
             ),
             vis_options = gs.options.VisOptions(
                 show_world_frame = True,
@@ -131,8 +198,8 @@ def config_scene_3d(config, scene_3d):
             pbd_options=gs.options.PBDOptions(
                 lower_bound = min_bound,
                 upper_bound = max_bound,
-                gravity = (0, 0, 8.0),  # 减小向上的重力使烟雾上升更慢
-                particle_size = float(sim_config['entities'][0]['particle_size']),  # 使用第一个实体的粒子大小作为全局设置
+                particle_size = float(sim_config['entities'][0]['particle_size']),
+                gravity = (0, 0, 10),  # 向上的重力使烟雾上升
             ),
         )
         
@@ -146,9 +213,9 @@ def config_scene_3d(config, scene_3d):
             # 创建实体
             entity = scene.add_entity(
                 material = gs.materials.PBD.Liquid(
-                    rho = float(material_config['rho']),  # 密度
-                    density_relaxation = float(material_config['density_relaxation']),  # 密度松弛参数
-                    viscosity_relaxation = float(material_config['viscosity_relaxation']),  # 粘度松弛参数
+                    rho = float(material_config['rho']),
+                    density_relaxation = float(material_config.get('density_relaxation', 0.01)),
+                    viscosity_relaxation = float(material_config.get('viscosity_relaxation', 0.4)),
                 ),
                 morph = gs.morphs.Mesh(
                     file=scene_3d.mesh_path,  # mesh_path将在运行时设置

@@ -4,5 +4,5 @@ CUDA_VISIBLE_DEVICES=0 python gsplat/examples/simple_viewer_2dgs.py \
 
 
 CUDA_VISIBLE_DEVICES=0 python gsplat/examples/simple_viewer.py \
-    --ckpt 3d_result/ship/foreground/foreground.pt  \
+    --ckpt 3d_result/smoke_2/optimized_background/background.pt  \
     --port 8080
