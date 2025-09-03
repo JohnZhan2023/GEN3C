@@ -138,12 +138,6 @@ class GaussianModel:
         scales = first_frame_gs['scales'].cuda()
         rotation = first_frame_gs['quats'].cuda()
         rotation = F.normalize(rotation, dim=-1)
-        # load the visual_redundancy_mask
-        setattr(self, f"t_xyz_{0:03d}", first_frame_gs['means'].cuda())
-        setattr(self, f"t_rotation_{0:03d}", rotation)
-        setattr(self, f"opacity_{0:03d}", first_frame_gs['opacities'].cuda().unsqueeze(1))
-        setattr(self, f"scaling_{0:03d}", scales)
-        setattr(self, f"sh0_{0:03d}", first_frame_gs['sh0'].cuda())
 
         # 加载所有帧的physical params作为anchor points
         physical_params_dir = os.path.join(work_dir, "physical_params")
@@ -151,33 +145,24 @@ class GaussianModel:
         physical_params_files.sort()
         self.num_frames = len(physical_params_files)
 
-        physic_anchor_points = load_physical_params(physical_params_dir, 0)[0]
+        physic_initial_points = load_physical_params(physical_params_dir, 0)[0]
 
-        offset = first_frame_gs['anchor_points'] - physic_anchor_points.cuda()
-
-        # 对每一帧设置anchor points和means
+        means = first_frame_gs['anchor_points'].cuda().clone()
         for frame_id in range(self.num_frames):
-            # 加载当前帧的physical params作为anchor points
             genesis_points = load_physical_params(physical_params_dir, frame_id*8)[0]
-            anchor_points = genesis_points.cuda() + offset.cuda()
-            setattr(self, f"anchor_points_{frame_id:03d}", anchor_points)
-            setattr(self, f"anchor_points_back_{frame_id:03d}", anchor_points.clone().detach())
-            
-            # 所有帧的means都初始化为first_frame_gs中的值
-            means = first_frame_gs['means'].cuda().clone()
-            setattr(self, f"t_xyz_{frame_id:03d}", means)
-            
-            # 设置其他参数
+            t_xyz = means + genesis_points.cuda() - physic_initial_points.cuda()
+            setattr(self, f"t_xyz_{frame_id:03d}", t_xyz)
+            setattr(self, f"anchor_points_{frame_id:03d}", t_xyz.clone().detach())
+
             if frame_id == 0:
-                setattr(self, f"opacity_{frame_id:03d}", first_frame_gs['opacities'].cuda().unsqueeze(1))
                 setattr(self, f"scaling_{frame_id:03d}", scales)
                 setattr(self, f"sh0_{frame_id:03d}", first_frame_gs['sh0'].cuda())
-            
-            # 旋转参数每一帧都需要
-            setattr(self, f"t_rotation_{frame_id:03d}", rotation.clone())
+                setattr(self, f"t_rotation_{frame_id:03d}", rotation)
+                num_gaussians = first_frame_gs['opacities'].shape[0]
+                setattr(self, f"opacity_{frame_id:03d}", first_frame_gs['opacities'].clone().cuda().unsqueeze(1))
+                setattr(self, f"t0_{frame_id:03d}", torch.nn.Parameter(torch.ones(num_gaussians, dtype=torch.float32, device=scales.device)*24, requires_grad=True))
+                setattr(self, f"duration_{frame_id:03d}", torch.nn.Parameter(torch.full((num_gaussians,), 49.0, dtype=torch.float32, device=scales.device), requires_grad=True))
 
-            # 设置背景 - 移除这部分，因为我们现在共用一个颜色参数
-            # setattr(self, f"t_shs_bg_{frame_id:03d}", background_gs['sh0'].cuda())
 
         return True
 
@@ -187,74 +172,40 @@ class GaussianModel:
         self.load_optimized_background(work_dir)
 
         # set the foreground gs using the first frame
+        print("load generative simulation from ", os.path.join(work_dir, "generative_simulation.pt"))
         first_frame_gs = torch.load(os.path.join(work_dir, "generative_simulation.pt"))
 
-        # 逐个加载数据并进行逆激活
-        scales = torch.log(first_frame_gs['scaling'].cuda())  # exp的逆操作是log
-        rotation = F.normalize(first_frame_gs['rotation'].cuda(), dim=-1)  # 四元数保持归一化
-        xyzs = first_frame_gs['xyzs'].cuda()  # xyz不需要逆激活
-        opacities = torch.logit(first_frame_gs['opacities'].cuda().unsqueeze(1))  # sigmoid的逆操作是logit
-        shs = first_frame_gs['shs'].cuda()  # 颜色值需要保持在合理范围内
-        
-        # 设置第0帧的参数
-        setattr(self, f"t_xyz_{0:03d}", torch.nn.Parameter(xyzs))
-        setattr(self, f"t_rotation_{0:03d}", torch.nn.Parameter(rotation))
-        setattr(self, f"opacity_{0:03d}", torch.nn.Parameter(opacities))
-        setattr(self, f"scaling_{0:03d}", torch.nn.Parameter(scales))
-        setattr(self, f"sh0_{0:03d}", torch.nn.Parameter(shs))  # 限制颜色值范围
 
+        scales = first_frame_gs['scaling'].cuda() 
+        rotation = F.normalize(first_frame_gs['rotation'].cuda(), dim=-1) 
+        xyzs = first_frame_gs['xyz'].cuda() 
+        opacities = first_frame_gs['opacities'].cuda()
+        shs = first_frame_gs['shs'].cuda() 
+    
         # 加载所有帧的physical params作为anchor points
         physical_params_dir = os.path.join(work_dir, "physical_params_further_sim")
         physical_params_files = [f for f in os.listdir(physical_params_dir) if f.endswith('.npy')]
         physical_params_files.sort()
         self.num_frames = len(physical_params_files)
 
-        physic_anchor_points = load_physical_params(physical_params_dir, 0)[0]
-        offset = xyzs - physic_anchor_points.cuda()
+        physic_initial_points = load_physical_params(physical_params_dir, 0)[0]
 
         # 对每一帧设置anchor points和means
         for frame_id in range(self.num_frames):
-            # 加载当前帧的physical params作为anchor points
             genesis_points = load_physical_params(physical_params_dir, frame_id*8)[0]
-            anchor_points = genesis_points.cuda() + offset
-            setattr(self, f"anchor_points_{frame_id:03d}", torch.nn.Parameter(anchor_points))
-            setattr(self, f"anchor_points_back_{frame_id:03d}", anchor_points.clone().detach())
-            
-            # 所有帧的means都初始化为first_frame_gs中的值
-            setattr(self, f"t_xyz_{frame_id:03d}", torch.nn.Parameter(xyzs.clone()))
-            
-            # 设置其他参数
-            if frame_id > 0:  # 第0帧已经设置过了
-                setattr(self, f"opacity_{frame_id:03d}", torch.nn.Parameter(opacities.clone()))
-                setattr(self, f"scaling_{frame_id:03d}", torch.nn.Parameter(scales.clone()))
-                setattr(self, f"sh0_{frame_id:03d}", torch.nn.Parameter(shs.clone()))
-                setattr(self, f"t_rotation_{frame_id:03d}", torch.nn.Parameter(rotation.clone()))
-
-        # 清理不需要的数据
-        del scales, rotation, xyzs, opacities, shs, offset
-        del first_frame_gs
-        torch.cuda.empty_cache()
-
-            # 设置背景 - 移除这部分，因为我们现在共用一个颜色参数
-            # setattr(self, f"t_shs_bg_{frame_id:03d}", background_gs['sh0'].cuda())
+            t_xyz = xyzs + genesis_points.cuda() - physic_initial_points.cuda()
+            setattr(self, f"t_xyz_{frame_id:03d}", t_xyz)
+            setattr(self, f"anchor_points_{frame_id:03d}", t_xyz.clone().detach())
+            if frame_id == 0:
+                num_gaussians = xyzs.shape[0]
+                setattr(self, f"opacity_{frame_id:03d}", opacities)
+                setattr(self, f"t_rotation_{frame_id:03d}", rotation)
+                setattr(self, f"sh0_{frame_id:03d}", shs)
+                setattr(self, f"scaling_{frame_id:03d}", scales)
+                setattr(self, f"t0_{frame_id:03d}", torch.nn.Parameter(torch.ones(num_gaussians, dtype=torch.float32, device=scales.device)*24, requires_grad=True))
+                setattr(self, f"duration_{frame_id:03d}", torch.nn.Parameter(torch.full((num_gaussians,), 49.0, dtype=torch.float32, device=scales.device), requires_grad=True))
 
         return True
-    
-    def save_all_frames(self, work_dir):
-        """
-        保存所有帧的高斯数据。
-        """
-        simulation_dir = os.path.join(work_dir, "gaussians")
-        os.makedirs(simulation_dir, exist_ok=True)
-        for t in range(self.num_frames):
-            xyz = getattr(self, f"t_xyz_{t:03d}")
-            sh0 = getattr(self, f"sh0_{0:03d}")
-            scaling = getattr(self, f"scaling_{0:03d}")
-            rotation = getattr(self, f"t_rotation_{t:03d}")
-            opacity = getattr(self, f"opacity_{0:03d}")
-
-            torch.save({'splats': {'means': xyz, 'sh0': sh0, 'scales': scaling, 'quats': rotation, 'opacities': opacity}}, os.path.join(simulation_dir, f"frame_gs_{t:03d}.pt"))
-
 
 ###### ------------------ Training ------------------ ######
 
@@ -278,61 +229,49 @@ class GaussianModel:
         # 根据physical_bone_mask设置前景高斯点的优化策略
         for t_idx in range(frames_num):
             xyz = getattr(self, f"t_xyz_{t_idx:03d}")
-            rotation = getattr(self, f"t_rotation_{t_idx:03d}")
-            anchor_points = getattr(self, f"anchor_points_{t_idx:03d}")
-            
-            # 对于physical_bone_mask为1的点，不能优化xyz，其他参数可以优化
-            # 对于physical_bone_mask为0的点，所有参数都可以优化
+            optimize_params.append({
+                "params": xyz,
+                "lr": 1e-4,
+                "name": f"xyz_{t_idx:03d}",
+            })
+            xyz.requires_grad_(True)
+
             if t_idx == 0:  # 只在第一帧设置其他参数
-                opacity = getattr(self, f"opacity_{t_idx:03d}")
                 sh0 = getattr(self, f"sh0_{t_idx:03d}")
-                
-                # 不透明度参数 - 所有点都可以优化
-                optimize_params.append({
-                    "params": opacity,
-                    "lr": 5e-2,
-                    "name": f"opacity_{t_idx:03d}",
-                })
-                opacity.requires_grad_(True)
                 
                 # 球谐系数参数 - 所有点都可以优化
                 optimize_params.append({
                     "params": sh0,
-                    "lr": 2.5e-3,
+                    "lr": 2e-3,
                     "name": f"sh0_{t_idx:03d}",
                 })
-
                 sh0.requires_grad_(True)
 
-                # scales = getattr(self, f"scaling_{t_idx:03d}")
-                # scales.requires_grad_(True)
-                # optimize_params.append({
-                #     "params": scales,
-                #     "lr": 1e-3,
-                #     "name": f"scales_{t_idx:03d}",
-                # })
-            
-            # 旋转参数 - 所有点都可以优化
-            optimize_params.append({
-                "params": rotation,
-                "lr": 1e-3,
-                "name": f"rotation_{t_idx:03d}",
-            })
-            rotation.requires_grad_(True)
-            
+                opacity = getattr(self, f"opacity_{t_idx:03d}")
+                t0 = getattr(self, f"t0_{t_idx:03d}")
+                duration = getattr(self, f"duration_{t_idx:03d}")
+                
+                optimize_params.extend([
+                    {
+                        "params": opacity,
+                        "lr": 3e-2,
+                        "name": f"opacity_{t_idx:03d}",
+                    },
+                    {
+                        "params": t0,
+                        "lr": 5.0,
+                        "name": f"t0_{t_idx:03d}",
+                    },
+                    {
+                        "params": duration,
+                        "lr": 5.0,
+                        "name": f"duration_{t_idx:03d}",
+                    }
+                ])
+                opacity.requires_grad_(True)
+                t0.requires_grad_(True)
+                duration.requires_grad_(True)
 
-            # add the optimizable xyz to the optimize_params
-            # optimize_params.append({
-            #     "params": xyz,
-            #     "lr": 8e-3,
-            #     "name": f"xyz_{t_idx:03d}",
-            # })
-            optimize_params.append({
-                "params": anchor_points,
-                "lr": 1e-4,
-                "name": f"anchor_points_{t_idx:03d}",
-            })
-            anchor_points.requires_grad_(True)
 
         self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
 
@@ -524,7 +463,7 @@ class GaussianModel:
 
     def get_rotation(self, t=0):
         """获取指定帧的旋转"""
-        rotation = getattr(self, f"t_rotation_{t:03d}")
+        rotation = getattr(self, f"t_rotation_{0:03d}")
         return rotation
     
     def get_xyz(self, t=0):
@@ -534,22 +473,14 @@ class GaussianModel:
             torch.Tensor: 前景点的实际位置，通过anchor points + tanh(offset) * init_scale计算得到
         """
         xyz = getattr(self, f"t_xyz_{t:03d}")  # [N, 3]
-        anchor_points = getattr(self, f"anchor_points_{t:03d}")  # [N, 3]
-        N = anchor_points.shape[0]
-        if self.sub_gaussian > 0:
-            anchor_indices = torch.arange(N, device=anchor_points.device).repeat_interleave(self.sub_gaussian)
-            corresponding_anchors = anchor_points[anchor_indices]  # [N*10, 3]
-            # 直接激活并叠加到当前帧的anchor points上
-            actual_xyz = corresponding_anchors + torch.tanh(xyz) * self.init_scale
-        else:
-            actual_xyz = anchor_points
-        return actual_xyz
+
+        return xyz
 
     def get_anchor_points(self, t=0):
         """获取指定帧的anchor points"""
-        anchor_points = getattr(self, f"anchor_points_back_{t:03d}")
+        anchor_points = getattr(self, f"anchor_points_{t:03d}")
         return anchor_points
-    
+
     def get_features(self, t=0):
         """获取指定帧的特征（球谐系数）"""
 
@@ -558,19 +489,24 @@ class GaussianModel:
         return features
     
     def get_opacity(self, t=0):
-        """获取指定帧的不透明度
+        """获取指定帧的不透明度，包含空间和时间不透明度
         
         Args:
-            t: 时间帧
-        # """
-        # opacity_list = []
-        # for i in range(t+1):
-        #     opacity = getattr(self, f"opacity_{i:03d}")
-        #     opacity_list.append(opacity)
-        # return torch.cat(opacity_list, dim=0).squeeze(1)
-        opacity = getattr(self, f"opacity_{0:03d}")
-        opacity = torch.sigmoid(opacity)
-        return opacity.squeeze(1)
+            t: 当前时间点
+            
+        Returns:
+            torch.Tensor: 最终的不透明度，由空间不透明度和时间不透明度相乘得到
+        """
+        # 空间不透明度
+        opacity = getattr(self, f"opacity_{0:03d}")  # 使用第0帧的opacity
+        spatial_opacity = torch.sigmoid(opacity).squeeze(1)
+        
+        # 时间不透明度：σ(t) = exp(-0.5 * ((t - μt) / s)^2)
+        t0 = getattr(self, f"t0_{0:03d}")  # 使用第0帧的t0
+        duration = getattr(self, f"duration_{0:03d}")  # 使用第0帧的duration
+        t_current = torch.tensor(t, dtype=torch.float32, device=opacity.device)
+        temporal_opacity = torch.exp(-0.5 * ((t_current - t0) / duration) ** 2)
+        return spatial_opacity * temporal_opacity
     
     def get_scaling(self, t=0):
         """获取指定帧的缩放
@@ -578,11 +514,6 @@ class GaussianModel:
         Args:
             t: 时间帧
         """
-        # scaling_list = []
-        # for i in range(t+1):
-        #     scaling = getattr(self, f"scaling_{i:03d}")
-        #     scaling_list.append(scaling)
-        # return torch.cat(scaling_list, dim=0)
         scaling = getattr(self, f"scaling_{0:03d}")
         scaling = torch.exp(scaling)
         if scaling.shape[1] == 1:
@@ -690,17 +621,28 @@ class GaussianModel:
         save the xyz and calculate the velocity
         """
         T = self.num_frames
-        xyz = self.get_xyz(T-1)
+        xyz = getattr(self, f"t_xyz_{T-1:03d}").clone().detach()
+        anchor_points = getattr(self, f"anchor_points_{T-1:03d}").clone().detach()
         velocity = self.get_velocity()
+        # 获取原始的opacity参数（未经过sigmoid激活）
+        raw_opacity = getattr(self, f"opacity_{0:03d}").clone().detach()
+        raw_scaling = getattr(self, f"scaling_{0:03d}").clone().detach()
+        raw_rotation = getattr(self, f"t_rotation_{0:03d}").clone().detach()
+        raw_shs = getattr(self, f"sh0_{0:03d}").clone().detach()
+        t0 = getattr(self, f"t0_{0:03d}")
+        duration = getattr(self, f"duration_{0:03d}")
+        
         torch.save({'xyz': xyz, 
                     'velocity': velocity,
-                    'xyzs': self.get_xyz(T-1),
-                    'opacities': self.get_opacity(T-1),
-                    'scaling': self.get_scaling(T-1),
-                    'rotation': self.get_rotation(T-1),
-                    'shs': self.get_features(T-1),
+                    'opacities': raw_opacity,  # 保存未激活的opacity
+                    't0': t0,  # 保存时间参数
+                    'duration': duration,  # 保存持续时间参数
+                    'scaling': raw_scaling,
+                    'rotation': raw_rotation,
+                    'shs': raw_shs,
                     },
                     os.path.join(self.work_dir, "generative_simulation.pt"))
+        print("save generative simulation to ", os.path.join(self.work_dir, "generative_simulation.pt"))
 
     def get_velocity(self):
         """

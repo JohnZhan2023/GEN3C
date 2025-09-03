@@ -49,6 +49,7 @@ class Scene_3d:
         self.render_dir = os.path.join(work_dir, "render_output")
         self.scene_info_path = os.path.join(work_dir, "scene_info.json")  # 添加场景信息路径
         self.mesh_path = os.path.join(self.mesh_dir, "mesh_postprocessed.obj")
+        
         if not further_sim:
             self.physical_params_dir = os.path.join(work_dir, "physical_params")
         else:

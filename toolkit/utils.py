@@ -1,5 +1,32 @@
 import os
 import cv2
+import numpy as np
+from scipy.ndimage import distance_transform_edt
+
+def create_gradient_mask(mask, max_distance=50, alpha=1.0):
+    """
+    创建一个基于距离的渐变mask
+    
+    Args:
+        mask (np.ndarray): 原始二值mask，形状为[H, W]，值为0或1/255
+        max_distance (int): 最大距离阈值，超过此距离的权重将保持不变
+        alpha (float): 控制渐变的陡峭程度的参数
+    
+    Returns:
+        np.ndarray: 渐变mask，形状为[H, W]，值范围[0,1]
+    """
+    # 确保mask是二值的
+    binary_mask = (mask > 0).astype(np.uint8)
+    
+    # 计算到mask边界的距离
+    distance = distance_transform_edt(1 - binary_mask)
+    
+    # 将距离归一化到[0,1]范围，并应用sigmoid函数使渐变更平滑
+    distance = np.clip(distance, 0, max_distance)
+    gradient = distance / max_distance
+    gradient = 1 / (1 + np.exp(-alpha * (gradient - 0.5)))
+    
+    return gradient.astype(np.float32)
 
 def images_to_mp4(images_dir, output_mp4, fps=30, size=None):
     # 获取所有图片文件并排序

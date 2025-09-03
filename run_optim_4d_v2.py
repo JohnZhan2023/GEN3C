@@ -26,9 +26,11 @@ from utils.loss import l1_loss, ssim
 from util.utils import load_example_yaml, convert_pt3d_cam_to_3dgs_cam
 import time
 import cv2
+from scipy.ndimage import distance_transform_edt
 import warnings
 from utils.Scene_3d import Scene_3d
 from toolkit.render import render_gs, render_mixed_gs
+from toolkit.utils import create_gradient_mask
 import sys
 sys.path.append("segment_anything")
 from sam2.build_sam import build_sam2_video_predictor
@@ -206,14 +208,15 @@ def run(args):
     gaussians_dir = os.path.join(output_dir, "gaussians")  # 高斯数据保存目录
     images_dir = os.path.join(output_dir, "images")  # 添加图像保存目录
     if OPTIMIZE_BG_DYNAMICS:
-        render_dir = os.path.join(output_dir, "optimization_render_bg")
+        render_dir = os.path.join(output_dir, "optimization_render_bg", f"{args.optimize_iterations}")
     elif args.further_sim:
-        render_dir = os.path.join(output_dir, "optimization_render_further_sim")
+        render_dir = os.path.join(output_dir, "optimization_render_further_sim", f"{args.optimize_iterations}")
     else:
-        render_dir = os.path.join(output_dir, "optimization_render")
+        render_dir = os.path.join(output_dir, "optimization_render", f"{args.optimize_iterations}")
     os.makedirs(output_dir, exist_ok=True)
     os.makedirs(gaussians_dir, exist_ok=True)
     os.makedirs(images_dir, exist_ok=True)  # 创建图像保存目录
+    os.makedirs(render_dir, exist_ok=True)
 
     ###### ------------------ Load Scene ------------------ ######
     scene_3d = Scene_3d(work_dir)
@@ -282,16 +285,17 @@ def run(args):
         gaussians.load_from_work_dir_further(work_dir)
         output_dir = args.work_dir
 
-        render_dir = os.path.join(output_dir, "optimization_render_further_sim")
-        os.makedirs(output_dir, exist_ok=True)
+        render_dir = os.path.join(output_dir, "optimization_render_further_sim", f"{args.optimize_iterations}")
+        os.makedirs(render_dir, exist_ok=True)
 
     else:
         gaussians.load_from_work_dir(work_dir)
         # 设置输出目录
         output_dir = args.work_dir
 
-        render_dir = os.path.join(output_dir, "optimization_render")
-        os.makedirs(output_dir, exist_ok=True)
+        render_dir = os.path.join(output_dir, "optimization_render", f"time_opacity_with_sim_loss_3000_7views_{args.optimize_iterations}")
+        os.makedirs(render_dir, exist_ok=True)
+    print("output dir:", render_dir)
 
     # 创建优化器
     gaussians.training_4d_setup(T)
@@ -304,15 +308,17 @@ def run(args):
         # else:
         #     camera_indices = list(range(len(args.camera_list)))  # 优化所有相机  # 只优化第一个相机
             # camera_indices = [3, 0, 6]
-
+        if iter_idx < (optimize_iterations*2)//3:
+            camera_indices = [2]  # 只优化第一个相机
+        else:
+            # camera_indices = list(range(len(args.camera_list)))  # 优化所有相机  # 只优化第一个相机
+            camera_indices = [2]
         if iter_idx % 50 == 0 and iter_idx > 0:
             for i, camera_id in enumerate(args.camera_list):
+                if i not in camera_indices:
+                    continue
                 img_dir = render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
             render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None)
-        if iter_idx < (optimize_iterations*2)//3:
-            camera_indices = [1]  # 只优化第一个相机
-        else:
-            camera_indices = list(range(len(args.camera_list)))  # 优化所有相机  # 只优化第一个相机
         # 用于记录当前迭代的平均loss
         avg_l1_loss = 0
         avg_opacity_loss = 0
@@ -360,19 +366,18 @@ def run(args):
                 # visual loss
                 # l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor==0)) * 20
 
-                l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor==0)) * 20
+                l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor==0)) * 10
 
                 # physic loss: sim loss and uncompressable loss
                 xyzs = gaussians.get_xyz(tid)
                 anchor_points = gaussians.get_anchor_points(tid)
-                sim_loss = F.l1_loss(xyzs, anchor_points) * 10000  # 适当降低sim_loss的权重
-
+                sim_loss = F.l1_loss(xyzs, anchor_points) * 3000 # 适当降低sim_loss的权重
                 # merge loss
                 loss = l1_loss_val + opacity_outside + sim_loss
                 
                 # 对于后500个迭代，非第一个相机的损失权重为1/3
-                if iter_idx >= (optimize_iterations*2)//3 and i != 1:
-                    loss = loss * (1.0 / 3.0)
+                if iter_idx >= (optimize_iterations*2)//3 and i != 2:
+                    loss = loss * (1.0 / 5.0)
                 
                 # 累积loss值
                 avg_l1_loss += l1_loss_val.item()
@@ -398,8 +403,8 @@ def run(args):
                 'Sim': f'{avg_sim_loss:.4f}',
                 'Total': f'{avg_total_loss:.4f}'
             })
-
-    gaussians.save_generative_simulation()
+    if not args.further_sim:
+        gaussians.save_generative_simulation()
 
 def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx, fix_camera=1):
     T = 49
@@ -444,16 +449,17 @@ def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx, fix_camera=1):
     return img_dir
 
 def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=None, is_bg=False, masks_dicts=None):
-    T = 49
     img_dir = os.path.join(output_dir, f"render_video_{iter_idx}_{fix_camera}")
     os.makedirs(img_dir, exist_ok=True)
-    cams = scene_3d.interpolate_camera_params(inter_num=25)
+    cams = scene_3d.interpolate_camera_params(inter_num=13)
+    T = 49
+    redundancy = (len(cams) - T)//2
 
     for tid in range(T):
         if fix_camera is not None:
             cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
         else:
-            cam = cams[tid]
+            cam = cams[tid+redundancy]
 
         if not is_bg:
             # 获取前景高斯数据
@@ -593,7 +599,7 @@ if __name__ == "__main__":
         args.work_dir = config["work_dir"]
         args.video_path = config["optimization_config"]["video_with_flow"]
         if args.further_sim:
-            args.video_path = config["optimization_config"]["video_with_flow"] + "_further_sim"
+            args.video_path = config["optimization_config"]["video_with_flow"]
         args.output_dir = config["work_dir"]
         args.optimize_iterations = config["optimization_config"]["num_inference_steps"]
         args.camera_list = config["optimization_config"]["camera_list"]

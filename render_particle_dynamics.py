@@ -136,7 +136,9 @@ def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=No
         img_dir = os.path.join(output_dir, f"render_video_all")
 
     os.makedirs(img_dir, exist_ok=True)
-    cams = scene_3d.interpolate_camera_params(inter_num=25)
+    cams = scene_3d.interpolate_camera_params(inter_num=13)
+    T = 49
+
 
     for tid in range(0, T):
         if fix_camera is not None:
