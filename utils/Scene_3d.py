@@ -36,7 +36,7 @@ class Scene_3d:
     def __init__(self, 
                  work_dir: str,
                  bottom_threshold: float = -1.0,
-                 further_sim = False
+                 round_num = 1
                  ):
         # read the gaussian
         self.work_dir = work_dir
@@ -50,10 +50,10 @@ class Scene_3d:
         self.scene_info_path = os.path.join(work_dir, "scene_info.json")  # 添加场景信息路径
         self.mesh_path = os.path.join(self.mesh_dir, "mesh_postprocessed.obj")
         
-        if not further_sim:
-            self.physical_params_dir = os.path.join(work_dir, "physical_params")
+        if round_num == 1:
+            self.physical_params_dir = os.path.join(work_dir, "physical_params", "round_1")
         else:
-            self.physical_params_dir = os.path.join(work_dir, "physical_params_further_sim")
+            self.physical_params_dir = os.path.join(work_dir, "physical_params", f"round_{round_num-1}")
         self.bottom_threshold = bottom_threshold
         # ensure the directory exists
         os.makedirs(self.mesh_dir, exist_ok=True)

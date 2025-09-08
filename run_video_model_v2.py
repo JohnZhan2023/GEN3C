@@ -158,9 +158,11 @@ def main_cut_and_drag(args):
         # get the camera_id from the input_folder
         camera_id = int(args.input_flow_path.split("/")[-1].split("_")[-2])
         image = os.path.join(args.input_folder, f"3d/images/{camera_id:06d}.jpg")
-        if args.further_sim:
+        if args.round_num > 1:
             id = args.camera_list.index(camera_id)
-            image = os.path.join(args.input_folder, f"go_with_flow/render_video_{camera_id}_flow/sdedit_{args.pre_sdedit_strengths[id]:.3f}/without_mask/output/0048.png")
+            image = os.path.join(args.input_folder, f"go_with_flow/round_{args.round_num}/render_video_{camera_id}_flow/sdedit_{args.pre_sdedit_strengths[id]:.3f}/without_mask/output/0048.png")
+            print("load image from: ",image)
+
         guidance_scale = 6
         mask_strength = -1  # 确保mask_strength为-1
 
@@ -206,7 +208,7 @@ def main():
                       help='Degradation level (default: 0.4)')
     parser.add_argument('--sdedit_strengths', type=float, nargs='+', default=[0.75, 0.8, 0.85],
                       help='SDEdit strength value(s). Can be a single float or list of floats.')
-    parser.add_argument('--further_sim', action='store_true', help='Whether to further simulate')
+    parser.add_argument('--round_num', type=int, default=1, help='Round number')
     args = parser.parse_args()
     input_flow_list = []
     input_video_list = []
@@ -222,13 +224,9 @@ def main():
         args.camera_list = camera_list
         args.prompt = config["prompt"]
         for camera_id in camera_list:
-            if args.further_sim:
-                input_flow_list.append(os.path.join(args.input_folder, 'render_output_further_sim', f'render_video_{camera_id}_flow'))
-                input_video_list.append(os.path.join(args.input_folder, 'render_output_further_sim', f'render_video_{camera_id}.mp4'))
-                output_folder = os.path.join(args.input_folder, 'go_with_flow_further_sim')
-            else:
-                input_flow_list.append(os.path.join(args.input_folder, 'render_output', f'render_video_{camera_id}_flow'))
-                input_video_list.append(os.path.join(args.input_folder, 'render_output', f'render_video_{camera_id}.mp4'))
+            input_flow_list.append(os.path.join(args.input_folder, 'render_output', f'round_{args.round_num}', f'render_video_{camera_id}_flow'))
+            input_video_list.append(os.path.join(args.input_folder, 'render_output', f'round_{args.round_num}', f'render_video_{camera_id}.mp4'))
+            output_folder = os.path.join(args.input_folder, 'go_with_flow', f'round_{args.round_num}')
     for input_flow, input_video in zip(input_flow_list, input_video_list):
         args.input_flow_path = input_flow
         args.input_video_path = input_video

@@ -34,14 +34,14 @@ def load_custom_particles(config):
     result = [torch.load(pt_file) for pt_file in pt_files]
     return result
 
-def main(config_path, further_sim):
+def main(config_path, round_num):
     config = load_config(config_path)
     gs.init(backend=gs.cuda)
     generative_simulation = load_custom_particles(config)
-    phys_dir = os.path.join(config['work_dir'], 'physical_params')
-
-    particles_vel = load_physical_params(phys_dir, 384)[1]
-    scene_3d = Scene_3d(work_dir=config['work_dir'], bottom_threshold=config['simulator_config']['bottom_threshold'], further_sim=further_sim)
+    if round_num > 1:
+        phys_dir = os.path.join(config['work_dir'], 'physical_params', f"round_{round_num-1}")
+        particles_vel = load_physical_params(phys_dir, 384)[1]
+    scene_3d = Scene_3d(work_dir=config['work_dir'], bottom_threshold=config['simulator_config']['bottom_threshold'], round_num=round_num)
 
     vis_frequency = 8
 
@@ -65,8 +65,8 @@ def main(config_path, further_sim):
     entities = [entities[i] for i in simulation_entity_id]
 
     # 先加载和设置粒子数据
-    if generative_simulation is not None and further_sim:
-        print("further sim")
+    if generative_simulation is not None and round_num > 1:
+        print(f"============ loading config from round{round_num-1} ============")
         for i, generative_simulation_i in enumerate(generative_simulation):
             entities[i].activate()  # 激活实体
             # 设置位置和速度
@@ -90,12 +90,12 @@ def main(config_path, further_sim):
             for entity in entities:
                 scene_3d.update(i, entity)
 
-    cam.stop_recording(save_to_filename = scene_3d.simulation_dir + '/object.mp4', fps = 90)
+    cam.stop_recording(save_to_filename = scene_3d.simulation_dir + f'/object_{round_num}.mp4', fps = 24)
 
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', type=str, required=True, help='Path to config file')
-    parser.add_argument('--further_sim', action='store_true', help='Whether to further simulate')
+    parser.add_argument('--round_num', default=1, type=int, help='Round number')
     args = parser.parse_args()
-    main(args.config, args.further_sim)
+    main(args.config, args.round_num)

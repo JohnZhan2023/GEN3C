@@ -1,8 +1,8 @@
 scene_name: smoke_2
 work_dir: "3d_result/smoke_2"
 data_path: "examples/imgs/smoke_2"
-prompt: "Thick white smoke rising slowly from a manhole cover, forming a dense semi-spherical cloud that ascends upward, the smoke begins above the surface so the entire manhole cover remains fully visible, smooth and continuous texture with no graininess or fragmentation, static street storefront background, sharp details, high contrast."
-seed: 23
+prompt: "Thick white smoke slowly rises from the manhole cover, forming a dense semi-spherical cloud with rolling billows, the cover remains fully visible, background stays static."
+seed: 49
 sub-gaussian: 0
 
 
@@ -64,7 +64,7 @@ simulator_config:
       particle_size: 0.005
       material:
         type: "PBD"
-        rho: 200.0           # PBD密度参数
+        rho: 800.0           # PBD密度参数
         density_relaxation: 0.8  # 密度松弛参数
         viscosity_relaxation: 0.0 # 粘度松弛参数
       transform:
@@ -81,13 +81,15 @@ video_config:
 
 
 optimization_config:
-  num_inference_steps: 101
+  num_inference_steps: 1001
   num_inference_steps_bg: 201
   # camera_list: [83, 106, 121, 135, 159]
   camera_list: [83, 106, 121, 135, 159]
   video_with_flow: 3d_result/smoke_2/go_with_flow
 
-  sdedit_strength: [0.65, 0.65, 0.70, 0.60, 0.65]  # 添加一个值使长度匹配
+
+  sdedit_strength: [0.65, 0.70, 0.64, 0.75, 0.65]  # 添加一个值使长度匹配
+  # sdedit_strength: [0.70, 0.55, 0.75, 0.65, 0.65]  # 添加一个值使长度匹配
   bg_sdedit_strength: [0.65, 0.65, 0.65, 0.65, 0.65]  # 添加一个值使长度匹配
   # camera_list: [83, 99, 113, 121, 129, 145, 159]
   sam_prompt: [[[426, 352]], [[526, 352]],[[640, 352]], [[676, 352]], [[854, 352]]]

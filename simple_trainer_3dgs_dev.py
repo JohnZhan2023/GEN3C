@@ -250,10 +250,10 @@ def create_splats_with_optimizers(
             points = torch.randn((N, 3))  # 直接存储offset，初始化为0
         # 保存anchor_points作为模型参数
         anchor_points = torch.nn.Parameter(anchor_points, requires_grad=False)  # 不需要学习
-        rgbs = torch.zeros((len(points), 3))  # 初始化为黑色，而不是使用SfM的颜色
+        rgbs = torch.full((len(points), 3), 0.6)  # 初始化为深灰色 (0.2, 0.2, 0.2)
     elif init_type == "sfm":
         points = torch.from_numpy(parser.points).float()
-        rgbs = torch.zeros((len(points), 3))  # 初始化为黑色，而不是使用SfM的颜色
+        rgbs = torch.full((len(points), 3), 0.6)  # 初始化为深灰色 (0.2, 0.2, 0.2)
     else:
         raise ValueError("Please specify a correct init_type: sfm or provide physical_params")
 

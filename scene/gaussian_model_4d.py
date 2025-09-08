@@ -24,6 +24,8 @@ from utils.general import (
     normal2rotation,
     rotation2normal,
 )
+import trimesh
+import numpy as np
 
 def load_physical_params(phys_dir: str, frame_id: int) -> torch.Tensor:
     """加载physical_params作为前景高斯点"""
@@ -37,7 +39,7 @@ def analyze_tensor_stats(name, tensor):
 
 class GaussianModel:
     ###### ------------------ Basic Gaussian Attributes ------------------ ######
-    def __init__(self, sh_degree=3, sub_gaussian=0, init_scale=0.03, subgaussian_size_min=0.001, subgaussian_size_max=0.01, dt=0.01):
+    def __init__(self, sh_degree=3, sub_gaussian=0, init_scale=0.03, subgaussian_size_min=0.001, subgaussian_size_max=0.01, dt=0.01, simulation_id=None):
         """
         args:
             previous_gaussian : GaussianModel; We take all of its 3DGS particles, freeze them and use them for rendering only.
@@ -54,6 +56,7 @@ class GaussianModel:
         self.subgaussian_size_min = subgaussian_size_min
         self.subgaussian_size_max = subgaussian_size_max
         self.dt = float(dt)
+        self.simulation_id = simulation_id
 
         # background gs
         self._xyz_bg = torch.empty(0)
@@ -81,7 +84,7 @@ class GaussianModel:
 
     ###### ------------------ I/O ------------------ ######
 
-    def load_normal_background(self, work_dir, T):
+    def load_normal_background(self, work_dir, T = 49, simulation_id=None):
         """加载普通的背景高斯（用于优化）
         
         Args:
@@ -128,7 +131,7 @@ class GaussianModel:
     def load_from_work_dir(self, work_dir):
         self.work_dir = work_dir
         # 加载优化后的背景高斯
-        self.load_optimized_background(work_dir)
+        self.load_normal_background(work_dir)
 
         # set the foreground gs using the first frame
         gs_dir = os.path.join(work_dir, "3d", "ckpts")
@@ -140,7 +143,7 @@ class GaussianModel:
         rotation = F.normalize(rotation, dim=-1)
 
         # 加载所有帧的physical params作为anchor points
-        physical_params_dir = os.path.join(work_dir, "physical_params")
+        physical_params_dir = os.path.join(work_dir, "physical_params", f"round_1")
         physical_params_files = [f for f in os.listdir(physical_params_dir) if f.endswith('.npy')]
         physical_params_files.sort()
         self.num_frames = len(physical_params_files)
@@ -166,14 +169,14 @@ class GaussianModel:
 
         return True
 
-    def load_from_work_dir_further(self, work_dir):
+    def load_from_work_dir_further(self, work_dir, round_num = 1):
         self.work_dir = work_dir
         # 加载优化后的背景高斯
         self.load_optimized_background(work_dir)
 
         # set the foreground gs using the first frame
-        print("load generative simulation from ", os.path.join(work_dir, "generative_simulation.pt"))
-        first_frame_gs = torch.load(os.path.join(work_dir, "generative_simulation.pt"))
+        print("load generative simulation from ", os.path.join(work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
+        first_frame_gs = torch.load(os.path.join(work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
 
 
         scales = first_frame_gs['scaling'].cuda() 
@@ -181,9 +184,14 @@ class GaussianModel:
         xyzs = first_frame_gs['xyz'].cuda() 
         opacities = first_frame_gs['opacities'].cuda()
         shs = first_frame_gs['shs'].cuda() 
+        combined_opacity = first_frame_gs['combined_opacity'].cuda()
+        t0 = first_frame_gs['t0'].cuda()
+        duration = first_frame_gs['duration'].cuda()
+        # minus the t0 with 49
+        offset_t0 = t0 - 49
     
         # 加载所有帧的physical params作为anchor points
-        physical_params_dir = os.path.join(work_dir, "physical_params_further_sim")
+        physical_params_dir = os.path.join(work_dir, "physical_params", f"round_{round_num-1}")
         physical_params_files = [f for f in os.listdir(physical_params_dir) if f.endswith('.npy')]
         physical_params_files.sort()
         self.num_frames = len(physical_params_files)
@@ -198,12 +206,12 @@ class GaussianModel:
             setattr(self, f"anchor_points_{frame_id:03d}", t_xyz.clone().detach())
             if frame_id == 0:
                 num_gaussians = xyzs.shape[0]
-                setattr(self, f"opacity_{frame_id:03d}", opacities)
-                setattr(self, f"t_rotation_{frame_id:03d}", rotation)
-                setattr(self, f"sh0_{frame_id:03d}", shs)
-                setattr(self, f"scaling_{frame_id:03d}", scales)
-                setattr(self, f"t0_{frame_id:03d}", torch.nn.Parameter(torch.ones(num_gaussians, dtype=torch.float32, device=scales.device)*24, requires_grad=True))
-                setattr(self, f"duration_{frame_id:03d}", torch.nn.Parameter(torch.full((num_gaussians,), 49.0, dtype=torch.float32, device=scales.device), requires_grad=True))
+                setattr(self, f"opacity_{frame_id:03d}", torch.nn.Parameter(opacities.clone(), requires_grad=True))
+                setattr(self, f"t_rotation_{frame_id:03d}", torch.nn.Parameter(rotation.clone(), requires_grad=False))
+                setattr(self, f"sh0_{frame_id:03d}", torch.nn.Parameter(shs.clone(), requires_grad=True))
+                setattr(self, f"scaling_{frame_id:03d}", torch.nn.Parameter(scales.clone(), requires_grad=True))
+                setattr(self, f"t0_{frame_id:03d}", torch.nn.Parameter(offset_t0.clone(), requires_grad=True))
+                setattr(self, f"duration_{frame_id:03d}", torch.nn.Parameter(duration.clone(), requires_grad=True))
 
         return True
 
@@ -231,7 +239,7 @@ class GaussianModel:
             xyz = getattr(self, f"t_xyz_{t_idx:03d}")
             optimize_params.append({
                 "params": xyz,
-                "lr": 1e-4,
+                "lr": 5e-5,
                 "name": f"xyz_{t_idx:03d}",
             })
             xyz.requires_grad_(True)
@@ -464,6 +472,10 @@ class GaussianModel:
     def get_rotation(self, t=0):
         """获取指定帧的旋转"""
         rotation = getattr(self, f"t_rotation_{0:03d}")
+        if hasattr(self, 'tool_gs'):
+            tool_rotation = self.tool_gs['quats']
+            rotation = torch.cat([rotation, tool_rotation], dim=0)
+            return rotation
         return rotation
     
     def get_xyz(self, t=0):
@@ -472,8 +484,12 @@ class GaussianModel:
         Returns:
             torch.Tensor: 前景点的实际位置，通过anchor points + tanh(offset) * init_scale计算得到
         """
-        xyz = getattr(self, f"t_xyz_{t:03d}")  # [N, 3]
 
+        xyz = getattr(self, f"t_xyz_{t:03d}")  # [N, 3]
+        if hasattr(self, 'tool_gs'):
+            tool_xyz = self.tool_gs['means']
+            xyz = torch.cat([xyz, tool_xyz], dim=0)
+            return xyz
         return xyz
 
     def get_anchor_points(self, t=0):
@@ -486,6 +502,9 @@ class GaussianModel:
 
         sh0 = getattr(self, f"sh0_{0:03d}")
         features = sh0
+        if hasattr(self, 'tool_gs'):
+            tool_sh0 = self.tool_gs['sh0']
+            features = torch.cat([features, tool_sh0], dim=0)
         return features
     
     def get_opacity(self, t=0):
@@ -506,7 +525,11 @@ class GaussianModel:
         duration = getattr(self, f"duration_{0:03d}")  # 使用第0帧的duration
         t_current = torch.tensor(t, dtype=torch.float32, device=opacity.device)
         temporal_opacity = torch.exp(-0.5 * ((t_current - t0) / duration) ** 2)
-        return spatial_opacity * temporal_opacity
+        obj_opacity = spatial_opacity * temporal_opacity
+        if hasattr(self, 'tool_gs'):
+            tool_opacity = self.tool_gs['opacities']
+            obj_opacity = torch.cat([obj_opacity, tool_opacity], dim=0)
+        return obj_opacity
     
     def get_scaling(self, t=0):
         """获取指定帧的缩放
@@ -518,6 +541,10 @@ class GaussianModel:
         scaling = torch.exp(scaling)
         if scaling.shape[1] == 1:
             scaling = scaling.repeat(1, 3)
+
+        if hasattr(self, 'tool_gs'):
+            tool_scaling = self.tool_gs['scales']
+            scaling = torch.cat([scaling, tool_scaling], dim=0)
         return scaling
 
     def get_xyz_bg(self):
@@ -616,7 +643,7 @@ class GaussianModel:
             return torch.cat([original_features, new_features], dim=0)
         return self._shs_bg.float()
 
-    def save_generative_simulation(self):
+    def save_generative_simulation(self, round_num = 1):
         """
         save the xyz and calculate the velocity
         """
@@ -631,18 +658,21 @@ class GaussianModel:
         raw_shs = getattr(self, f"sh0_{0:03d}").clone().detach()
         t0 = getattr(self, f"t0_{0:03d}")
         duration = getattr(self, f"duration_{0:03d}")
+        combined_opacity = self.get_opacity(T-1)
+        os.makedirs(os.path.join(self.work_dir, "generative_simulation"), exist_ok=True)
         
         torch.save({'xyz': xyz, 
                     'velocity': velocity,
                     'opacities': raw_opacity,  # 保存未激活的opacity
-                    't0': t0,  # 保存时间参数
-                    'duration': duration,  # 保存持续时间参数
                     'scaling': raw_scaling,
                     'rotation': raw_rotation,
                     'shs': raw_shs,
+                    't0': t0,
+                    'duration': duration,
+                    'combined_opacity': combined_opacity,
                     },
-                    os.path.join(self.work_dir, "generative_simulation.pt"))
-        print("save generative simulation to ", os.path.join(self.work_dir, "generative_simulation.pt"))
+                    os.path.join(self.work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
+        print("save generative simulation to ", os.path.join(self.work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
 
     def get_velocity(self):
         """
@@ -683,3 +713,80 @@ class GaussianModel:
         # 保存数据
         save_path = os.path.join(save_dir, "background.pt")
         torch.save(background_data, save_path)
+
+    def add_tool(self, transform):
+        work_dir = self.work_dir
+        tool_gs_dir = os.path.join(work_dir, "tool/tool.pt")
+        tool_gs = torch.load(tool_gs_dir)['splats']
+        # apply the transform matrix to the tool_gs
+        self.tool_gs = self.apply_transform_to_gaussian(tool_gs, transform)
+        # move to cuda
+        self.tool_gs['means'] = self.tool_gs['means'].cuda()
+        self.tool_gs['sh0'] = self.tool_gs['sh0'].cuda()
+        self.tool_gs['scales'] = self.tool_gs['scales'].cuda()
+        self.tool_gs['quats'] = self.tool_gs['quats'].cuda()
+        self.tool_gs['opacities'] = self.tool_gs['opacities'].cuda()
+
+    def apply_transform_to_gaussian(self, gaussian_data, transform):
+        """
+        对高斯模型应用变换矩阵
+        
+        Args:
+            gaussian_data (dict): 包含高斯模型数据的字典
+            transform (torch.Tensor): 4x4 变换矩阵（这里实际上不使用）
+            
+        Returns:
+            dict: 变换后的高斯模型数据
+        """
+        import torch
+        import math
+        
+        # 复制输入以避免修改原始数据
+        transformed_data = {k: v.clone() if isinstance(v, torch.Tensor) else v 
+                          for k, v in gaussian_data.items()}
+        
+        # 缩放means到1/7
+        means = transformed_data['means']  # [N, 3]
+        transformed_data['means'] = means / 7.0
+        
+        # 旋转90度（绕z轴）
+        angle_rad = torch.tensor(90.0 * math.pi / 180.0)
+        
+        # 构建旋转矩阵
+        cos_theta = torch.cos(angle_rad)
+        sin_theta = torch.sin(angle_rad)
+        R = torch.tensor([
+            [cos_theta, -sin_theta, 0],
+            [sin_theta, cos_theta, 0],
+            [0, 0, 1]
+        ], dtype=torch.float32)
+        
+        # 旋转位置
+        means = transformed_data['means']  # [N, 3]
+        means = torch.matmul(means, R.T)  # [N, 3]
+        transformed_data['means'] = means
+        
+        # 旋转方向（四元数）
+        quats = transformed_data['quats']  # [N, 4] [w, x, y, z]
+        z_quat = torch.tensor([
+            torch.cos(angle_rad/2),  # w
+            0,                       # x
+            0,                       # y
+            torch.sin(angle_rad/2)   # z
+        ])
+        
+        # 四元数乘法
+        w1, x1, y1, z1 = quats[:, 0], quats[:, 1], quats[:, 2], quats[:, 3]
+        w2, x2, y2, z2 = z_quat[0], z_quat[1], z_quat[2], z_quat[3]
+        
+        # 计算四元数乘法
+        w = w1*w2 - x1*x2 - y1*y2 - z1*z2
+        x = w1*x2 + x1*w2 + y1*z2 - z1*y2
+        y = w1*y2 - x1*z2 + y1*w2 + z1*x2
+        z = w1*z2 + x1*y2 - y1*x2 + z1*w2
+        
+        new_quats = torch.stack([w, x, y, z], dim=1)
+        transformed_data['quats'] = new_quats
+        
+        return transformed_data
+

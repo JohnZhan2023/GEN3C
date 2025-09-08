@@ -3,13 +3,18 @@ import genesis as gs
 def config_scene_3d(config, scene_3d):
     if config["scene_name"] == "jam_2":
         sim_config = config['simulator_config']
-        material_config = sim_config['material']
+        
+        # 从entities列表中获取第一个实体配置
+        entity_config = sim_config['entities'][0]
+        material_config = entity_config['material']
+        transform_config = entity_config['transform']
+        
         # 确保材料参数是浮点数
         E = float(material_config['E'])
         nu = float(material_config['nu'])
         rho = float(material_config['rho'])
         mu = float(material_config['mu'])
-        viscous = bool(material_config['viscous'])
+        viscous = bool(material_config.get('viscous', True))
 
         # 从YAML加载边界并转换为元组
         min_bound = tuple(float(x) for x in sim_config['min_bound'])
@@ -35,8 +40,8 @@ def config_scene_3d(config, scene_3d):
                 lower_bound = min_bound,
                 upper_bound = max_bound,
                 grid_density = int(sim_config['grid_density']),
-                particle_size = float(sim_config['particle_size']),
-                gravity = (0, 0, -9.8),
+                particle_size = float(entity_config['particle_size']),
+                gravity = (0, 0, -4.8),
             )
         )
         jam = scene.add_entity(
@@ -48,7 +53,7 @@ def config_scene_3d(config, scene_3d):
                 mu = mu,
                 sampler = "pbs",
             ),
-            morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, -sim_config['lift_height']), euler = (0, 0, 0))
+            morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, -transform_config['lift_height']), euler = (0, 0, 0))
         )
 
         plane = scene.add_entity(gs.morphs.Plane(

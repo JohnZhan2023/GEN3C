@@ -1,0 +1,76 @@
+scene_name: block
+work_dir: "3d_result/block"
+data_path: "examples/imgs/block"
+prompt: "A block on the table"
+seed: 23
+sub-gaussian: 0
+
+
+
+gen3c_config:
+  center_depth: 1.0
+  center_depth_y: 0.0
+  x_radius: 0.0
+  y_radius: 0.0
+  z_radius: 0.0
+  radius: 50
+  trajectory: "spin_left"
+  tilt_angle: 0.0
+  arc_scale: 0.0
+
+
+segment_config:
+  video_path: "3d_result/block/merged_video.mp4"
+  points: [[640, 352]]
+
+simulator_config:
+  # 全局场景配置
+  dt: 6e-4
+  substeps: 10
+  grid_density: 32
+  T: 392
+  camera_list: [83, 106, 121, 135, 159]
+  camera_pos: [-2.0, 0.0, 1.0]
+
+  simulation_entity_id: [0]
+  
+  # 场景配置
+  min_bound: [-1.000, -1.088, -0.588]
+  max_bound: [1.5, 1.181, 1.1094]
+  bottom_threshold: -0.30
+  lift_height: -0.23
+  tilt_angle: 10
+  
+  # 实体配置列表
+  entities:
+    - type: "block"
+      particle_size: 0.005
+      material:
+        type: "MPM"
+        E: 3e6        # 果冻级弹性模量，足够弹但不过硬
+        nu: 0.4       # 高泊松比，像果冻一样保持体积
+        rho: 800.0    # 适中密度，像真实果冻
+        mu: 15000.0   # 适度粘性，提供果冻的阻尼感   
+      transform:
+        position: [0.0, 0.0, 0.0]
+        rotation: [0.0, 0.0, 0.0]
+        lift_height: -0.23
+      visual:
+        color: [0.8, 0.4, 0.2, 0.8]  # 橙红色
+
+video_config:
+  sdedit_strengths: [0.75]
+  output_folder: "3d_result/block/go_with_flow"
+
+
+
+optimization_config:
+  num_inference_steps: 1001
+  sdedit_strength: 0.75
+  camera_list: [83, 106, 121, 135, 159]
+  video_with_flow: 3d_result/block/go_with_flow
+  sam_prompt: [[[1280/3, 704/2], [1280/2, 704/2]], [[1280/3, 704/2], [1280/2, 704/2]], [[1280/2, 704/2]], [[1280/2, 704/2]], [[1280/2, 704/2]], [[1280/2, 704/2]], [[1280/2, 704/2]]]
+
+
+
+
