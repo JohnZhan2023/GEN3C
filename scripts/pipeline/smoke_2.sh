@@ -1,5 +1,4 @@
-CUDA_HOME=$CONDA_PREFIX PYTHONPATH=$(pwd) python cosmos_predict1/diffusion/inference/gen3c_single_image.py --config_path ../../examples/configs/smoke_2.yaml
-
+x
 
 python colmap.py  3d_result/smoke_2/smoke_2_spin_left_images 3d_result/smoke_2/smoke_2_spin_right_images  3d_result/smoke_2
 

@@ -77,7 +77,7 @@ def get_gaussian_mesh_mapping(gaussian_data, mesh, output_dir="output"):
 
 
 def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output", 
-                                       voxel_length=0.02, sdf_trunc_factor=1.5,  # 降低截断因子，使其能捕获更多半透明区域
+                                       voxel_length=0.02, sdf_trunc_factor=1.0,  # 降低截断因子，使其能捕获更多半透明区域
                                        depth_trunc=20.0,
                                        fill_holes=True, bottom_threshold=-1.0):
     """

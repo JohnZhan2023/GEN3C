@@ -206,9 +206,9 @@ class Config:
         self.sh_degree_interval = int(self.sh_degree_interval * factor)
 
 
-def load_physical_params(work_dir: str) -> torch.Tensor:
+def load_physical_params(work_dir: str, round: int) -> torch.Tensor:
     """加载physical_params作为前景高斯点"""
-    params_path = os.path.join(work_dir, "physical_params/0000.npy")
+    params_path = os.path.join(work_dir, f"physical_params/round_{round}/0000.npy")
     params = np.load(params_path)
     return torch.from_numpy(params).float()
 
@@ -350,7 +350,7 @@ class Runner:
 
         work_list = cfg.result_dir.split("/")[:-1]
         work_dir = "/".join(work_list)
-        physical_params = load_physical_params(work_dir)
+        physical_params = load_physical_params(work_dir, 1)
 
         self.splats, self.optimizers = create_splats_with_optimizers(
             self.parser,

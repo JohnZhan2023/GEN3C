@@ -402,8 +402,8 @@ def run(args):
                 'Sim': f'{avg_sim_loss:.4f}',
                 'Total': f'{avg_total_loss:.4f}'
             })
-    if not args.round_num > 1:
-        gaussians.save_generative_simulation(args.round_num)
+    # if not args.round_num > 1:
+    #     gaussians.save_generative_simulation(args.round_num)
 
 def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx, fix_camera=1):
     T = 49
@@ -450,7 +450,7 @@ def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx, fix_camera=1):
 def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=None, is_bg=False, masks_dicts=None):
     img_dir = os.path.join(output_dir, f"render_video_{iter_idx}_{fix_camera}")
     os.makedirs(img_dir, exist_ok=True)
-    cams = scene_3d.interpolate_camera_params(inter_num=13)
+    cams = scene_3d.interpolate_camera_params(inter_num=25)
     T = 49
     redundancy = (len(cams) - T)//2
 

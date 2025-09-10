@@ -98,7 +98,6 @@ def run(args):
     else:
         print("=========== initial gs ==========")
         gaussians.load_from_work_dir(work_dir)
-        gaussians.add_tool(args.transform)
     # 设置输出目录
     output_dir = args.work_dir
 
@@ -118,7 +117,7 @@ def run(args):
         os.makedirs(flow_dir, exist_ok=True)
         img_dir = render_final_result(scene_3d, gaussians, render_dir, flow_dir, fix_camera=i)
 
-    render_final_result(scene_3d, gaussians, render_dir,flow_dir=None, fix_camera=None)
+    # render_final_result(scene_3d, gaussians, render_dir,flow_dir=None, fix_camera=None)
 
 
 
@@ -243,7 +242,6 @@ if __name__ == "__main__":
         args.sub_gaussian = config["sub-gaussian"]
         args.init_scale = config["simulator_config"]["entities"][0]["particle_size"]
         args.simulation_id = config["simulator_config"]["simulation_entity_id"]
-        args.transform = config["simulator_config"]["entities"][1]["transform"]
         print("args.camera_list", args.camera_list)
 
 
