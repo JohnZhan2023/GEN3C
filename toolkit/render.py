@@ -219,6 +219,8 @@ def render_mixed_gs(cam, foreground_data=None, background_data=None, background_
     # Alpha合成：fg_rgb * fg_alpha + bg_rgb * (1 - fg_alpha)
     fg_alpha = fg_render_alphas  # [1, H, W, 1]
     final_rgb = fg_rgb * fg_alpha + bg_rgb * (1 - fg_alpha)
+    # clamp the final_rgb to [0, 1]
+    final_rgb = torch.clamp(final_rgb, 0, 1)
     
     # 合成alpha：fg_alpha + bg_alpha * (1 - fg_alpha)
     final_alpha = fg_alpha + bg_render_alphas * (1 - fg_alpha)
@@ -233,6 +235,96 @@ def render_mixed_gs(cam, foreground_data=None, background_data=None, background_
         final_colors = final_rgb
     
     return final_colors, final_alpha
+
+
+def render_concat_gs(cam, foreground_data=None, background_data=None, background_color=None):
+    """
+    拼接渲染：将前景和背景的属性拼接后，统一使用3DGS渲染管线
+    """
+    # 确保所有输入都在正确的设备上
+    worldtocam = cam.worldtocam.float().to(cam.device)
+    K = cam.K.float().to(cam.device)
+    
+    # gsplat需要[N, 4, 4]和[N, 3, 3]的形状，其中N是batch size
+    worldtocam = worldtocam.unsqueeze(0)  # [1, 4, 4]
+    K = K.unsqueeze(0)  # [1, 3, 3]
+    
+    # 设置背景颜色
+    if background_color is None:
+        background_color = [0, 0, 0]
+    bg_color_tensor = torch.tensor(background_color, dtype=torch.float32, device=cam.device).view(1, 3)
+    
+    # 确保width和height是int类型
+    width = int(cam.width)
+    height = int(cam.height)
+    
+    # 准备前景和背景数据
+    all_means = []
+    all_quats = []
+    all_scales = []
+    all_opacities = []
+    all_colors = []
+
+    # 1. 收集前景数据
+    if foreground_data is not None and len(foreground_data['means']) > 0:
+        all_means.append(foreground_data['means'].float().to(cam.device))
+        all_quats.append(foreground_data['quats'].float().to(cam.device))
+        all_scales.append(foreground_data['scales'].float().to(cam.device))
+        all_opacities.append(foreground_data['opacities'].float().to(cam.device))
+        all_colors.append(foreground_data['colors'].float().to(cam.device))
+
+    # 2. 收集背景数据
+    if background_data is not None and len(background_data['means']) > 0:
+        all_means.append(background_data['means'].float().to(cam.device))
+        all_quats.append(background_data['quats'].float().to(cam.device))
+        all_scales.append(background_data['scales'].float().to(cam.device))
+        all_opacities.append(background_data['opacities'].float().to(cam.device))
+        all_colors.append(background_data['colors'].float().to(cam.device))
+
+    # 3. 如果没有任何数据，返回纯色背景
+    if not all_means:
+        final_colors = bg_color_tensor.view(1, 1, 1, 3).expand(1, height, width, 3)
+        final_alpha = torch.zeros(1, height, width, 1, device=cam.device)
+        return final_colors, final_alpha
+
+    # 4. 拼接所有数据
+    means = torch.cat(all_means, dim=0)
+    quats = torch.cat(all_quats, dim=0)
+    scales = torch.cat(all_scales, dim=0)
+    opacities = torch.cat(all_opacities, dim=0)
+    colors = torch.cat(all_colors, dim=0)
+
+    # 确保colors是[N, K, 3]的形状
+    if len(colors.shape) == 2:  # [N, 3]
+        colors = colors.unsqueeze(1)  # [N, 1, 3]
+    elif len(colors.shape) > 3:  # [N, 1, 1, 3] or more
+        colors = colors.squeeze()  # 移除所有维度为1的维度
+        if len(colors.shape) == 2:  # [N, 3]
+            colors = colors.unsqueeze(1)  # [N, 1, 3]
+
+    # 5. 使用3DGS渲染管线进行渲染
+    render_colors, render_alpha, info = rasterization(
+        means=means,
+        quats=quats,
+        scales=scales,
+        opacities=opacities,
+        colors=colors,
+        viewmats=worldtocam,
+        Ks=K,
+        width=width,
+        height=height,
+        packed=False,
+        sparse_grad=False,
+        absgrad=False,
+        sh_degree=0,
+        render_mode="RGB+ED",
+        near_plane=0.2,
+        far_plane=200.0,
+        radius_clip=0.0,
+        backgrounds=bg_color_tensor,
+    )
+
+    return render_colors, render_alpha
 
 
 if __name__ == "__main__":

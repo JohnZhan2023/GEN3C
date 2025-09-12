@@ -262,17 +262,17 @@ class GaussianModel:
                 optimize_params.extend([
                     {
                         "params": opacity,
-                        "lr": 3e-2,
+                        "lr": 1.0,
                         "name": f"opacity_{t_idx:03d}",
                     },
                     {
                         "params": t0,
-                        "lr": 5.0,
+                        "lr": 10.0,
                         "name": f"t0_{t_idx:03d}",
                     },
                     {
                         "params": duration,
-                        "lr": 5.0,
+                        "lr": 10.0,
                         "name": f"duration_{t_idx:03d}",
                     }
                 ])
@@ -526,9 +526,7 @@ class GaussianModel:
         t_current = torch.tensor(t, dtype=torch.float32, device=opacity.device)
         temporal_opacity = torch.exp(-0.5 * ((t_current - t0) / duration) ** 2)
         obj_opacity = spatial_opacity * temporal_opacity
-        if hasattr(self, 'tool_gs'):
-            tool_opacity = self.tool_gs['opacities']
-            obj_opacity = torch.cat([obj_opacity, tool_opacity], dim=0)
+
         return obj_opacity
     
     def get_scaling(self, t=0):

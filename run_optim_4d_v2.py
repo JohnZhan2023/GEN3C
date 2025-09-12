@@ -29,7 +29,7 @@ import cv2
 from scipy.ndimage import distance_transform_edt
 import warnings
 from utils.Scene_3d import Scene_3d
-from toolkit.render import render_gs, render_mixed_gs
+from toolkit.render import render_gs, render_mixed_gs, render_concat_gs
 from toolkit.utils import create_gradient_mask
 import sys
 sys.path.append("segment_anything")
@@ -70,15 +70,18 @@ def overlay_mask_on_image(render_image, mask_tensor, alpha=0.3, save_path=None):
     if isinstance(mask_tensor, torch.Tensor):
         mask_tensor = mask_tensor.detach().cpu().numpy()
     
-    # 创建绿色覆盖层
+    # 创建亮绿色覆盖层 (R=50, G=255, B=50)
     green_overlay = np.zeros_like(render_image)
+    green_overlay[:, :, 0] = 50   # 红色通道设为50
     green_overlay[:, :, 1] = 255  # 绿色通道设为255
+    green_overlay[:, :, 2] = 50   # 蓝色通道设为50
     
     # 应用mask到绿色覆盖层
     mask_3d = np.stack([mask_tensor, mask_tensor, mask_tensor], axis=2)
     green_overlay = green_overlay * mask_3d
     
-    # 混合原图和绿色覆盖层
+    # 混合原图和绿色覆盖层，使用较低的alpha值使其更透明
+    alpha = min(alpha, 0.2)  # 限制最大透明度为0.2
     overlay_image = render_image.astype(np.float32) * (1 - alpha * mask_3d) + green_overlay.astype(np.float32) * alpha * mask_3d
     overlay_image = overlay_image.astype(np.uint8)
     
@@ -169,7 +172,7 @@ def run(args):
         masks_dicts.append(masks_dict)
     # save the first mask of each masks_dicts
     for i, masks_dict in enumerate(masks_dicts):
-        mask = masks_dict[48]
+        mask = masks_dict[0]
         mask = mask.astype(np.uint8)
         mask = Image.fromarray(mask)
         mask.save(f"tmp/mask_{i}.png")
@@ -338,11 +341,39 @@ def run(args):
                     'colors': fg_colors
                 }
 
+                bg_means = gaussians.get_xyz_bg()
+                bg_quats = gaussians.get_rotation_bg()
+                bg_scales = gaussians.get_scaling_bg()
+                bg_opacities = gaussians.get_opacity_bg(tid)
+                bg_colors = gaussians.get_features_bg(tid)
+                
+                background_data = {
+                    'means': bg_means,
+                    'quats': bg_quats,
+                    'scales': bg_scales,
+                    'opacities': bg_opacities,
+                    'colors': bg_colors
+                }
+
                 # 使用混合渲染：前景3DGS + 背景2DGS
-                render_image, render_alpha = render_mixed_gs(cam, foreground_data, background_color = background_color)  # [1, H, W, 3]
+                render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color = background_color)  # [1, H, W, 3]
                 render_image = render_image[..., :3]
                 render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
                 gt_image = frames_this_traj[tid].cuda()
+                
+                # 每100步保存一次渲染图像
+                # if iter_idx % 100 == 0:
+                #     save_dir = os.path.join(render_dir, f"intermediate_renders/iter_{iter_idx:04d}")
+                #     os.makedirs(save_dir, exist_ok=True)
+                #     # 保存render_image
+                #     render_vis = render_image.permute(1, 2, 0).detach().cpu().numpy()
+                #     render_vis = (render_vis * 255).clip(0, 255).astype(np.uint8)
+                #     imageio.imsave(os.path.join("tmp", f"cam_{i:02d}_frame_{tid:04d}.png"), render_vis)
+                #     # 保存带mask的render_image
+                #     mask_np = masks_dicts[i].get(tid)
+                #     mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
+                #     render_vis_with_mask = overlay_mask_on_image(render_image, mask_tensor, alpha=0.2)
+                #     imageio.imsave(os.path.join("tmp", f"cam_{i:02d}_frame_{tid:04d}_with_mask.png"), render_vis_with_mask)
                 
                 render_alpha = render_alpha.squeeze() # [H, W]
                 mask_np = masks_dicts[i].get(tid)
@@ -350,30 +381,18 @@ def run(args):
                 # mask loss
                 mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
                 alpha_with_mask = render_alpha * (1-mask_tensor)
-                opacity_outside = alpha_with_mask.mean() * 10.0  # 恢复原始权重
+                opacity_outside = alpha_with_mask.mean() * 100.0 # 恢复原始权重
                 # 主视角（camera_id=2）使用L1和SSIM
                 if i == front_view_id:  # 主视角
-                    l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor==0)) * 10
-                    # ssim_loss_val = (1 - ssim(render_image.unsqueeze(0), gt_image.unsqueeze(0))) * 5
+                    l1_loss_val = l1_loss(render_image, gt_image) * 20
                     visual_loss = l1_loss_val
                 else:  # 其他视角
-                    # 对其他视角使用模糊化后的loss
-                    # 先进行高斯模糊
-                    # blur_render = gaussian_blur(render_image, sigma=4.0)  # 使用较大的sigma让细节更模糊
-                    # blur_gt = gaussian_blur(gt_image, sigma=4.0)
-                    
-                    # 在模糊后的图像上计算L1 loss
-                    visual_loss = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor==0)) * 2
-                    
-                    # 可选：加入直方图loss来保持整体颜色分布
-                    if False:  # 如果需要的话可以设为True
-                        hist_loss_val = hist_loss(render_image, gt_image, nbins=32, sigma_bin=0.03)
-                        visual_loss += hist_loss_val * 0.5  # 权重可以调整
-      
+                    visual_loss = l1_loss(render_image, gt_image) * 5
+        
                 # physic loss: sim loss and uncompressable loss
                 xyzs = gaussians.get_xyz(tid)
                 anchor_points = gaussians.get_anchor_points(tid)
-                sim_loss = F.l1_loss(xyzs, anchor_points) * 10000 # 适当降低sim_loss的权重
+                sim_loss = F.l1_loss(xyzs, anchor_points) * 100 # 适当降低sim_loss的权重
                 # merge loss
 
                 loss = visual_loss + opacity_outside + sim_loss
@@ -492,7 +511,7 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
             }
             
             # 使用混合渲染：前景3DGS + 背景2DGS
-            render_image, render_alpha = render_mixed_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+            render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
         else:
             # 只渲染背景
             bg_means = gaussians.get_xyz_bg()

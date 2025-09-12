@@ -111,13 +111,13 @@ class Config:
     # Turn on another SH degree every this steps
     sh_degree_interval: int = 1000
     # Initial opacity of GS
-    init_opa: float = 0.8
+    init_opa: float = 0.5  # 初始化为0.5，这样更容易学习
     # Initial scale of GS
     init_scale: float = 0.005
     # Weight for SSIM loss
     ssim_lambda: float = 0.2
     # Weight for alpha loss outside mask
-    alpha_loss_weight: float = 0.1
+    alpha_loss_weight: float = 1.0
 
     # Near plane clipping distance
     near_plane: float = 0.01
@@ -141,7 +141,7 @@ class Config:
     # LR for Gaussian scale factors
     scales_lr: float = 5e-3
     # LR for alpha blending weights
-    opacities_lr: float = 5e-2
+    opacities_lr: float = 1e-2  # 降低学习率，使学习更稳定
     # LR for orientation (quaternions)
     quats_lr: float = 1e-3
     # LR for SH band 0 (brightness)
@@ -250,10 +250,10 @@ def create_splats_with_optimizers(
             points = torch.randn((N, 3))  # 直接存储offset，初始化为0
         # 保存anchor_points作为模型参数
         anchor_points = torch.nn.Parameter(anchor_points, requires_grad=False)  # 不需要学习
-        rgbs = torch.full((len(points), 3), 0.6)  # 初始化为深灰色 (0.2, 0.2, 0.2)
+        rgbs = torch.full((len(points), 3), 0.0)  # 初始化为白色 (1.0, 1.0, 1.0)
     elif init_type == "sfm":
         points = torch.from_numpy(parser.points).float()
-        rgbs = torch.full((len(points), 3), 0.6)  # 初始化为深灰色 (0.2, 0.2, 0.2)
+        rgbs = torch.full((len(points), 3), 0.0)  # 初始化为白色 (1.0, 1.0, 1.0)
     else:
         raise ValueError("Please specify a correct init_type: sfm or provide physical_params")
 
@@ -263,10 +263,13 @@ def create_splats_with_optimizers(
     scales = torch.log(torch.ones((N, 1)) * fixed_scale)  # [N, 3]
     quats = torch.rand((N, 4))  # [N, 4]
     opacities = torch.logit(torch.full((N,), init_opacity))  # [N,]
+    opacities = torch.nn.Parameter(opacities)  # 转换为Parameter以便优化
 
     if sub_gaussian == 0:
         means_lr = 0.0
         scales_lr = 0.0
+        # 不要把opacities_lr设为0，我们需要学习opacity
+        print(f"Learning rates - means: {means_lr}, scales: {scales_lr}, opacities: {opacities_lr}, quats: {quats_lr}")
 
     params = [
         # name, value, lr
@@ -274,7 +277,7 @@ def create_splats_with_optimizers(
         ("means", torch.nn.Parameter(points), means_lr),  # offset可以学习
         ("scales", torch.nn.Parameter(scales), scales_lr),  # scale不学习
         ("quats", torch.nn.Parameter(quats), quats_lr),
-        ("opacities", torch.nn.Parameter(opacities), opacities_lr),
+        ("opacities", torch.nn.Parameter(opacities), opacities_lr),  # opacity必须学习
     ]
 
     # color is SH coefficients.
@@ -473,6 +476,11 @@ class Runner:
                 mode="training",
             )
 
+        # load the background gs
+        bg_gs_path = os.path.join(work_dir, "background/background.pt")
+        self.bg_splats = torch.load(bg_gs_path)["splats"]
+
+
     def rasterize_splats(
         self,
         camtoworlds: Tensor,
@@ -523,6 +531,20 @@ class Runner:
         else:
             colors = torch.cat([self.splats["sh0"], self.splats["shN"]], 1)  # [N, K, 3]
 
+        # add the background gs
+        if self.bg_splats is not None:
+            bg_means = self.bg_splats["means"].to(means.device)
+            bg_quats = self.bg_splats["quats"].to(quats.device)
+            bg_scales = torch.exp(self.bg_splats["scales"]).to(scales.device)
+            bg_opacities = torch.sigmoid(self.bg_splats["opacities"]).to(opacities.device)
+            bg_colors = torch.cat([self.bg_splats["sh0"], self.bg_splats["shN"]], 1).to(colors.device)
+
+            means = torch.cat([means, bg_means], 0)
+            quats = torch.cat([quats, bg_quats], 0)
+            scales = torch.cat([scales, bg_scales], 0)
+            opacities = torch.cat([opacities, bg_opacities], 0)
+            colors = torch.cat([colors, bg_colors], 0)
+
         if rasterize_mode is None:
             rasterize_mode = "antialiased" if self.cfg.antialiased else "classic"
         if camera_model is None:
@@ -547,8 +569,6 @@ class Runner:
             with_eval3d=self.cfg.with_eval3d,
             **kwargs,
         )
-        if masks is not None:
-            render_colors[~masks] = 0
         return render_colors, render_alphas, info
 
     def train(self):
@@ -605,7 +625,6 @@ class Runner:
             pin_memory=True,
         )
         trainloader_iter = iter(trainloader)
-
         # Training loop.
         global_tic = time.time()
         pbar = tqdm.tqdm(range(init_step, max_steps))
@@ -630,6 +649,7 @@ class Runner:
             )
             image_ids = data["image_id"].to(device)
             masks = data["mask"].to(device) if "mask" in data else None  # [1, H, W]
+
             if cfg.depth_loss:
                 points = data["points"].to(device)  # [1, M, 2]
                 depths_gt = data["depths"].to(device)  # [1, M]
@@ -683,9 +703,28 @@ class Runner:
                 colors = colors + bkgd * (1.0 - alphas)
 
             # Apply mask if available
-            if masks is not None:
-                pixels = pixels * masks[..., None]
-                colors = colors * masks[..., None]
+            # if masks is not None:
+            #     pixels = pixels * masks[..., None]
+            #     colors = colors * masks[..., None]
+
+            # 每100步保存一次图像和打印统计信息
+            # if step % 100 == 0:
+            #     # 打印前景高斯点的统计信息
+            #     N = len(self.splats["anchor_points"])  # 前景点的数量
+            #     fg_opacities = torch.sigmoid(self.splats["opacities"][:N])  # 只取前景点的opacity
+            #     fg_sh0 = self.splats["sh0"][:N]  # 只取前景点的sh0
+                
+            #     # opacity统计
+            #     print(f"\nStep {step} 前景点统计信息:")
+            #     print(f"Opacity - mean: {fg_opacities.mean():.4f}, "
+            #           f"min: {fg_opacities.min():.4f}, "
+            #           f"max: {fg_opacities.max():.4f}")
+                
+            #     # sh0统计
+            #     print(f"SH0 - mean: {fg_sh0.mean():.4f}, "
+            #           f"min: {fg_sh0.min():.4f}, "
+            #           f"max: {fg_sh0.max():.4f}, "
+            #           f"std: {fg_sh0.std():.4f}")
 
             # loss
             l1loss = F.l1_loss(colors, pixels)
@@ -696,9 +735,18 @@ class Runner:
             
             # 计算mask外区域的alpha约束loss
             if masks is not None:
+                # mask外区域的alpha约束
                 outside_mask = ~masks  # [1, H, W]
                 outside_alphas = alphas.squeeze(-1) * outside_mask  # [1, H, W]
-                alpha_loss = outside_alphas.mean()   # 强制mask外区域为透明
+                alpha_loss_outside = outside_alphas.mean()   # 强制mask外区域为透明
+                
+                # mask内区域的alpha约束
+                inside_mask = masks  # [1, H, W]
+                inside_alphas = alphas.squeeze(-1) * inside_mask  # [1, H, W]
+                alpha_loss_inside = F.binary_cross_entropy(inside_alphas, inside_mask.float())  # 强制mask内区域为不透明
+                
+                # 总的alpha loss
+                alpha_loss = alpha_loss_outside + alpha_loss_inside
                 loss += alpha_loss * cfg.alpha_loss_weight
             if cfg.depth_loss:
                 # query depths from depth map
@@ -926,7 +974,7 @@ class Runner:
 
             torch.cuda.synchronize()
             tic = time.time()
-            colors, _, _ = self.rasterize_splats(
+            colors, alpha, _ = self.rasterize_splats(
                 camtoworlds=camtoworlds,
                 Ks=Ks,
                 width=width,
@@ -941,10 +989,15 @@ class Runner:
             ellipse_time += max(time.time() - tic, 1e-10)
 
             colors = torch.clamp(colors, 0.0, 1.0)
-            # add the masks to the pixels and colors
-            colors = colors * masks.unsqueeze(-1)
+            # 创建白色背景
+            white_background = torch.ones_like(colors)  # [1, H, W, 3]
+            
+            # 使用mask作为alpha通道进行混合
+            colors_on_white = colors * alpha + white_background * (1 - alpha)
+            
+            # 原始图像仍然使用mask
             pixels = pixels * masks.unsqueeze(-1)
-            canvas_list = [pixels, colors]
+            canvas_list = [pixels, colors_on_white]
 
             if world_rank == 0:
                 # write images
