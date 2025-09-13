@@ -36,7 +36,8 @@ class Scene_3d:
     def __init__(self, 
                  work_dir: str,
                  bottom_threshold: float = -1.0,
-                 round_num = 1
+                 round_num = 1,
+                 config = None
                  ):
         # read the gaussian
         self.work_dir = work_dir
@@ -49,7 +50,7 @@ class Scene_3d:
         self.render_dir = os.path.join(work_dir, "render_output")
         self.scene_info_path = os.path.join(work_dir, "scene_info.json")  # 添加场景信息路径
         self.mesh_path = os.path.join(self.mesh_dir, "mesh_postprocessed.obj")
-        
+        self.config = config
         if round_num == 1:
             self.physical_params_dir = os.path.join(work_dir, "physical_params", "round_1")
         else:
@@ -79,6 +80,10 @@ class Scene_3d:
             work_dir=self.work_dir,
             output_dir=self.mesh_dir,
             bottom_threshold=self.bottom_threshold,
+            voxel_length=self.config['simulator_config']['mesh_config']['voxel_length'],
+            sdf_trunc_factor=self.config['simulator_config']['mesh_config']['sdf_trunc_factor'],
+            depth_trunc=self.config['simulator_config']['mesh_config']['depth_trunc'],
+            fill_holes=self.config['simulator_config']['mesh_config']['fill_holes'],
         )
 
         # 2. get the mapping
@@ -228,26 +233,36 @@ class Scene_3d:
 
     def save_physical_params(self, sid, jam):
         # 获取粒子位置并确保维度正确
-        particles_xyzs = jam.solver.particles.pos.to_numpy()
-        particles_vels = jam.solver.particles.vel.to_numpy()
-        if len(particles_xyzs.shape) == 3:
-            particles_xyzs = particles_xyzs[0]
-            particles_vels = particles_vels[0]
-        particles_xyzs = particles_xyzs[None, ...]
-        particles_vels = particles_vels[None, ...]
-        particles = np.concatenate([particles_xyzs, particles_vels], axis=0)
-        np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), particles)
+        if isinstance(jam.material, gs.materials.Rigid):
+
+            current_mesh_pos = np.array(jam.vgeoms[0].vmesh.verts)  # 获取第一个可视化几何体的顶点位置
+            current_mesh_normals = np.array(jam.vgeoms[0].vmesh.normals)
+            np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), current_mesh_pos)
+            np.save(os.path.join(self.physical_params_dir, f"{sid:04d}_normals.npy"), current_mesh_normals)
+        else:
+            particles_xyzs = jam.solver.particles.pos.to_numpy()
+            particles_vels = jam.solver.particles.vel.to_numpy()
+            if len(particles_xyzs.shape) == 3:
+                particles_xyzs = particles_xyzs[0]
+                particles_vels = particles_vels[0]
+            particles_xyzs = particles_xyzs[None, ...]
+            particles_vels = particles_vels[None, ...]
+            particles = np.concatenate([particles_xyzs, particles_vels], axis=0)
+            np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), particles)
 
     def update(self, sid, jam):
         # import ipdb; ipdb.set_trace()
-        if isinstance(jam.material, gs.materials.Rigid):
-            # 对于刚体，尝试从vgeoms获取顶点位置
-            current_mesh_pos = jam.vgeoms[0].verts.pos.to_numpy()  # 获取第一个可视化几何体的顶点位置
-            current_mesh_pos = torch.from_numpy(current_mesh_pos).to(self.device)
-        else:
-            # 对于其他类型（如MPM），使用原来的方式
-            current_mesh_pos = jam.solver.vverts_render.pos.to_numpy()
-            current_mesh_pos = torch.from_numpy(current_mesh_pos).to(self.device)
+        # if isinstance(jam.material, gs.materials.Rigid):
+        #     # 对于刚体，尝试从vgeoms获取顶点位置
+        #     current_mesh_pos = jam.vgeoms[0].vmesh.verts.to_numpy()  # 获取第一个可视化几何体的顶点位置
+        #     current_mesh_pos = torch.from_numpy(current_mesh_pos).to(self.device)
+        #     current_mesh_normals = jam.vgeoms[0].vmesh.vertex_normals.to_numpy()
+        #     current_mesh_normals = torch.from_numpy(current_mesh_normals).to(self.device)
+        # else:
+        #     # 对于其他类型（如MPM），使用原来的方式
+        #     current_mesh_pos = jam.solver.vverts_render.pos.to_numpy()
+        #     current_mesh_pos = torch.from_numpy(current_mesh_pos).to(self.device)
+        #     current_mesh_normals = None
         
         self.save_physical_params(sid, jam)
         # self.update_gs_pos

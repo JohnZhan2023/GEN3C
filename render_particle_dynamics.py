@@ -29,7 +29,7 @@ import time
 import cv2
 import warnings
 from utils.Scene_3d import Scene_3d
-from toolkit.render import render_gs, render_mixed_gs
+from toolkit.render import render_gs, render_mixed_gs, render_concat_gs
 from toolkit.optical_flow import render_optical_flow_2, flow_to_image
 
 warnings.filterwarnings("ignore")
@@ -192,7 +192,7 @@ def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=No
         background_color = [0, 0, 0]
 
         # 使用混合渲染：前景3DGS + 背景2DGS
-        render_image, render_alpha = render_mixed_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+        render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
         render_image = render_image[..., :3]
         render_image = render_image.squeeze(0)  # [H, W, 3]
         render_image = render_image.detach().cpu().numpy()  # 转换为numpy数组

@@ -164,7 +164,7 @@ class GaussianModel:
                 num_gaussians = first_frame_gs['opacities'].shape[0]
                 setattr(self, f"opacity_{frame_id:03d}", first_frame_gs['opacities'].clone().cuda().unsqueeze(1))
                 setattr(self, f"t0_{frame_id:03d}", torch.nn.Parameter(torch.ones(num_gaussians, dtype=torch.float32, device=scales.device)*24, requires_grad=True))
-                setattr(self, f"duration_{frame_id:03d}", torch.nn.Parameter(torch.full((num_gaussians,), 49.0, dtype=torch.float32, device=scales.device), requires_grad=True))
+                setattr(self, f"duration_{frame_id:03d}", torch.nn.Parameter(torch.full((num_gaussians,), 24.0, dtype=torch.float32, device=scales.device), requires_grad=True))
 
 
         return True
@@ -239,7 +239,7 @@ class GaussianModel:
             xyz = getattr(self, f"t_xyz_{t_idx:03d}")
             optimize_params.append({
                 "params": xyz,
-                "lr": 5e-5,
+                "lr": 3e-5,
                 "name": f"xyz_{t_idx:03d}",
             })
             xyz.requires_grad_(True)
@@ -262,17 +262,17 @@ class GaussianModel:
                 optimize_params.extend([
                     {
                         "params": opacity,
-                        "lr": 1.0,
+                        "lr": 2e-3,
                         "name": f"opacity_{t_idx:03d}",
                     },
                     {
                         "params": t0,
-                        "lr": 10.0,
+                        "lr": 1.0,
                         "name": f"t0_{t_idx:03d}",
                     },
                     {
                         "params": duration,
-                        "lr": 10.0,
+                        "lr": 1.0,
                         "name": f"duration_{t_idx:03d}",
                     }
                 ])
@@ -641,7 +641,7 @@ class GaussianModel:
             return torch.cat([original_features, new_features], dim=0)
         return self._shs_bg.float()
 
-    def save_generative_simulation(self, round_num = 1):
+    def save_generative_simulation(self, round_num = 1, semi_round = True):
         """
         save the xyz and calculate the velocity
         """
@@ -669,7 +669,7 @@ class GaussianModel:
                     'duration': duration,
                     'combined_opacity': combined_opacity,
                     },
-                    os.path.join(self.work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
+                    os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}{'_semi' if semi_round else ''}.pt"))
         print("save generative simulation to ", os.path.join(self.work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
 
     def get_velocity(self):

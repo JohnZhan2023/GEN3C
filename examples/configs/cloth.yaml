@@ -2,7 +2,7 @@ scene_name: cloth
 work_dir: "3d_result/cloth"
 data_path: "examples/imgs/cloth"
 prompt: "Thick white smoke slowly rises from the manhole cover, forming a dense semi-spherical cloud with rolling billows, the cover remains fully visible, background stays static."
-seed: 49
+seed: 23
 sub-gaussian: 0
 
 
@@ -13,7 +13,7 @@ gen3c_config:
   x_radius: 1.0
   y_radius: 0.05
   z_radius: -0.3
-  radius: 80
+  radius: 60
   trajectory: "spin_left"
   tilt_angle: 0
   arc_scale: 0.08
@@ -41,23 +41,37 @@ simulator_config:
   bottom_threshold: -100.0
   lift_height: 0.0
   
+  # 布料网格配置
+  cloth_width: 1.0    # 布料宽度
+  cloth_height: 1.0   # 布料高度
+  grid_x: 30         # 网格x方向分段数
+  grid_y: 30         # 网格y方向分段数
+  
+  # PBD求解器配置
+  pbd_options:
+    enable_collision: true
+    enable_self_collision: true
+    contact_resolve_time: 0.02
+    iterations: 20        # PBD求解迭代次数
+    damping: 0.03        # 阻尼系数
+  
   # 实体配置列表
   entities:
-
-    # PBD配置
     - type: "cloth"
       particle_size: 0.005
       material:
         type: "PBD"
-        rho: 800.0           # PBD密度参数
-        density_relaxation: 0.8  # 密度松弛参数
-        viscosity_relaxation: 0.0 # 粘度松弛参数
+        stretch_stiffness: 0.8    # 拉伸刚度
+        bend_stiffness: 0.5       # 弯曲刚度
+        shear_stiffness: 0.7      # 剪切刚度
+        friction: 0.5             # 摩擦系数
       transform:
         position: [0.0, 0.0, 0.0]
         rotation: [0.0, 0.0, 0.0]
         lift_height: 0.0
       visual:
-        color: [0.7, 0.7, 0.7, 0.5]
+        color: [0.2, 0.6, 0.8, 1.0]
+        vis_mode: "visual"
 
 video_config:
   sdedit_strengths: [0.55, 0.65, 0.75]

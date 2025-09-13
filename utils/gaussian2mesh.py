@@ -79,7 +79,7 @@ def get_gaussian_mesh_mapping(gaussian_data, mesh, output_dir="output"):
 def tsdf_reconstruction_from_saved_data(work_dir, output_dir="output", 
                                        voxel_length=0.02, sdf_trunc_factor=2.0,  # 增大截断因子，使mesh膨胀
                                        depth_trunc=20.0,
-                                       fill_holes=True, bottom_threshold=-1.0):
+                                       fill_holes=True, bottom_threshold=0.0):
     """
     从保存的RGB-D图像和相机位姿进行TSDF重建
     

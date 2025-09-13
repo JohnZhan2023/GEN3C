@@ -38,7 +38,6 @@ from seg_video import load_video, generate_masks, save_results
 from toolkit.imaging import process_mask_dict, save_mask_comparison 
 from toolkit.flow_visualization import process_image_sequence
 from toolkit.losses import combined_loss, gaussian_blur, hist_loss
-
 warnings.filterwarnings("ignore")
 
 # background_color=[209/255.0, 173/255.0, 124/255.0]
@@ -156,12 +155,22 @@ def run(args):
     global client_id, view_matrix, scene_name, latest_frame, keep_rendering, kf_gen, latest_viz, gaussians, opt, background, scene_dict, style_prompt, pt_gen, change_scene_name_by_user
     global sim, movement, exist_obj_names
 
+    if not args.semi_round:
+        front_view_id = len(args.camera_list) // 2
+        camera_indices = [front_view_id]
+    else:
+        front_view_id = len(args.camera_list) // 2
+        camera_indices = list(range(len(args.camera_list)))
+
+    optimized_cam_list = [args.camera_list[i] for i in camera_indices]
+
+
     ###### ------------------ Path loading ------------------ ######
     video_path = args.video_path
     work_dir = args.work_dir
     masks_dicts = []
     sam2_predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml", "segment_anything/checkpoints/sam2.1_hiera_large.pt")
-    for i, camera_id in enumerate(args.camera_list):
+    for i, camera_id in enumerate(optimized_cam_list):
         video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength[i]:.3f}/without_mask")
         # video_dir = f"{args.work_dir}/render_output"
         points = args.sam_prompt[i]
@@ -171,20 +180,18 @@ def run(args):
         # save_mask_comparison(original_mask, masks_dict[0], "comparison.png")
         masks_dicts.append(masks_dict)
     # save the first mask of each masks_dicts
-    for i, masks_dict in enumerate(masks_dicts):
-        mask = masks_dict[0]
-        mask = mask.astype(np.uint8)
-        mask = Image.fromarray(mask)
-        mask.save(f"tmp/mask_{i}.png")
+    # for i, masks_dict in enumerate(masks_dicts):
+    #     mask = masks_dict[0]
+    #     mask = mask.astype(np.uint8)
+    #     mask = Image.fromarray(mask)
+    #     mask.save(f"tmp/mask_{i}.png")
     
     gaussians = GaussianModel(sh_degree=0, sub_gaussian = args.sub_gaussian, init_scale = args.init_scale, dt=args.dt)
-
-    front_view_id = len(args.camera_list) // 2
 
     T = 49  # 总帧数
     frames_all = []
     # 加载视频帧
-    for i, camera_id in enumerate(args.camera_list):
+    for i, camera_id in enumerate(optimized_cam_list):
         video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength[i]:.3f}/without_mask/output")
         frames = sorted(os.listdir(video_dir))
         frames = [os.path.join(video_dir, frame) for frame in frames]
@@ -295,34 +302,30 @@ def run(args):
 
     # 创建优化器
     gaussians.training_4d_setup(T)
-
     pbar = tqdm(range(optimize_iterations))
+    record_step = optimize_iterations // 2
     for iter_idx in pbar:
-        if iter_idx < (optimize_iterations*2)//3:
-            camera_indices = [front_view_id]  # 只优化第一个相机
-            # camera_indices = list(range(len(args.camera_list)))
-        else:
-            camera_indices = list(range(len(args.camera_list)))  # 优化所有相机  # 只优化第一个相机
-            # camera_indices = [2]
-        if iter_idx % 500 == 0 and iter_idx > 0:
+        if iter_idx % record_step == 0:
             for i, camera_id in enumerate(args.camera_list):
-                if i not in camera_indices:
-                    continue
                 img_dir = render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
-            render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None)
+            if args.semi_round:
+                render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None)
         # 用于记录当前迭代的平均loss
         avg_visual_loss = 0
         avg_opacity_loss = 0
         avg_sim_loss = 0
         avg_total_loss = 0
         n_samples = 0
-
         for i, cam_id in enumerate(args.camera_list):
-            # 跳过不在当前优化范围内的相机
-            if i not in camera_indices:
+            if not args.semi_round and i != front_view_id:
                 continue
-                
-            frames_this_traj = frames_all[i]
+            if args.semi_round:
+                frames_this_traj = frames_all[i]
+                masks_list = masks_dicts[i]
+            else:
+                frames_this_traj = frames_all[0]
+                masks_list = masks_dicts[0]
+
             for tid in range(T):
                 cam = scene_3d.get_camera_by_id(i)
                 
@@ -361,38 +364,27 @@ def run(args):
                 render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
                 gt_image = frames_this_traj[tid].cuda()
                 
-                # 每100步保存一次渲染图像
-                # if iter_idx % 100 == 0:
-                #     save_dir = os.path.join(render_dir, f"intermediate_renders/iter_{iter_idx:04d}")
-                #     os.makedirs(save_dir, exist_ok=True)
-                #     # 保存render_image
-                #     render_vis = render_image.permute(1, 2, 0).detach().cpu().numpy()
-                #     render_vis = (render_vis * 255).clip(0, 255).astype(np.uint8)
-                #     imageio.imsave(os.path.join("tmp", f"cam_{i:02d}_frame_{tid:04d}.png"), render_vis)
-                #     # 保存带mask的render_image
-                #     mask_np = masks_dicts[i].get(tid)
-                #     mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
-                #     render_vis_with_mask = overlay_mask_on_image(render_image, mask_tensor, alpha=0.2)
-                #     imageio.imsave(os.path.join("tmp", f"cam_{i:02d}_frame_{tid:04d}_with_mask.png"), render_vis_with_mask)
-                
                 render_alpha = render_alpha.squeeze() # [H, W]
-                mask_np = masks_dicts[i].get(tid)
+                mask_np = masks_list.get(tid)
 
                 # mask loss
                 mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
                 alpha_with_mask = render_alpha * (1-mask_tensor)
-                opacity_outside = alpha_with_mask.mean() * 100.0 # 恢复原始权重
+                opacity_outside = alpha_with_mask.mean() * 0.0 # 恢复原始权重
                 # 主视角（camera_id=2）使用L1和SSIM
                 if i == front_view_id:  # 主视角
-                    l1_loss_val = l1_loss(render_image, gt_image) * 20
-                    visual_loss = l1_loss_val
+                    l1_loss_val = l1_loss(render_image, gt_image) * args.front_l1_loss_weight
+                    ssim_loss_val = (1 - ssim(render_image.unsqueeze(0), gt_image.unsqueeze(0))) * args.front_ssim_loss_weight  # SSIM loss
+                    visual_loss = l1_loss_val + ssim_loss_val
                 else:  # 其他视角
-                    visual_loss = l1_loss(render_image, gt_image) * 5
+                    l1_loss_val = l1_loss(render_image, gt_image) * args.other_l1_loss_weight
+                    ssim_loss_val = (1 - ssim(render_image.unsqueeze(0), gt_image.unsqueeze(0))) * args.other_ssim_loss_weight  # SSIM loss
+                    visual_loss = l1_loss_val + ssim_loss_val
         
                 # physic loss: sim loss and uncompressable loss
                 xyzs = gaussians.get_xyz(tid)
                 anchor_points = gaussians.get_anchor_points(tid)
-                sim_loss = F.l1_loss(xyzs, anchor_points) * 100 # 适当降低sim_loss的权重
+                sim_loss = F.l1_loss(xyzs, anchor_points) * args.sim_loss_weight # 适当降低sim_loss的权重
                 # merge loss
 
                 loss = visual_loss + opacity_outside + sim_loss
@@ -469,15 +461,16 @@ def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx, fix_camera=1):
 def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=None, is_bg=False, masks_dicts=None):
     img_dir = os.path.join(output_dir, f"render_video_{iter_idx}_{fix_camera}")
     os.makedirs(img_dir, exist_ok=True)
-    cams = scene_3d.interpolate_camera_params(inter_num=25)
     T = 49
-    redundancy = (len(cams) - T)//2
 
     for tid in range(T):
         if fix_camera is not None:
             cam = scene_3d.get_camera_by_id(fix_camera)  # 使用对应帧的相机
         else:
+            cams = scene_3d.interpolate_camera_params(inter_num=25)
+            redundancy = (len(cams) - T)//2
             cam = cams[tid+redundancy]
+            
 
         if not is_bg:
             # 获取前景高斯数据
@@ -512,6 +505,7 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
             
             # 使用混合渲染：前景3DGS + 背景2DGS
             render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+          
         else:
             # 只渲染背景
             bg_means = gaussians.get_xyz_bg()
@@ -609,6 +603,7 @@ if __name__ == "__main__":
     parser.add_argument("--config", type=str, required=False,
                       help='Path to config file')
     parser.add_argument("--round_num", type=int, default=1, help='Round number')
+    parser.add_argument("--semi_round", type=bool, default=False, help='Semi round')
     args = parser.parse_args()
     if args.config is not None:
         with open(args.config, 'r') as f:
@@ -618,7 +613,10 @@ if __name__ == "__main__":
         args.video_path = config["optimization_config"]["video_with_flow"]
         args.video_path = os.path.join(args.video_path, f"round_{args.round_num}")
         args.output_dir = config["work_dir"]
-        args.optimize_iterations = config["optimization_config"]["num_inference_steps"]
+        if not args.semi_round:
+            args.optimize_iterations = config["optimization_config"]["num_inference_steps"]
+        else:
+            args.optimize_iterations = config["optimization_config"]["num_inference_steps_semi_round"]
         args.camera_list = config["optimization_config"]["camera_list"]
         if OPTIMIZE_BG_DYNAMICS:
             args.sdedit_strength = config["optimization_config"]["bg_sdedit_strength"]
@@ -628,6 +626,11 @@ if __name__ == "__main__":
         args.init_scale = config["simulator_config"]["entities"][0]["particle_size"]
         args.sam_prompt = config["optimization_config"]["sam_prompt"]
         args.num_inference_steps_bg = config["optimization_config"]["num_inference_steps_bg"]
+        args.front_l1_loss_weight = config["optimization_config"]["front_l1_loss_weight"]
+        args.front_ssim_loss_weight = config["optimization_config"]["front_ssim_loss_weight"]
+        args.other_l1_loss_weight = config["optimization_config"]["other_l1_loss_weight"]
+        args.other_ssim_loss_weight = config["optimization_config"]["other_ssim_loss_weight"]
+        args.sim_loss_weight = config["optimization_config"]["sim_loss_weight"]
         args.dt = float(config["simulator_config"]["dt"]) * float(config["simulator_config"]["substeps"])
         print("args.camera_list", args.camera_list)
         print("args.sdedit_strength", args.sdedit_strength)

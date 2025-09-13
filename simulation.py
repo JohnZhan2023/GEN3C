@@ -41,7 +41,7 @@ def main(config_path, round_num):
     if round_num > 1:
         phys_dir = os.path.join(config['work_dir'], 'physical_params', f"round_{round_num-1}")
         particles_vel = load_physical_params(phys_dir, 384)[1]
-    scene_3d = Scene_3d(work_dir=config['work_dir'], bottom_threshold=config['simulator_config']['bottom_threshold'], round_num=round_num)
+    scene_3d = Scene_3d(work_dir=config['work_dir'], bottom_threshold=config['simulator_config']['bottom_threshold'], round_num=round_num, config=config)
 
     vis_frequency = 8
 
@@ -60,7 +60,12 @@ def main(config_path, round_num):
 
     # 最后才构建场景
     scene.build()
+
+
     entities = scene.entities
+    if config['scene_name'] == "cloth":
+        # 固定布料的一些点
+        entities[0].fix_particle(entities[0].find_closest_particle((0, 0, 20.0)))
     simulation_entity_id = config['simulator_config']['simulation_entity_id']
     entities = [entities[i] for i in simulation_entity_id]
 

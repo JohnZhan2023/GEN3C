@@ -137,7 +137,7 @@ def config_scene_3d(config, scene_3d):
                 upper_bound = max_bound,
                 grid_density = int(sim_config['grid_density']),
                 particle_size = float(sim_config["entities"][0]['particle_size']),
-                gravity = (0, 0, 9.8),
+                gravity = (-6, 0, 9.8),
             )
         )
         
@@ -293,4 +293,59 @@ def config_scene_3d(config, scene_3d):
             )
         )
         
+        return scene
+    if config["scene_name"] == "cloth":
+        sim_config = config['simulator_config']
+        
+        # 创建场景对象
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt       = 1e-1,
+                substeps = 10,
+            ),
+        )
+        
+        # 添加布料实体
+        cloth = scene.add_entity(
+            material = gs.materials.PBD.Cloth(
+                # static_friction=0.15 ,
+                # kinetic_friction=0.15,
+                # stretch_compliance=1e-7,
+                # bending_compliance=1e-5,
+                # stretch_relaxation=0.3,
+                # bending_relaxation=0.1,
+                # air_resistance=1e-3 
+            ),
+            morph = gs.morphs.Mesh(
+                # file = scene_3d.mesh_path,
+                file = "3d_result/cloth/mesh.obj",
+                scale = 1.0,
+                pos = (0, 0, 0.5),
+                euler = (0, 0, 0)
+            )
+        )     
+        return scene
+    if config["scene_name"] == "venice":
+        sim_config = config['simulator_config']
+        
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt = float(sim_config['dt']),
+                substeps = int(sim_config['substeps']),
+            ),
+        )
+        scene.add_entity(
+            material = gs.materials.Rigid(
+                friction = 0.5,  # 摩擦系数
+                coup_friction = 0.1,  # 耦合摩擦系数
+                coup_softness = 0.002,  # 耦合柔软度
+            ),
+            morph = gs.morphs.Mesh(
+                file = scene_3d.mesh_path,
+                pos = (0, 0, 0),
+                euler = (0, 0, 0)
+            )
+        )
         return scene
