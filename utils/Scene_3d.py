@@ -235,10 +235,8 @@ class Scene_3d:
         # 获取粒子位置并确保维度正确
         if isinstance(jam.material, gs.materials.Rigid):
 
-            current_mesh_pos = np.array(jam.vgeoms[0].vmesh.verts)  # 获取第一个可视化几何体的顶点位置
-            current_mesh_normals = np.array(jam.vgeoms[0].vmesh.normals)
+            current_mesh_pos = jam.get_pos().cpu().numpy()
             np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), current_mesh_pos)
-            np.save(os.path.join(self.physical_params_dir, f"{sid:04d}_normals.npy"), current_mesh_normals)
         else:
             particles_xyzs = jam.solver.particles.pos.to_numpy()
             particles_vels = jam.solver.particles.vel.to_numpy()

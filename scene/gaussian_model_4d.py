@@ -30,7 +30,7 @@ import numpy as np
 def load_physical_params(phys_dir: str, frame_id: int) -> torch.Tensor:
     """加载physical_params作为前景高斯点"""
     params_path = os.path.join(phys_dir, f"{frame_id:04d}.npy")
-    params = np.load(params_path)
+    params = np.load(params_path)[None, ...]
     return torch.from_numpy(params).float()
 
 def analyze_tensor_stats(name, tensor):
@@ -39,7 +39,7 @@ def analyze_tensor_stats(name, tensor):
 
 class GaussianModel:
     ###### ------------------ Basic Gaussian Attributes ------------------ ######
-    def __init__(self, sh_degree=3, sub_gaussian=0, init_scale=0.03, subgaussian_size_min=0.001, subgaussian_size_max=0.01, dt=0.01, simulation_id=None):
+    def __init__(self, sh_degree=3, sub_gaussian=0, init_scale=0.03, subgaussian_size_min=0.001, subgaussian_size_max=0.01, dt=0.01, simulation_id=None, config=None):
         """
         args:
             previous_gaussian : GaussianModel; We take all of its 3DGS particles, freeze them and use them for rendering only.
@@ -57,6 +57,7 @@ class GaussianModel:
         self.subgaussian_size_max = subgaussian_size_max
         self.dt = float(dt)
         self.simulation_id = simulation_id
+        self.config = config
 
         # background gs
         self._xyz_bg = torch.empty(0)
@@ -97,8 +98,8 @@ class GaussianModel:
         self._xyz_bg = background_gs['means'].cuda().requires_grad_(True)
         self._shs_bg = background_gs['sh0'].cuda().requires_grad_(True)
         self._scaling_bg = background_gs['scales'].cuda().requires_grad_(True)
-        self._rotation_bg = background_gs['quats'].cuda().requires_grad_(False)
-        self._opacity_bg = background_gs['opacities'].cuda().unsqueeze(1).requires_grad_(False)
+        self._rotation_bg = background_gs['quats'].cuda().requires_grad_(True)
+        self._opacity_bg = background_gs['opacities'].cuda().unsqueeze(1).requires_grad_(True)
         
         # 记录原始背景高斯球的数量
         self._original_bg_count = self._xyz_bg.shape[0]
@@ -106,7 +107,7 @@ class GaussianModel:
         # 初始化时间属性，设置为可学习的参数，使用float类型
         num_bg_gaussians = self._xyz_bg.shape[0]
         self._t0_bg = torch.nn.Parameter(torch.ones(num_bg_gaussians, dtype=torch.float32, device=self._xyz_bg.device)*24, requires_grad=True)
-        self._duration_bg = torch.nn.Parameter(torch.full((num_bg_gaussians,), 100.0, dtype=torch.float32, device=self._xyz_bg.device), requires_grad=True)
+        self._duration_bg = torch.nn.Parameter(torch.full((num_bg_gaussians,), 24.0, dtype=torch.float32, device=self._xyz_bg.device), requires_grad=True)
 
     def load_optimized_background(self, work_dir):
         """加载优化后的背景高斯
@@ -129,14 +130,21 @@ class GaussianModel:
         self._original_bg_count = self._xyz_bg.shape[0]
 
     def load_from_work_dir(self, work_dir):
+        if self.config['scene_name'] == "venice":
+            gs_representation = True
+        else:
+            gs_representation = False
         self.work_dir = work_dir
         # 加载优化后的背景高斯
         self.load_normal_background(work_dir)
 
         # set the foreground gs using the first frame
-        gs_dir = os.path.join(work_dir, "3d", "ckpts")
-        first_frame_gs = torch.load(os.path.join(gs_dir, "ckpt_9999_rank0.pt"))['splats']
-
+        if not gs_representation:
+            gs_dir = os.path.join(work_dir, "3d", "ckpts")
+            first_frame_gs = torch.load(os.path.join(gs_dir, "ckpt_9999_rank0.pt"))['splats']
+        else:
+            gs_dir = os.path.join(work_dir, "foreground", "foreground.pt")
+            first_frame_gs = torch.load(gs_dir)['splats']
 
         scales = first_frame_gs['scales'].cuda()
         rotation = first_frame_gs['quats'].cuda()
@@ -149,8 +157,10 @@ class GaussianModel:
         self.num_frames = len(physical_params_files)
 
         physic_initial_points = load_physical_params(physical_params_dir, 0)[0]
-
-        means = first_frame_gs['anchor_points'].cuda().clone()
+        if not gs_representation:
+            means = first_frame_gs['anchor_points'].cuda().clone()
+        else:
+            means = first_frame_gs['means'].cuda().clone()
         for frame_id in range(self.num_frames):
             genesis_points = load_physical_params(physical_params_dir, frame_id*8)[0]
             t_xyz = means + genesis_points.cuda() - physic_initial_points.cuda()
@@ -447,19 +457,25 @@ class GaussianModel:
         # 如果有新添加的高斯球，只优化新的部分
         if hasattr(self, '_new_xyz_bg'):
             optimize_params.extend([
-                {"params": self._new_xyz_bg, "lr": 5e-3, "name": "xyz_bg_new"},
-                {"params": self._new_scaling_bg, "lr": 1e-2, "name": "scaling_bg_new"},
-                {"params": self._new_shs_bg, "lr": 3e-3, "name": "shs_bg_new"},
-                {"params": self._new_opacity_bg, "lr": 1e-2, "name": "opacity_bg_new"},
-                {"params": self._t0_bg, "lr": 10, "name": "t0_bg_new"},
-                {"params": self._duration_bg, "lr": 10, "name": "duration_bg_new"}
+                {"params": self._xyz_bg, "lr": 5e-3, "name": "xyz_bg_new"},
+                {"params": self._scaling_bg, "lr": 1e-2, "name": "scaling_bg_new"},
+                {"params": self._shs_bg, "lr": 3e-3, "name": "shs_bg_new"},
+                {"params": self._opacity_bg, "lr": 1e-2, "name": "opacity_bg_new"},
+                {"params": self._t0_bg, "lr": 1.0, "name": "t0_bg_new"},
+                {"params": self._duration_bg, "lr": 1.0, "name": "duration_bg_new"}
             ])
             self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
         else:
             # 如果没有新的高斯球，就创建一个虚拟参数，避免优化器报错
             # dummy_param = nn.Parameter(torch.zeros(1, device=self._xyz_bg.device), requires_grad=False)
             optimize_params.extend([
-                {"params": self._scaling_bg, "lr": 0.10, "name": "scaling_bg"},
+                {"params": self._xyz_bg, "lr": 5e-3, "name": "xyz_bg"},
+                {"params": self._scaling_bg, "lr": 1e-2, "name": "scaling_bg"},
+                {"params": self._shs_bg, "lr": 3e-3, "name": "shs_bg"},
+                {"params": self._rotation_bg, "lr": 1e-2, "name": "rotation_bg"},
+                {"params": self._opacity_bg, "lr": 1e-2, "name": "opacity_bg"},
+                {"params": self._t0_bg, "lr": 1.0, "name": "t0_bg"},
+                {"params": self._duration_bg, "lr": 1.0, "name": "duration_bg"},
             ])
             self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
         

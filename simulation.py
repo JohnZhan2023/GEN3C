@@ -88,14 +88,25 @@ def main(config_path, round_num):
     T = config['simulator_config']['T']
 
     for i in range(T):
-        scene.step()
+
+
         
         if i % vis_frequency == 0:
             render_out = cam.render()
             for entity in entities:
                 scene_3d.update(i, entity)
+        entity_update(entities, config, i)
+        scene.step()
 
     cam.stop_recording(save_to_filename = scene_3d.simulation_dir + f'/object_{round_num}.mp4', fps = 24)
+
+def entity_update(entities, config, i):
+    if config['scene_name'] == "venice":
+        direction = np.array([1, -1, 0])
+        entity = entities[0]
+        current_pos = entity.get_pos().cpu().numpy()
+        entity.set_pos(current_pos + direction * 0.001)
+    pass
 
 if __name__ == "__main__":
     import argparse

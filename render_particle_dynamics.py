@@ -90,7 +90,7 @@ def run(args):
     work_dir = args.work_dir
 
     
-    gaussians = GaussianModel(sh_degree=0, init_scale=args.init_scale, sub_gaussian=args.sub_gaussian, simulation_id=args.simulation_id)
+    gaussians = GaussianModel(sh_degree=0, init_scale=args.init_scale, sub_gaussian=args.sub_gaussian, simulation_id=args.simulation_id, config=args.config)
     if args.round_num > 1:
         print(f"=========== load gs from {args.round_num - 1} rount ==========")
         gaussians.load_from_work_dir_further(work_dir, args.round_num)
@@ -108,7 +108,7 @@ def run(args):
 
 
     ###### ------------------ Load Scene ------------------ ######
-    scene_3d = Scene_3d(work_dir)
+    scene_3d = Scene_3d(work_dir, config=args.config)
 
     scene_3d.load_camera_params(args.camera_list)
 
@@ -242,6 +242,7 @@ if __name__ == "__main__":
         args.sub_gaussian = config["sub-gaussian"]
         args.init_scale = config["simulator_config"]["entities"][0]["particle_size"]
         args.simulation_id = config["simulator_config"]["simulation_entity_id"]
+        args.config = config
         print("args.camera_list", args.camera_list)
 
 

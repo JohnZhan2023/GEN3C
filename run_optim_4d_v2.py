@@ -42,7 +42,6 @@ warnings.filterwarnings("ignore")
 
 # background_color=[209/255.0, 173/255.0, 124/255.0]
 background_color = [0, 0, 0]
-OPTIMIZE_BG_DYNAMICS = False
 
 
 def overlay_mask_on_image(render_image, mask_tensor, alpha=0.3, save_path=None):
@@ -170,7 +169,9 @@ def run(args):
     work_dir = args.work_dir
     masks_dicts = []
     sam2_predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml", "segment_anything/checkpoints/sam2.1_hiera_large.pt")
-    for i, camera_id in enumerate(optimized_cam_list):
+    for i, camera_id in enumerate(args.camera_list):
+        if i not in camera_indices:
+            continue
         video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength[i]:.3f}/without_mask")
         # video_dir = f"{args.work_dir}/render_output"
         points = args.sam_prompt[i]
@@ -186,7 +187,7 @@ def run(args):
     #     mask = Image.fromarray(mask)
     #     mask.save(f"tmp/mask_{i}.png")
     
-    gaussians = GaussianModel(sh_degree=0, sub_gaussian = args.sub_gaussian, init_scale = args.init_scale, dt=args.dt)
+    gaussians = GaussianModel(sh_degree=0, sub_gaussian = args.sub_gaussian, init_scale = args.init_scale, dt=args.dt, config=args.config)
 
     T = 49  # 总帧数
     frames_all = []
@@ -220,14 +221,14 @@ def run(args):
     gaussians_dir = os.path.join(output_dir, "gaussians")  # 高斯数据保存目录
     images_dir = os.path.join(output_dir, "images")  # 添加图像保存目录
     if OPTIMIZE_BG_DYNAMICS:
-        render_dir = os.path.join(output_dir, "optimization_render_bg", f"{args.optimize_iterations}")
+        render_dir = os.path.join(output_dir, "optimization_render_bg", f"round_{args.round_num}")
         os.makedirs(render_dir, exist_ok=True)
     os.makedirs(output_dir, exist_ok=True)
     os.makedirs(gaussians_dir, exist_ok=True)
     os.makedirs(images_dir, exist_ok=True)  # 创建图像保存目录
 
     ###### ------------------ Load Scene ------------------ ######
-    scene_3d = Scene_3d(work_dir)
+    scene_3d = Scene_3d(work_dir, config=args.config)
 
     scene_3d.load_camera_params(args.camera_list)
 
@@ -238,13 +239,19 @@ def run(args):
         # gaussians.training_bg_setup(T)
         gaussians.load_normal_background(work_dir, T)
         gaussians.training_bg_setup(T)
+        render_step = args.num_inference_steps_bg // 4
         for iter_idx in tqdm(range(args.num_inference_steps_bg)):
 
             for i, cam_id in enumerate(args.camera_list):
-                frames_this_traj = frames_all[i]
+                if not args.semi_round and i != front_view_id:
+                    continue
+                if args.semi_round:
+                    frames_this_traj = frames_all[i]
+                    masks_list = masks_dicts[i]
+                else:
+                    frames_this_traj = frames_all[0]
+                    masks_list = masks_dicts[0]
                 for tid in range(T):
-                    if tid != 48:
-                        continue
                     cam = scene_3d.get_camera_by_id(i)
                     bg_means = gaussians.get_xyz_bg()
                     bg_quats = gaussians.get_rotation_bg()
@@ -259,7 +266,7 @@ def run(args):
                     render_image = render_image[..., :3]
                     render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
                     gt_image = frames_this_traj[tid].cuda()
-                    mask_np = masks_dicts[i].get(tid)
+                    mask_np = masks_list.get(tid)
                     # kernel = np.ones((10, 10), np.uint8)
                     # mask_np = cv2.dilate(mask_np, kernel, iterations=1)
                     mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
@@ -271,7 +278,7 @@ def run(args):
                     
                     # 收集梯度信息
                     gaussians.accumulate_bg_gradients()
-                if iter_idx % 50 == 0:
+                if iter_idx % render_step == 0:
                     render_bg_dynamics(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
 
 
@@ -285,7 +292,6 @@ def run(args):
 
         gaussians.save_optimized_background()
         print("Background dynamics optimization finished.")
-        exit()
 
     #=========================== 优化背景高斯点 ===========================
 
@@ -613,6 +619,7 @@ if __name__ == "__main__":
         args.video_path = config["optimization_config"]["video_with_flow"]
         args.video_path = os.path.join(args.video_path, f"round_{args.round_num}")
         args.output_dir = config["work_dir"]
+        OPTIMIZE_BG_DYNAMICS = config["optimize_bg_dynamics"]
         if not args.semi_round:
             args.optimize_iterations = config["optimization_config"]["num_inference_steps"]
         else:
@@ -632,6 +639,7 @@ if __name__ == "__main__":
         args.other_ssim_loss_weight = config["optimization_config"]["other_ssim_loss_weight"]
         args.sim_loss_weight = config["optimization_config"]["sim_loss_weight"]
         args.dt = float(config["simulator_config"]["dt"]) * float(config["simulator_config"]["substeps"])
+        args.config = config
         print("args.camera_list", args.camera_list)
         print("args.sdedit_strength", args.sdedit_strength)
 
