@@ -86,7 +86,7 @@ optimization_config:
   # sdedit_strength: [0.70, 0.55, 0.75, 0.65, 0.65]  # 添加一个值使长度匹配
   bg_sdedit_strength: [0.65,  0.65,  0.65]  # 添加一个值使长度匹配
   # camera_list: [83, 99, 113, 121, 129, 145, 159]
-  sam_prompt: [[[426, 352]], [[640, 352]],  [[854, 352]]]
+  sam_prompt: [[[426, 352]], [[640, 600]],  [[854, 352]]]
 
   front_l1_loss_weight: 20
   front_ssim_loss_weight: 20

@@ -181,11 +181,11 @@ def run(args):
         # save_mask_comparison(original_mask, masks_dict[0], "comparison.png")
         masks_dicts.append(masks_dict)
     # save the first mask of each masks_dicts
-    # for i, masks_dict in enumerate(masks_dicts):
-    #     mask = masks_dict[0]
-    #     mask = mask.astype(np.uint8)
-    #     mask = Image.fromarray(mask)
-    #     mask.save(f"tmp/mask_{i}.png")
+    for i, masks_dict in enumerate(masks_dicts):
+        mask = masks_dict[0]
+        mask = mask.astype(np.uint8)
+        mask = Image.fromarray(mask)
+        mask.save(f"tmp/mask_{i}.png")
     
     gaussians = GaussianModel(sh_degree=0, sub_gaussian = args.sub_gaussian, init_scale = args.init_scale, dt=args.dt, config=args.config)
 
@@ -240,7 +240,13 @@ def run(args):
         gaussians.load_normal_background(work_dir, T)
         gaussians.training_bg_setup(T)
         render_step = args.num_inference_steps_bg // 4
-        for iter_idx in tqdm(range(args.num_inference_steps_bg)):
+        pbar = tqdm(range(args.num_inference_steps_bg))
+        for iter_idx in pbar:
+            # 用于记录当前迭代的平均loss
+            avg_l1_loss = 0
+            avg_ssim_loss = 0
+            avg_total_loss = 0
+            n_samples = 0
 
             for i, cam_id in enumerate(args.camera_list):
                 if not args.semi_round and i != front_view_id:
@@ -253,16 +259,14 @@ def run(args):
                     masks_list = masks_dicts[0]
                 for tid in range(T):
                     cam = scene_3d.get_camera_by_id(i)
-                    bg_means = gaussians.get_xyz_bg()
+                    bg_means = gaussians.get_xyz_bg(tid)
                     bg_quats = gaussians.get_rotation_bg()
                     bg_scales = gaussians.get_scaling_bg()
-                    bg_opacities = gaussians.get_opacity_bg()
-                    bg_colors = gaussians.get_features_bg(tid)
+                    bg_opacities = gaussians.get_opacity_bg(tid)
+                    bg_colors = gaussians.get_features_bg()
 
                     # use 2dgs rendering
                     render_image, render_alpha = render_gs(cam, bg_means, bg_quats, bg_scales, bg_opacities, bg_colors, background_color)  # [1, H, W, 3]
-                    render_image = render_image[..., :3]
-                    
                     render_image = render_image[..., :3]
                     render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
                     gt_image = frames_this_traj[tid].cuda()
@@ -270,24 +274,46 @@ def run(args):
                     # kernel = np.ones((10, 10), np.uint8)
                     # mask_np = cv2.dilate(mask_np, kernel, iterations=1)
                     mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
-                    l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=(mask_tensor!=0))
-                    # overlay_mask_on_image(render_image, mask_tensor, alpha=0.3, save_path=f"tmp/render_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png")
-                    # overlay_mask_on_image(gt_image, mask_tensor, alpha=0.3, save_path=f"tmp/gt_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png")
-                    loss = l1_loss_val 
+                    render_image = render_image * (1-mask_tensor)
+                    gt_image = gt_image * (1-mask_tensor)
+                    l1_loss_val = F.l1_loss(render_image, gt_image)* 20
+                    ssim_loss_val = (1 - ssim(render_image.unsqueeze(0), gt_image.unsqueeze(0))) * 5
+
+                    overlay_mask_on_image(render_image, mask_tensor, alpha=0.3, save_path=f"tmp/render_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png")
+                    overlay_mask_on_image(gt_image, mask_tensor, alpha=0.3, save_path=f"tmp/gt_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png")
+                    loss = l1_loss_val + ssim_loss_val
                     loss.backward()
                     
+                    # 累积loss值
+                    avg_l1_loss += l1_loss_val.item()
+                    avg_ssim_loss += ssim_loss_val.item()
+                    avg_total_loss += loss.item()
+                    n_samples += 1
+                    
                     # 收集梯度信息
-                    gaussians.accumulate_bg_gradients()
+                    # gaussians.accumulate_bg_gradients()
                 if iter_idx % render_step == 0:
                     render_bg_dynamics(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
 
 
             # 检查是否需要进行致密化
-            densified = gaussians.densify_background_gaussians(iter_idx)
-            if densified:
-                print(f"Densified: {densified}")
+            # if iter_idx % 10 == 0:
+            #     densified = gaussians.densify_background_gaussians(iter_idx)
+            #     if densified:
+            #         print(f"Densified: {densified}")
             gaussians.optimizer.step()
             gaussians.optimizer.zero_grad(set_to_none=True)
+
+            # 更新进度条
+            if n_samples > 0:
+                avg_l1_loss /= n_samples
+                avg_ssim_loss /= n_samples
+                avg_total_loss /= n_samples
+                pbar.set_postfix({
+                    'L1': f'{avg_l1_loss:.4f}',
+                    'SSIM': f'{avg_ssim_loss:.4f}',
+                    'Total': f'{avg_total_loss:.4f}'
+                })
 
 
         gaussians.save_optimized_background()

@@ -25,6 +25,12 @@ segment_config:
 
 
 simulator_config:
+
+  mesh_config:
+    voxel_length: 0.01
+    sdf_trunc_factor: 2.0
+    depth_trunc: 20.0
+    fill_holes: True
   # 全局场景配置
   dt: 4e-4
   substeps: 5
