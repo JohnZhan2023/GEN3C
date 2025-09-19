@@ -29,7 +29,7 @@ import time
 import cv2
 import warnings
 from utils.Scene_3d import Scene_3d
-from toolkit.render import render_gs, render_mixed_gs, render_concat_gs
+from toolkit.render import render_gs, render_mixed_gs, render_concat_gs, render_2d_gs
 from toolkit.optical_flow import render_optical_flow_2, flow_to_image
 
 warnings.filterwarnings("ignore")
@@ -89,6 +89,17 @@ def run(args):
     ###### ------------------ Path loading ------------------ ######
     work_dir = args.work_dir
 
+    cfg = args.config
+    scene_name = cfg["scene_name"]
+    sky_pic = f"examples/imgs/{scene_name}/sky.png"
+    if os.path.exists(sky_pic):
+        sky_pic = imageio.imread(sky_pic)
+        sky_pic = np.array(sky_pic)
+        sky_pic = sky_pic/255.0
+        sky_pic = torch.from_numpy(sky_pic).to("cuda")
+    else:
+        sky_pic = None
+
     
     gaussians = GaussianModel(sh_degree=0, init_scale=args.init_scale, sub_gaussian=args.sub_gaussian, simulation_id=args.simulation_id, config=args.config)
     if args.round_num > 1:
@@ -97,6 +108,7 @@ def run(args):
 
     else:
         print("=========== initial gs ==========")
+        gaussians.load_normal_background(work_dir)
         gaussians.load_from_work_dir(work_dir)
     # 设置输出目录
     output_dir = args.work_dir
@@ -115,13 +127,14 @@ def run(args):
     for i, camera_id in enumerate(args.camera_list):
         flow_dir = os.path.join(render_dir, f"render_video_{args.camera_list[i]}_flow")
         os.makedirs(flow_dir, exist_ok=True)
-        img_dir = render_final_result(scene_3d, gaussians, render_dir, flow_dir, fix_camera=i)
+
+        img_dir = render_final_result(scene_3d, gaussians, render_dir, flow_dir, fix_camera=i, sky_pic=sky_pic)
 
     # render_final_result(scene_3d, gaussians, render_dir,flow_dir=None, fix_camera=None)
 
 
 
-def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=None):
+def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=None, sky_pic=None):
     T = 49
     # camera_list = [0, 10, 65, 108, 45]
     camera_list = scene_3d.camera_list
@@ -192,8 +205,13 @@ def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=No
         background_color = [0, 0, 0]
 
         # 使用混合渲染：前景3DGS + 背景2DGS
-        render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+        if gaussians.config["scene_name"] == "venice":
+            render_image, render_alpha = render_2d_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+        else:
+            render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
         render_image = render_image[..., :3]
+        # merge with the sky pic
+        # render_image = render_alpha * render_image + (1 - render_alpha) * sky_pic
         render_image = render_image.squeeze(0)  # [H, W, 3]
         render_image = render_image.detach().cpu().numpy()  # 转换为numpy数组
         # analyze the render_image's value range

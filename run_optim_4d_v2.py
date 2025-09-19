@@ -28,8 +28,9 @@ import time
 import cv2
 from scipy.ndimage import distance_transform_edt
 import warnings
+
 from utils.Scene_3d import Scene_3d
-from toolkit.render import render_gs, render_mixed_gs, render_concat_gs
+from toolkit.render import render_gs, render_mixed_gs, render_concat_gs, render_2d_gs
 from toolkit.utils import create_gradient_mask
 import sys
 sys.path.append("segment_anything")
@@ -161,14 +162,43 @@ def run(args):
         front_view_id = len(args.camera_list) // 2
         camera_indices = list(range(len(args.camera_list)))
 
+    print(f"camera_indices: {camera_indices}")
+
     optimized_cam_list = [args.camera_list[i] for i in camera_indices]
 
 
     ###### ------------------ Path loading ------------------ ######
     video_path = args.video_path
     work_dir = args.work_dir
-    masks_dicts = []
+    
+    # 加载天空图像
+    scene_name = args.config["scene_name"]
+    background_mask = False
     sam2_predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml", "segment_anything/checkpoints/sam2.1_hiera_large.pt")
+
+    obj_masks_dicts = []
+    if args.config["scene_name"] == "venice":
+        background_mask = True
+        for i, camera_id in enumerate(args.camera_list):
+            if i not in camera_indices:
+                continue
+            video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength[i]:.3f}/without_mask")
+            # video_dir = f"{args.work_dir}/render_output"
+            current_mask = os.path.join(args.work_dir, "3d", "masks", f"{camera_id:03d}.png")
+            
+            # 直接使用第一帧mask传播到后续帧
+            from seg_video import propagate_mask_from_first_frame
+            masks_dict = propagate_mask_from_first_frame(
+                video_dir + "/output.mp4", 
+                current_mask, 
+                sam2_predictor, 
+                args=args
+            )
+            
+            # original_mask = masks_dict[0].copy()
+            # save_mask_comparison(original_mask, masks_dict[0], "comparison.png")
+            obj_masks_dicts.append(masks_dict)
+    masks_dicts = []
     for i, camera_id in enumerate(args.camera_list):
         if i not in camera_indices:
             continue
@@ -182,17 +212,21 @@ def run(args):
         masks_dicts.append(masks_dict)
     # save the first mask of each masks_dicts
     for i, masks_dict in enumerate(masks_dicts):
-        mask = masks_dict[0]
-        mask = mask.astype(np.uint8)
-        mask = Image.fromarray(mask)
-        mask.save(f"tmp/mask_{i}.png")
-    
+        for tid in range(len(masks_dict)):
+            mask = masks_dict[tid]
+            mask = mask.astype(np.uint8)
+            mask = Image.fromarray(mask)
+            mask.save(f"tmp/mask_{i}_{tid}.png")
+
+
     gaussians = GaussianModel(sh_degree=0, sub_gaussian = args.sub_gaussian, init_scale = args.init_scale, dt=args.dt, config=args.config)
 
     T = 49  # 总帧数
     frames_all = []
     # 加载视频帧
-    for i, camera_id in enumerate(optimized_cam_list):
+    for i, camera_id in enumerate(args.camera_list):
+        if i not in camera_indices:
+            continue
         video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength[i]:.3f}/without_mask/output")
         frames = sorted(os.listdir(video_dir))
         frames = [os.path.join(video_dir, frame) for frame in frames]
@@ -237,8 +271,12 @@ def run(args):
     if OPTIMIZE_BG_DYNAMICS:
         print("Optimizing background dynamics...")
         # gaussians.training_bg_setup(T)
-        gaussians.load_normal_background(work_dir, T)
+        if args.config["scene_name"] in ["None", "venice", "snow_man"]:
+            gaussians.load_normal_background(work_dir, T, add_foreground=True)
+        else:
+            gaussians.load_normal_background(work_dir, T)
         gaussians.training_bg_setup(T)
+        
         render_step = args.num_inference_steps_bg // 4
         pbar = tqdm(range(args.num_inference_steps_bg))
         for iter_idx in pbar:
@@ -246,6 +284,7 @@ def run(args):
             avg_l1_loss = 0
             avg_ssim_loss = 0
             avg_total_loss = 0
+            avg_opacity_inside_loss = 0
             n_samples = 0
 
             for i, cam_id in enumerate(args.camera_list):
@@ -254,40 +293,45 @@ def run(args):
                 if args.semi_round:
                     frames_this_traj = frames_all[i]
                     masks_list = masks_dicts[i]
+ 
                 else:
                     frames_this_traj = frames_all[0]
                     masks_list = masks_dicts[0]
+       
                 for tid in range(T):
                     cam = scene_3d.get_camera_by_id(i)
                     bg_means = gaussians.get_xyz_bg(tid)
-                    bg_quats = gaussians.get_rotation_bg()
-                    bg_scales = gaussians.get_scaling_bg()
+                    bg_quats = gaussians.get_rotation_bg(tid)
+                    bg_scales = gaussians.get_scaling_bg(tid)
                     bg_opacities = gaussians.get_opacity_bg(tid)
-                    bg_colors = gaussians.get_features_bg()
+                    bg_colors = gaussians.get_features_bg(tid)
+
 
                     # use 2dgs rendering
                     render_image, render_alpha = render_gs(cam, bg_means, bg_quats, bg_scales, bg_opacities, bg_colors, background_color)  # [1, H, W, 3]
+      
                     render_image = render_image[..., :3]
+
                     render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
                     gt_image = frames_this_traj[tid].cuda()
                     mask_np = masks_list.get(tid)
-                    # kernel = np.ones((10, 10), np.uint8)
-                    # mask_np = cv2.dilate(mask_np, kernel, iterations=1)
                     mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
-                    render_image = render_image * (1-mask_tensor)
-                    gt_image = gt_image * (1-mask_tensor)
+                    if not background_mask:
+                        mask_tensor = 1 - mask_tensor
+                    render_image = render_image * (mask_tensor)
+                    gt_image = gt_image * (mask_tensor)
                     l1_loss_val = F.l1_loss(render_image, gt_image)* 20
                     ssim_loss_val = (1 - ssim(render_image.unsqueeze(0), gt_image.unsqueeze(0))) * 5
 
-                    overlay_mask_on_image(render_image, mask_tensor, alpha=0.3, save_path=f"tmp/render_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png")
-                    overlay_mask_on_image(gt_image, mask_tensor, alpha=0.3, save_path=f"tmp/gt_iter{iter_idx:04d}_cam{i:02d}_frame{tid:04d}.png")
-                    loss = l1_loss_val + ssim_loss_val
+           
+                    loss = l1_loss_val + ssim_loss_val 
                     loss.backward()
                     
                     # 累积loss值
                     avg_l1_loss += l1_loss_val.item()
                     avg_ssim_loss += ssim_loss_val.item()
                     avg_total_loss += loss.item()
+
                     n_samples += 1
                     
                     # 收集梯度信息
@@ -296,11 +340,6 @@ def run(args):
                     render_bg_dynamics(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
 
 
-            # 检查是否需要进行致密化
-            # if iter_idx % 10 == 0:
-            #     densified = gaussians.densify_background_gaussians(iter_idx)
-            #     if densified:
-            #         print(f"Densified: {densified}")
             gaussians.optimizer.step()
             gaussians.optimizer.zero_grad(set_to_none=True)
 
@@ -312,6 +351,7 @@ def run(args):
                 pbar.set_postfix({
                     'L1': f'{avg_l1_loss:.4f}',
                     'SSIM': f'{avg_ssim_loss:.4f}',
+                    'Opacity': f'{avg_opacity_inside_loss:.4f}',
                     'Total': f'{avg_total_loss:.4f}'
                 })
 
@@ -321,10 +361,15 @@ def run(args):
 
     #=========================== 优化背景高斯点 ===========================
 
+
+    if not OPTIMIZE_BG_DYNAMICS:
+        gaussians.load_normal_background(work_dir, T)
+
     if args.round_num > 1:
         gaussians.load_from_work_dir_further(work_dir, args.round_num)
     else:
         gaussians.load_from_work_dir(work_dir)
+
         # 设置输出目录
     output_dir = args.work_dir
 
@@ -354,9 +399,13 @@ def run(args):
             if args.semi_round:
                 frames_this_traj = frames_all[i]
                 masks_list = masks_dicts[i]
+                if args.config["scene_name"] == "venice":
+                    obj_masks_list = obj_masks_dicts[i]
             else:
                 frames_this_traj = frames_all[0]
                 masks_list = masks_dicts[0]
+                if args.config["scene_name"] == "venice":
+                    obj_masks_list = obj_masks_dicts[0]
 
             for tid in range(T):
                 cam = scene_3d.get_camera_by_id(i)
@@ -391,25 +440,37 @@ def run(args):
                 }
 
                 # 使用混合渲染：前景3DGS + 背景2DGS
-                render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color = background_color)  # [1, H, W, 3]
+                if gaussians.config["scene_name"] == "venice":
+                    render_image, render_alpha = render_2d_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+                else:
+                    render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+                # render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color = background_color)  # [1, H, W, 3]
+
                 render_image = render_image[..., :3]
                 render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
                 gt_image = frames_this_traj[tid].cuda()
                 
                 render_alpha = render_alpha.squeeze() # [H, W]
                 mask_np = masks_list.get(tid)
+                if args.config["scene_name"] == "venice":
+                    obj_mask_np = obj_masks_list.get(tid)
+                    mask_np = obj_mask_np | mask_np
 
                 # mask loss
                 mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
                 alpha_with_mask = render_alpha * (1-mask_tensor)
                 opacity_outside = alpha_with_mask.mean() * 0.0 # 恢复原始权重
+
+                no_loss_mask = 1 - mask_tensor
+ 
+
                 # 主视角（camera_id=2）使用L1和SSIM
                 if i == front_view_id:  # 主视角
-                    l1_loss_val = l1_loss(render_image, gt_image) * args.front_l1_loss_weight
+                    l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=no_loss_mask) * args.front_l1_loss_weight
                     ssim_loss_val = (1 - ssim(render_image.unsqueeze(0), gt_image.unsqueeze(0))) * args.front_ssim_loss_weight  # SSIM loss
                     visual_loss = l1_loss_val + ssim_loss_val
                 else:  # 其他视角
-                    l1_loss_val = l1_loss(render_image, gt_image) * args.other_l1_loss_weight
+                    l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=no_loss_mask) * args.other_l1_loss_weight
                     ssim_loss_val = (1 - ssim(render_image.unsqueeze(0), gt_image.unsqueeze(0))) * args.other_ssim_loss_weight  # SSIM loss
                     visual_loss = l1_loss_val + ssim_loss_val
         
@@ -458,15 +519,14 @@ def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx, fix_camera=1):
     
     for tid in range(T):
         # 获取背景高斯数据
-        bg_means = gaussians.get_xyz_bg()
-        bg_quats = gaussians.get_rotation_bg()
-        bg_scales = gaussians.get_scaling_bg()
+        bg_means = gaussians.get_xyz_bg(tid)
+        bg_quats = gaussians.get_rotation_bg(tid)
+        bg_scales = gaussians.get_scaling_bg(tid)
         bg_opacities = gaussians.get_opacity_bg(tid)  # 传入时间参数
         bg_colors = gaussians.get_features_bg(tid)  # 使用对应时间步的背景颜色
         
         # 只渲染背景
         render_image, render_alpha = render_gs(cam, bg_means, bg_quats, bg_scales, bg_opacities, bg_colors, background_color)  # [1, H, W, 3]
-        
         render_image = render_image[..., :3]
         render_image = render_image.squeeze(0)  # [H, W, 3]
         render_image = render_image.detach().cpu().numpy()  # 转换为numpy数组
@@ -503,7 +563,6 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
             redundancy = (len(cams) - T)//2
             cam = cams[tid+redundancy]
             
-
         if not is_bg:
             # 获取前景高斯数据
             fg_means = gaussians.get_xyz(tid)
@@ -521,9 +580,9 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
             }
             
             # 获取背景高斯数据
-            bg_means = gaussians.get_xyz_bg()
-            bg_quats = gaussians.get_rotation_bg()
-            bg_scales = gaussians.get_scaling_bg()
+            bg_means = gaussians.get_xyz_bg(tid)
+            bg_quats = gaussians.get_rotation_bg(tid)
+            bg_scales = gaussians.get_scaling_bg(tid)
             bg_opacities = gaussians.get_opacity_bg(tid)  # 传入时间参数
             bg_colors = gaussians.get_features_bg(tid)
             
@@ -536,11 +595,14 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
             }
             
             # 使用混合渲染：前景3DGS + 背景2DGS
-            render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+            if gaussians.config["scene_name"] == "venice":
+                render_image, render_alpha = render_2d_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+            else:
+                render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
           
         else:
             # 只渲染背景
-            bg_means = gaussians.get_xyz_bg()
+            bg_means = gaussians.get_xyz_bg(tid)
             bg_quats = gaussians.get_rotation_bg()
             bg_scales = gaussians.get_scaling_bg()
             bg_opacities = gaussians.get_opacity_bg(tid)  # 传入时间参数
@@ -548,6 +610,7 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
             
             render_image, render_alpha = render_gs(cam, bg_means, bg_quats, bg_scales, bg_opacities, bg_colors, background_color)  # [1, H, W, 3]
         render_image = render_image[..., :3]
+
         render_image = render_image.squeeze(0)  # [H, W, 3]
         
         # 如果提供了masks_dicts且fix_camera不为None，添加mask覆盖

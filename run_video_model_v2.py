@@ -156,12 +156,16 @@ def main_cut_and_drag(args):
         noise_downtemp_interp = "nearest"
         # 使用None让函数自动选择第一帧作为图像
         # get the camera_id from the input_folder
+        
         camera_id = int(args.input_flow_path.split("/")[-1].split("_")[-2])
-        image = os.path.join(args.input_folder, f"3d/images/{camera_id:06d}.jpg")
+        if camera_id == 121:
+            image = f"examples/imgs/{args.scene_name}/{args.scene_name}.png"
+        else:
+            image = os.path.join(args.input_folder, f"3d/images/{camera_id:06d}.jpg")
         if args.round_num > 1:
             id = args.camera_list.index(camera_id)
             image = os.path.join(args.input_folder, f"go_with_flow/round_{args.round_num}/render_video_{camera_id}_flow/sdedit_{args.pre_sdedit_strengths[id]:.3f}/without_mask/output/0048.png")
-            print("load image from: ",image)
+        print("load image from: ",image)
 
         guidance_scale = 6
         mask_strength = -1  # 确保mask_strength为-1
@@ -223,6 +227,7 @@ def main():
         camera_list = config["simulator_config"]["camera_list"]
         args.camera_list = camera_list
         args.prompt = config["prompt"]
+        args.scene_name = config["scene_name"]
         for camera_id in camera_list:
             input_flow_list.append(os.path.join(args.input_folder, 'render_output', f'round_{args.round_num}', f'render_video_{camera_id}_flow'))
             input_video_list.append(os.path.join(args.input_folder, 'render_output', f'round_{args.round_num}', f'render_video_{camera_id}.mp4'))

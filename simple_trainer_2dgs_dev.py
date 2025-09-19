@@ -2,53 +2,55 @@ import json
 import math
 import os
 import time
-import yaml
-from dataclasses import dataclass, field, asdict
-from typing import Any, Dict, List, Literal, Optional, Tuple, Union
-from gsplat.strategy.ops import reset_opa
+from collections import defaultdict
+from dataclasses import dataclass, field
 from pathlib import Path
-import sys
-sys.path.append("gsplat/examples")
-# 去掉当前目录
-sys.path.remove(os.getcwd())
+from typing import Dict, List, Optional, Tuple, Union
+
 import imageio
-import nerfview
+import yaml
 import numpy as np
 import torch
 import torch.nn.functional as F
 import tqdm
 import tyro
 import viser
-from datasets.colmap import Dataset, Parser, Parser_SVC
-from datasets.traj import generate_interpolated_path
+
+import sys
+sys.path.append("gsplat/examples")
+# 去掉当前目录
+sys.path.remove(os.getcwd())
+from datasets.colmap import Dataset, Parser
+from datasets.traj import (
+    generate_ellipse_path_z,
+    generate_interpolated_path,
+    generate_spiral_path,
+)
 from torch import Tensor
+from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.utils.tensorboard import SummaryWriter
 from torchmetrics.image import PeakSignalNoiseRatio, StructuralSimilarityIndexMeasure
 from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
-from utils import (
-    AppearanceOptModule,
-    CameraOptModule,
-    apply_depth_colormap,
-    colormap,
-    knn,
-    rgb_to_sh,
-    set_random_seed,
-)
-from gsplat_viewer_2dgs import GsplatViewer, GsplatRenderTabState
-from gsplat.rendering import rasterization_2dgs, rasterization_2dgs_inria_wrapper
+from typing_extensions import Literal
+from utils import AppearanceOptModule, CameraOptModule, knn, rgb_to_sh, set_random_seed
+
+from gsplat.rendering import rasterization_2dgs
 from gsplat.strategy import DefaultStrategy
+try:
+    from gsplat_viewer_2dgs import GsplatViewer, GsplatRenderTabState
+except ImportError:
+    from gsplat_viewer import GsplatViewer, GsplatRenderTabState
 from nerfview import CameraState, RenderTabState, apply_float_colormap
 
-
-
-SEG_FLAG = True
 
 @dataclass
 class Config:
     # Disable viewer
     disable_viewer: bool = False
-    # Path to the .pt file. If provide, it will skip training and render a video
-    ckpt: Optional[str] = None
+    # Path to the .pt files. If provide, it will skip training and run evaluation only.
+    ckpt: Optional[List[str]] = None
+    # Render trajectory path
+    render_traj_path: str = "interp"
 
     # Path to the Mip-NeRF 360 dataset
     data_dir: str = "data/360_v2/garden"
@@ -62,6 +64,13 @@ class Config:
     patch_size: Optional[int] = None
     # A global scaler that applies to the scene size related parameters
     global_scale: float = 1.0
+    # Normalize the world space
+    normalize_world_space: bool = True
+
+    # Add YAML configuration file path
+    config: Optional[str] = None
+    # Add bottom threshold parameter
+    bottom_threshold: float = 0.0
 
     # Port for the viewer server
     port: int = 8080
@@ -74,14 +83,16 @@ class Config:
     # Number of training steps
     max_steps: int = 10_000
     # Steps to evaluate the model
-    eval_steps: List[int] = field(default_factory=lambda: [5_000, 10_000])
+    eval_steps: List[int] = field(default_factory=lambda: [1, 5_000, 10_000])
     # Steps to save the model
     save_steps: List[int] = field(default_factory=lambda: [5_000, 10_000])
+    # Whether to disable video generation during training and evaluation
+    disable_video: bool = False
 
     # Initialization strategy
     init_type: str = "sfm"
     # Initial number of GSs. Ignored if using sfm
-    init_num_pts: int = 1_000
+    init_num_pts: int = 100_000
     # Initial extent of GSs as a multiple of the camera extent. Ignored if using sfm
     init_extent: float = 3.0
     # Degree of spherical harmonics
@@ -89,19 +100,21 @@ class Config:
     # Turn on another SH degree every this steps
     sh_degree_interval: int = 1000
     # Initial opacity of GS
-    init_opa: float = 0.1
+    init_opa: float = 0.5
     # Initial scale of GS
-    init_scale: float = 1.0
+    init_scale: float = 0.007
     # Weight for SSIM loss
     ssim_lambda: float = 0.2
+    # Weight for alpha loss outside mask
+    alpha_loss_weight: float = 1.0
 
     # Near plane clipping distance
-    near_plane: float = 0.2
+    near_plane: float = 0.01
     # Far plane clipping distance
-    far_plane: float = 200
+    far_plane: float = 1e10
 
     # GSs with opacity below this value will be pruned
-    prune_opa: float = 0.05
+    prune_opa: float = 0.12
     # GSs with image plane gradient above this value will be split/duplicated
     grow_grad2d: float = 0.0002
     # GSs with scale below this value will be duplicated. Above will be split
@@ -112,11 +125,11 @@ class Config:
     # Start refining GSs after this iteration
     refine_start_iter: int = 500
     # Stop refining GSs after this iteration
-    refine_stop_iter: int = 15_000
+    refine_stop_iter: int = 7_000
     # Reset opacities every this steps
     reset_every: int = 5000
     # Refine GSs every this steps
-    refine_every: int = 100000
+    refine_every: int = 500
 
     # Use packed mode for rasterization, this leads to less memory usage but slightly slower.
     packed: bool = False
@@ -131,6 +144,19 @@ class Config:
 
     # Use random background for training to discourage transparency
     random_bkgd: bool = False
+
+    # LR for 3D point positions
+    means_lr: float = 1.6e-4
+    # LR for Gaussian scale factors
+    scales_lr: float = 5e-3
+    # LR for alpha blending weights
+    opacities_lr: float = 1e-2
+    # LR for orientation (quaternions)
+    quats_lr: float = 1e-3
+    # LR for SH band 0 (brightness)
+    sh0_lr: float = 2.5e-3
+    # LR for higher-order SH (detail)
+    shN_lr: float = 2.5e-3 / 20
 
     # Enable camera optimization.
     pose_opt: bool = False
@@ -155,34 +181,22 @@ class Config:
     # Weight for depth loss
     depth_lambda: float = 1e-2
 
-    # Enable normal consistency loss. (Currently for 2DGS only)
-    normal_loss: bool = False
-    # Weight for normal loss
-    normal_lambda: float = 5e-3
-    # Iteration to start normal consistency regulerization
-    normal_start_iter: int = 7_000
-
-    # Distortion loss. (experimental)
-    dist_loss: bool = False
-    # Weight for distortion loss
-    dist_lambda: float = 1e-1
-    # Iteration to start distortion loss regulerization
-    dist_start_iter: int = 3_000
-
-    # Model for splatting.
-    model_type: Literal["2dgs", "2dgs-inria"] = "2dgs"
-
     # Dump information to tensorboard every this steps
     tb_every: int = 100
     # Save training images to tensorboard
     tb_save_image: bool = False
 
-    bottom_threshold: float = 0.0
+    lpips_net: Literal["vgg", "alex"] = "alex"
 
-    # Add YAML configuration file path
-    config: Optional[str] = None
-
-    background_color: List[float] = field(default_factory=lambda: [0, 0, 0])
+    # Sub-gaussian parameters
+    sub_gaussian: int = 0
+    subgaussian_size: float = 0.02
+    
+    # Foreground transformation parameters
+    enable_foreground_transform: bool = True
+    transform_scale_lr: float = 1e-3
+    transform_rotation_lr: float = 1e-3
+    transform_translation_lr: float = 1e-3
 
     def adjust_steps(self, factor: float):
         self.eval_steps = [int(i * factor) for i in self.eval_steps]
@@ -195,122 +209,124 @@ class Config:
         self.refine_every = int(self.refine_every * factor)
 
 
-class VisualRedundancyStrategy(DefaultStrategy):
-    def step_post_backward(
-        self,
-        params: Union[Dict[str, torch.nn.Parameter], torch.nn.ParameterDict],
-        optimizers: Dict[str, torch.optim.Optimizer],
-        state: Dict[str, Any],
-        step: int,
-        info: Dict[str, Any],
-        packed: bool = False,
-    ):
-        """Callback function to be executed after the `loss.backward()` call."""
-        if step >= self.refine_stop_iter:
-            return
+def load_physical_params(work_dir: str, round: int) -> torch.Tensor:
+    """加载physical_params作为前景高斯点"""
+    params_path = os.path.join(work_dir, f"physical_params/round_{round}/0000.npy")
+    params = np.load(params_path)
+    if os.path.exists(os.path.join(work_dir, f"physical_params/round_{round}/0000_normals.npy")):
+        normals = np.load(os.path.join(work_dir, f"physical_params/round_{round}/0000_normals.npy"))
+        params = np.concatenate([params, normals], axis=0)
+    return torch.from_numpy(params).float()
 
-        self._update_state(params, state, info, packed=packed)
-
-        if (
-            step > self.refine_start_iter
-            and step % self.refine_every == 0
-            and step % self.reset_every >= self.pause_refine_after_reset
-        ):
-            # grow GSs
-            n_dupli, n_split = self._grow_gs(params, optimizers, state, step)
-            if self.verbose:
-                print(
-                    f"Step {step}: {n_dupli} GSs duplicated, {n_split} GSs split. "
-                    f"Now having {len(params['means'])} GSs."
-                )
-
-            # # prune GSs
-            # n_prune = self._prune_gs(params, optimizers, state, step)
-            # if self.verbose:
-            #     print(
-            #         f"Step {step}: {n_prune} GSs pruned. "
-            #         f"Now having {len(params['means'])} GSs."
-            #     )
-
-            # reset running stats
-            state["grad2d"].zero_()
-            state["count"].zero_()
-            if self.refine_scale2d_stop_iter > 0:
-                state["radii"].zero_()
-            torch.cuda.empty_cache()
-
-        if step % self.reset_every == 0:
-            reset_opa(
-                params=params,
-                optimizers=optimizers,
-                state=state,
-                value=self.prune_opa * 2.0,
-            )
 
 def create_splats_with_optimizers(
-    parser: Union[Parser, Parser_SVC], 
+    parser: Parser,
     init_type: str = "sfm",
     init_num_pts: int = 100_000,
     init_extent: float = 3.0,
     init_opacity: float = 0.1,
     init_scale: float = 1.0,
+    means_lr: float = 1.6e-4,
+    scales_lr: float = 5e-3,
+    opacities_lr: float = 5e-2,
+    quats_lr: float = 1e-3,
+    sh0_lr: float = 2.5e-3,
+    shN_lr: float = 2.5e-3 / 20,
     scene_scale: float = 1.0,
     sh_degree: int = 3,
     sparse_grad: bool = False,
     batch_size: int = 1,
     feature_dim: Optional[int] = None,
     device: str = "cuda",
-    physical_params: Optional[torch.Tensor] = None,
+    world_rank: int = 0,
+    world_size: int = 1,
     bottom_threshold: float = 0.0,
-) -> Tuple[torch.nn.ParameterDict, Dict[str, torch.optim.Optimizer], torch.nn.Module]:
+    physical_params: Optional[torch.Tensor] = None,
+    sub_gaussian: int = 0,
+    subgaussian_size: float = 0.02,
+    enable_foreground_transform: bool = True,
+    transform_scale_lr: float = 1e-3,
+    transform_rotation_lr: float = 1e-3,
+    transform_translation_lr: float = 1e-3
+) -> Tuple[torch.nn.ParameterDict, Dict[str, torch.optim.Optimizer]]:
     if physical_params is not None:
-        # 使用physical_params作为初始点
-        points = physical_params[:, :3] + torch.tensor([0, 0, bottom_threshold]) # 取前3列作为xyz坐标
-        rgbs = torch.zeros((len(points), 3))  # 初始化为白色
+        # 保存anchor points用于后续渲染
+        anchor_points = physical_params[0, :, :3] + torch.tensor([0, 0, bottom_threshold])  # [N, 3]
+        # 初始化N*sub_gaussian个offset points
+        N = len(anchor_points)
+        if sub_gaussian > 0:
+            points = torch.randn((N * sub_gaussian, 3))  # 直接存储offset，初始化为随机小值
+        else:
+            points = torch.randn((N, 3))  # 直接存储offset，初始化为随机小值
+        # 保存anchor_points作为模型参数
+        anchor_points = torch.nn.Parameter(anchor_points, requires_grad=True)  # 设为可训练但学习率为0
+        rgbs = torch.full((len(points), 3), 0.0)  # 初始化为黑色
     elif init_type == "sfm":
         points = torch.from_numpy(parser.points).float()
         rgbs = torch.from_numpy(parser.points_rgb / 255.0).float()
     else:
-        raise ValueError("Please specify a correct init_type: sfm or physical_params")
+        raise ValueError("Please specify a correct init_type: sfm or provide physical_params")
 
     N = points.shape[0]
-    # Initialize the GS size to be the average dist of the 3 nearest neighbors
-    dist2_avg = (knn(points, 4)[:, 1:] ** 2).mean(dim=-1)  # [N,]
-    dist_avg = torch.sqrt(dist2_avg)
-    scales = torch.log(dist_avg * init_scale).unsqueeze(-1).repeat(1, 3)  # [N, 3]
+    
+    if physical_params is not None:
+        # 对于物理参数初始化的点，使用固定的scale
+        fixed_scale = subgaussian_size if sub_gaussian > 0 else init_scale
+        scales = torch.log(torch.ones((N, 3)) * 0.009)  # [N, 3] - 2DGS需要3个scale
+    else:
+        # 对于SfM初始化的点，使用knn计算scale
+        dist2_avg = (knn(points, 4)[:, 1:] ** 2).mean(dim=-1)  # [N,]
+        dist_avg = torch.sqrt(dist2_avg)
+        scales = torch.log(dist_avg * init_scale).unsqueeze(-1).repeat(1, 3)  # [N, 3]
+    
     quats = torch.rand((N, 4))  # [N, 4]
     opacities = torch.logit(torch.full((N,), init_opacity))  # [N,]
 
+    if sub_gaussian == 0 and physical_params is not None:
+        means_lr = 0.0
+        scales_lr = 0.0
+        print(f"Learning rates - means: {means_lr}, scales: {scales_lr}, opacities: {opacities_lr}, quats: {quats_lr}")
 
-    params = [
-        # name, value, lr
-        ("means", torch.nn.Parameter(points), 0 * scene_scale),
-        ("scales", torch.nn.Parameter(scales), 0),
-        ("quats", torch.nn.Parameter(quats), 1e-3),
-        ("opacities", torch.nn.Parameter(opacities), 5e-2),
-    ]
+    params = []
+    
+    # 如果有物理参数，添加anchor_points
+    if physical_params is not None:
+        params.append(("anchor_points", anchor_points, 0.0))  # anchor points不学习
+    
+    params.extend([
+        ("means", torch.nn.Parameter(points), means_lr),
+        ("scales", torch.nn.Parameter(scales), scales_lr),
+        ("quats", torch.nn.Parameter(quats), quats_lr),
+        ("opacities", torch.nn.Parameter(opacities), opacities_lr),
+    ])
+    
+    # 添加前景变换参数
+    if enable_foreground_transform and physical_params is not None:
+        # Scale: 初始化为1.0的对数
+        transform_scale = torch.log(torch.ones(1) * 1.0)  # [1]
+        # Rotation: 初始化为单位四元数 [1, 0, 0, 0]
+        transform_rotation = torch.tensor([1.0, 0.0, 0.0, 0.0])  # [4]
+        # Translation: 初始化为零向量
+        transform_translation = torch.zeros(3)  # [3]
+        
+        params.extend([
+            ("transform_scale", torch.nn.Parameter(transform_scale), transform_scale_lr),
+            ("transform_rotation", torch.nn.Parameter(transform_rotation), transform_rotation_lr),
+            ("transform_translation", torch.nn.Parameter(transform_translation), transform_translation_lr),
+        ])
 
-    if feature_dim is None:
-        # color is SH coefficients.
-        colors = torch.zeros((N, (sh_degree + 1) ** 2, 3))  # [N, K, 3]
-        colors[:, 0, :] = rgb_to_sh(rgbs)
-        params.append(("sh0", torch.nn.Parameter(colors[:, :1, :]), 2.5e-3))
-        params.append(("shN", torch.nn.Parameter(colors[:, 1:, :]), 2.5e-3 / 20))
-    else:
-        # features will be used for appearance and view-dependent shading
-        features = torch.rand(N, feature_dim)  # [N, feature_dim]
-        params.append(("features", torch.nn.Parameter(features), 2.5e-3))
-        colors = torch.logit(rgbs)  # [N, 3]
-        params.append(("colors", torch.nn.Parameter(colors), 2.5e-3))
+    # color is SH coefficients.
+    colors = torch.zeros((N, (sh_degree + 1) ** 2, 3))  # [N, K, 3]
+    colors[:, 0, :] = rgb_to_sh(rgbs)
+    params.append(("sh0", torch.nn.Parameter(colors[:, :1, :]), sh0_lr))
+    params.append(("shN", torch.nn.Parameter(colors[:, 1:, :]), shN_lr))
 
     splats = torch.nn.ParameterDict({n: v for n, v, _ in params}).to(device)
-    # Scale learning rate based on batch size, reference:
-    # https://www.cs.princeton.edu/~smalladi/blog/2024/01/22/SDEs-ScalingRules/
-    # Note that this would not make the training exactly equivalent, see
-    # https://arxiv.org/pdf/2402.18824v1
+    # Scale learning rate based on batch size
+    # 为所有参数创建优化器，即使学习率为0
     optimizers = {
         name: (torch.optim.SparseAdam if sparse_grad else torch.optim.Adam)(
-            [{"params": splats[name], "lr": lr * math.sqrt(batch_size)}],
+            [{"params": splats[name], "lr": max(lr, 1e-10) * math.sqrt(batch_size)}],  # 确保学习率不为0
             eps=1e-15 / math.sqrt(batch_size),
             betas=(1 - batch_size * (1 - 0.9), 1 - batch_size * (1 - 0.999)),
         )
@@ -318,20 +334,20 @@ def create_splats_with_optimizers(
     }
     return splats, optimizers
 
-def load_physical_params(work_dir: str) -> torch.Tensor:
-    """加载physical_params作为前景高斯点"""
-    params_path = os.path.join(work_dir, "physical_params/0000.npy")
-    params = np.load(params_path)
-    return torch.from_numpy(params).float()
 
 class Runner:
     """Engine for training and testing."""
 
-    def __init__(self, cfg: Config) -> None:
-        set_random_seed(42)
+    def __init__(
+        self, local_rank: int, world_rank, world_size: int, cfg: Config
+    ) -> None:
+        set_random_seed(42 + local_rank)
 
         self.cfg = cfg
-        self.device = "cuda"
+        self.world_rank = world_rank
+        self.local_rank = local_rank
+        self.world_size = world_size
+        self.device = f"cuda:{local_rank}"
 
         # Where to dump results.
         os.makedirs(cfg.result_dir, exist_ok=True)
@@ -351,7 +367,7 @@ class Runner:
         self.parser = Parser(
             data_dir=cfg.data_dir,
             factor=cfg.data_factor,
-            normalize=True,
+            normalize=cfg.normalize_world_space,
             test_every=cfg.test_every,
         )
         self.trainset = Dataset(
@@ -361,111 +377,47 @@ class Runner:
             load_depths=cfg.depth_loss,
         )
         self.valset = Dataset(self.parser, split="val")
-        # add the first two in trainset to valset
-        # 修复：Dataset对象没有extend方法，需要创建新的数据集
-        # 方案：创建一个包含验证集和训练集前两个样本的新数据集
-        # from torch.utils.data import ConcatDataset
-        # train_subset = torch.utils.data.Subset(self.trainset, range(2))  # 取前两个样本
-        # self.valset = ConcatDataset([self.valset, train_subset])
-        #-----------------------------------------------
-        # write in the camera parameters
-
-        # 加载背景高斯点
-        work_list = cfg.result_dir.split("/")[:-1]
-        work_dir = "/".join(work_list)
-        background_path = os.path.join(work_dir, "background/background.pt")
-        if os.path.exists(background_path):
-            print(f"Loading background gaussians from {background_path}")
-            self.background_splats = torch.load(background_path, map_location=self.device)
-        else:
-            print(f"Warning: Background gaussians not found at {background_path}")
-            self.background_splats = None
-   
-        def save_camera_params(K, camtoworld, img_id, save_dir):
-            os.makedirs(save_dir, exist_ok=True)
-            if isinstance(K, torch.Tensor):
-                K = K.cpu().numpy()
-            if isinstance(camtoworld, torch.Tensor):
-                camtoworld = camtoworld.cpu().numpy()
-            save_path = os.path.join(save_dir, f"camera_{img_id:04d}.npz")
-            np.savez(save_path, K=K, camtoworld=camtoworld)
-
-        # 示例调用
-        work_list = cfg.result_dir.split("/")[:-1]
-        work_dir = "/".join(work_list)
-        cam_pose = os.path.join(work_dir, "camera_pose")
-
-        # 修复索引匹配问题：使用正确的相机ID
-        for i in range(len(self.trainset)):
-            # 获取第i张图像对应的相机ID
-            camera_id = self.parser.camera_ids[i]
-            # 使用正确的相机ID获取内参
-            K = self.parser.Ks_dict[camera_id]
-            camtoworld = self.parser.camtoworlds[i]
-            save_camera_params(K, camtoworld, img_id=i, save_dir=cam_pose)
-        
-        # 保存场景尺度信息
-        scene_info = {
-            'scene_scale': self.parser.scene_scale,
-            'global_scale': cfg.global_scale,
-            'final_scale': self.parser.scene_scale * 1.1 * cfg.global_scale,
-            'camera_ids': self.parser.camera_ids,
-            'num_cameras': len(self.trainset)
-        }
-        scene_info_path = os.path.join(work_dir, "scene_info.json")
-        with open(scene_info_path, 'w') as f:
-            json.dump(scene_info, f, indent=2)
-        #-----------------------------------------------
         self.scene_scale = self.parser.scene_scale * 1.1 * cfg.global_scale
+        print("Scene scale:", self.scene_scale)
 
         # Model
         feature_dim = 32 if cfg.app_opt else None
-        self.splats, splat_optimizers = create_splats_with_optimizers(
+        # Load physical parameters if available
+        work_list = cfg.result_dir.split("/")[:-1]
+        work_dir = "/".join(work_list)
+        physical_params = load_physical_params(work_dir, 1)
+
+        self.splats, self.optimizers = create_splats_with_optimizers(
             self.parser,
             init_type=cfg.init_type,
             init_num_pts=cfg.init_num_pts,
             init_extent=cfg.init_extent,
             init_opacity=cfg.init_opa,
             init_scale=cfg.init_scale,
+            means_lr=cfg.means_lr,
+            scales_lr=cfg.scales_lr,
+            opacities_lr=cfg.opacities_lr,
+            quats_lr=cfg.quats_lr,
+            sh0_lr=cfg.sh0_lr,
+            shN_lr=cfg.shN_lr,
             scene_scale=self.scene_scale,
             sh_degree=cfg.sh_degree,
             sparse_grad=cfg.sparse_grad,
             batch_size=cfg.batch_size,
             feature_dim=feature_dim,
             device=self.device,
-            physical_params=load_physical_params(work_dir) if cfg.init_type == "sfm" else None,
+            world_rank=world_rank,
+            world_size=world_size,
             bottom_threshold=cfg.bottom_threshold,
+            physical_params=physical_params,
+            sub_gaussian=cfg.sub_gaussian,
+            subgaussian_size=cfg.subgaussian_size,
+            enable_foreground_transform=cfg.enable_foreground_transform,
+            transform_scale_lr=cfg.transform_scale_lr,
+            transform_rotation_lr=cfg.transform_rotation_lr,
+            transform_translation_lr=cfg.transform_translation_lr,
         )
         print("Model initialized. Number of GS:", len(self.splats["means"]))
-        self.model_type = cfg.model_type
-
-        # 分离优化器
-        self.optimizers = splat_optimizers
-
-
-        if self.model_type == "2dgs":
-            key_for_gradient = "gradient_2dgs"
-        else:
-            key_for_gradient = "means2d"
-
-        # Densification Strategy
-        self.strategy = VisualRedundancyStrategy(
-            verbose=True,
-            prune_opa=cfg.prune_opa,
-            grow_grad2d=cfg.grow_grad2d,
-            grow_scale3d=cfg.grow_scale3d,
-            prune_scale3d=cfg.prune_scale3d,
-            # refine_scale2d_stop_iter=4000, # splatfacto behavior
-            refine_start_iter=cfg.refine_start_iter,
-            refine_stop_iter=cfg.refine_stop_iter,
-            reset_every=cfg.reset_every,
-            refine_every=cfg.refine_every,
-            absgrad=cfg.absgrad,
-            revised_opacity=cfg.revised_opacity,
-            key_for_gradient=key_for_gradient,
-        )
-        self.strategy.check_sanity(self.splats, self.optimizers)
-        self.strategy_state = self.strategy.initialize_state()
 
         self.pose_optimizers = []
         if cfg.pose_opt:
@@ -478,13 +430,18 @@ class Runner:
                     weight_decay=cfg.pose_opt_reg,
                 )
             ]
+            if world_size > 1:
+                self.pose_adjust = DDP(self.pose_adjust)
 
         if cfg.pose_noise > 0.0:
             self.pose_perturb = CameraOptModule(len(self.trainset)).to(self.device)
             self.pose_perturb.random_init(cfg.pose_noise)
+            if world_size > 1:
+                self.pose_perturb = DDP(self.pose_perturb)
 
         self.app_optimizers = []
         if cfg.app_opt:
+            assert feature_dim is not None
             self.app_module = AppearanceOptModule(
                 len(self.trainset), feature_dim, cfg.app_embed_dim, cfg.sh_degree
             ).to(self.device)
@@ -502,13 +459,23 @@ class Runner:
                     lr=cfg.app_opt_lr * math.sqrt(cfg.batch_size),
                 ),
             ]
+            if world_size > 1:
+                self.app_module = DDP(self.app_module)
 
         # Losses & Metrics.
         self.ssim = StructuralSimilarityIndexMeasure(data_range=1.0).to(self.device)
         self.psnr = PeakSignalNoiseRatio(data_range=1.0).to(self.device)
-        self.lpips = LearnedPerceptualImagePatchSimilarity(normalize=True).to(
-            self.device
-        )
+
+        if cfg.lpips_net == "alex":
+            self.lpips = LearnedPerceptualImagePatchSimilarity(
+                net_type="alex", normalize=True
+            ).to(self.device)
+        elif cfg.lpips_net == "vgg":
+            self.lpips = LearnedPerceptualImagePatchSimilarity(
+                net_type="vgg", normalize=False
+            ).to(self.device)
+        else:
+            raise ValueError(f"Unknown LPIPS network: {cfg.lpips_net}")
 
         # Viewer
         if not self.cfg.disable_viewer:
@@ -520,20 +487,84 @@ class Runner:
                 mode="training",
             )
 
+        # load the background gs
+        bg_gs_path = os.path.join(work_dir, "background/background.pt")
+        self.bg_splats = torch.load(bg_gs_path)["splats"]
+    
+    def _quaternion_rotate(self, points: torch.Tensor, quat: torch.Tensor) -> torch.Tensor:
+        """使用四元数旋转点
+        Args:
+            points: [N, 3] 要旋转的点
+            quat: [4] 四元数 [w, x, y, z]
+        Returns:
+            [N, 3] 旋转后的点
+        """
+        # 归一化四元数
+        quat = quat / torch.norm(quat)
+        w, x, y, z = quat[0], quat[1], quat[2], quat[3]
+        
+        # 构建旋转矩阵
+        R = torch.tensor([
+            [1 - 2*(y*y + z*z), 2*(x*y - w*z), 2*(x*z + w*y)],
+            [2*(x*y + w*z), 1 - 2*(x*x + z*z), 2*(y*z - w*x)],
+            [2*(x*z - w*y), 2*(y*z + w*x), 1 - 2*(x*x + y*y)]
+        ], device=points.device, dtype=points.dtype)
+        
+        # 应用旋转
+        return torch.matmul(points, R.T)
+
     def rasterize_splats(
         self,
         camtoworlds: Tensor,
         Ks: Tensor,
         width: int,
         height: int,
-        background_splats = None,
+        masks: Optional[Tensor] = None,
+        sub_gaussian: int = 0,
         **kwargs,
     ) -> Tuple[Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Dict]:
-        means = self.splats["means"]  # [N, 3]
+        # 获取前景高斯点参数
+        if "anchor_points" in self.splats:
+            # 有物理参数初始化的情况
+            anchor_points = self.splats["anchor_points"]  # [N, 3]
+            offsets = self.splats["means"]  # [N*sub_gaussian, 3] or [N, 3]
+            
+            # 计算实际渲染位置
+            N = len(anchor_points)
+            if sub_gaussian > 0:
+                # 每个offset对应的anchor index
+                anchor_indices = torch.arange(N, device=offsets.device).repeat_interleave(sub_gaussian)
+                # 获取对应的anchor points
+                corresponding_anchors = anchor_points[anchor_indices]  # [N*sub_gaussian, 3]
+                # 计算实际位置: anchor + tanh(offset) * init_scale
+                means = corresponding_anchors + torch.tanh(offsets) * self.cfg.init_scale
+            else:
+                means = anchor_points
+            
+            # 应用前景变换
+            if "transform_scale" in self.splats:
+                # 获取变换参数
+                transform_scale = torch.exp(self.splats["transform_scale"])  # [1]
+                transform_rotation = self.splats["transform_rotation"]  # [4] 四元数
+                transform_translation = self.splats["transform_translation"]  # [3]
+                
+                # 归一化四元数
+                transform_rotation = transform_rotation / torch.norm(transform_rotation)
+                
+                # 应用变换: T = S * R * P + t
+                # 1. 应用旋转 (使用四元数旋转)
+                means_rotated = self._quaternion_rotate(means, transform_rotation)
+                # 2. 应用缩放
+                means_scaled = means_rotated * transform_scale
+                # 3. 应用平移
+                means = means_scaled + transform_translation
+        else:
+            # SfM初始化的情况
+            means = self.splats["means"]  # [N, 3]
+
         quats = self.splats["quats"]  # [N, 4]
         scales = torch.exp(self.splats["scales"])  # [N, 3]
         opacities = torch.sigmoid(self.splats["opacities"])  # [N,]
-      
 
         image_ids = kwargs.pop("image_ids", None)
         if self.cfg.app_opt:
@@ -548,71 +579,22 @@ class Runner:
         else:
             colors = torch.cat([self.splats["sh0"], self.splats["shN"]], 1)  # [N, K, 3]
 
-        assert self.cfg.antialiased is False, "Antialiased is not supported for 2DGS"
+        # add the background gs
+        if self.bg_splats is not None:
+            bg_means = self.bg_splats["means"].to(means.device)
+            bg_quats = self.bg_splats["quats"].to(quats.device)
+            bg_scales = torch.exp(self.bg_splats["scales"]).to(scales.device)
+            bg_opacities = torch.sigmoid(self.bg_splats["opacities"]).to(opacities.device)
+            bg_colors = torch.cat([self.bg_splats["sh0"], self.bg_splats["shN"]], 1).to(colors.device)
 
-        if background_splats is not None:
-            background_splats = background_splats["splats"]
-            means = torch.cat([means, background_splats["means"]], 0).to(self.device)
-            quats = torch.cat([quats, background_splats["quats"]], 0).to(self.device)
-            
-            # 对背景高斯点的scales和opacities应用激活函数
-            bg_scales = torch.exp(background_splats["scales"])
-            bg_opacities = torch.sigmoid(background_splats["opacities"])
-            
-            scales = torch.cat([scales, bg_scales], 0).to(self.device)
-            opacities = torch.cat([opacities, bg_opacities], 0).to(self.device)
-            
-            background_gauss_colors = torch.cat([background_splats["sh0"], background_splats["shN"]], 1).to(self.device)
-            colors = torch.cat([colors, background_gauss_colors], 0).to(self.device)
+            means = torch.cat([means, bg_means], 0)
+            quats = torch.cat([quats, bg_quats], 0)
+            scales = torch.cat([scales, bg_scales], 0)
+            opacities = torch.cat([opacities, bg_opacities], 0)
+            colors = torch.cat([colors, bg_colors], 0)
 
-        if self.model_type == "2dgs":
-            (
-                render_colors,
-                render_alphas,
-                render_normals,
-                normals_from_depth,
-                render_distort,
-                render_median,
-                info,
-            ) = rasterization_2dgs(
-                means=means,
-                quats=quats,
-                scales=scales,
-                opacities=opacities,
-                colors=colors,
-                viewmats=torch.linalg.inv(camtoworlds),  # [C, 4, 4]
-                Ks=Ks,  # [C, 3, 3]
-                width=width,
-                height=height,
-                packed=self.cfg.packed,
-                absgrad=self.cfg.absgrad,
-                sparse_grad=self.cfg.sparse_grad,
-                # backgrounds=torch.tensor(self.cfg.background_color, device=self.device).view(1, 3),
-                **kwargs,
-            )
-        elif self.model_type == "2dgs-inria":
-            renders, info = rasterization_2dgs_inria_wrapper(
-                means=means,
-                quats=quats,
-                scales=scales,
-                opacities=opacities,
-                colors=colors,
-                viewmats=torch.linalg.inv(camtoworlds),  # [C, 4, 4]
-                Ks=Ks,  # [C, 3, 3]
-                width=width,
-                height=height,
-                packed=self.cfg.packed,
-                absgrad=self.cfg.absgrad,
-                sparse_grad=self.cfg.sparse_grad,
-                **kwargs,
-            )
-            render_colors, render_alphas = renders
-            render_normals = info["normals_rend"]
-            normals_from_depth = info["normals_surf"]
-            render_distort = info["render_distloss"]
-            render_median = render_colors[..., 3]
-
-        return (
+        # 使用2DGS渲染
+        (
             render_colors,
             render_alphas,
             render_normals,
@@ -620,81 +602,38 @@ class Runner:
             render_distort,
             render_median,
             info,
+        ) = rasterization_2dgs(
+            means=means,
+            quats=quats,
+            scales=scales,
+            opacities=opacities,
+            colors=colors,
+            viewmats=torch.linalg.inv(camtoworlds),  # [C, 4, 4]
+            Ks=Ks,  # [C, 3, 3]
+            width=width,
+            height=height,
+            packed=self.cfg.packed,
+            absgrad=self.cfg.absgrad,
+            sparse_grad=self.cfg.sparse_grad,
+            **kwargs,
         )
-
-    def loss_cls_3d(self, predictions, k=5, lambda_val=2.0, max_points=200000, sample_size=800):
-        """计算3D点云的邻近一致性损失
-        Args:
-            predictions: (N, C) 分类预测
-            k: 考虑的邻居数量
-            lambda_val: 损失权重
-            max_points: 最大点数，超过则下采样
-            sample_size: 随机采样点数
-        Returns:
-            损失值
-        """
-        # 获取高斯点的位置
-        means = self.splats["means"]  # [N, 3]
-        N = means.size(0)
-
-        # 条件下采样
-        if N > max_points:
-            indices = torch.randperm(N, device=means.device)[:max_points]
-            means = means[indices]
-            predictions = predictions[indices]
-            N = max_points
-
-        # 随机采样计算损失的点
-        indices = torch.randperm(N, device=means.device)[:sample_size]
-        sample_means = means[indices]
-        sample_preds = predictions[indices]
-
-        # 计算采样点与所有点之间的距离
-        dists = torch.cdist(sample_means, means)  # [sample_size, N]
-        _, neighbor_indices = dists.topk(k, largest=False)  # 获取最近的k个点
-
-        # 获取邻居的预测
-        neighbor_preds = predictions[neighbor_indices]  # [sample_size, k, C]
-
-        # 计算KL散度
-        kl = sample_preds.unsqueeze(1) * (
-            torch.log(sample_preds.unsqueeze(1) + 1e-10) - 
-            torch.log(neighbor_preds + 1e-10)
-        )
-        loss = kl.sum(dim=-1).mean()
-
-        # 归一化损失到[0, 1]
-        num_classes = predictions.size(1)
-        normalized_loss = loss / num_classes
-
-        return lambda_val * normalized_loss
+        
+        return render_colors, render_alphas, render_normals, normals_from_depth, render_distort, render_median, info
 
     def train(self):
         cfg = self.cfg
         device = self.device
+        world_rank = self.world_rank
+        world_size = self.world_size
 
         # Dump cfg.
-        with open(f"{cfg.result_dir}/cfg.json", "w") as f:
-            json.dump(vars(cfg), f)
+        if world_rank == 0:
+            with open(f"{cfg.result_dir}/cfg.yml", "w") as f:
+                yaml.dump(vars(cfg), f)
 
         max_steps = cfg.max_steps
         init_step = 0
 
-        # 创建视频保存目录
-        video_dir = f"{cfg.result_dir}/optimization_video"
-        os.makedirs(video_dir, exist_ok=True)
-
-        # 获取所有相机位姿
-        all_cameras = []
-        for i in range(len(self.trainset)):
-            data = self.trainset[i]
-            all_cameras.append({
-                'K': data['K'],
-                'camtoworld': data['camtoworld'],
-                'height': data['image'].shape[0],
-                'width': data['image'].shape[1]
-            })
-        
         schedulers = [
             # means has a learning rate schedule, that end at 0.01 of the initial value
             torch.optim.lr_scheduler.ExponentialLR(
@@ -718,15 +657,10 @@ class Runner:
             pin_memory=True,
         )
         trainloader_iter = iter(trainloader)
-
+        
         # Training loop.
         global_tic = time.time()
         pbar = tqdm.tqdm(range(init_step, max_steps))
-        
-        # 用于存储视频帧
-        frames = []
-        camera_idx = 0
-        
         for step in pbar:
             if not cfg.disable_viewer:
                 while self.viewer.state == "paused":
@@ -747,11 +681,11 @@ class Runner:
                 pixels.shape[0] * pixels.shape[1] * pixels.shape[2]
             )
             image_ids = data["image_id"].to(device)
+            masks = data["mask"].to(device) if "mask" in data else None  # [1, H, W]
+
             if cfg.depth_loss:
-                # depths和depths_gt已经是对齐的深度图 [1, H, W, 1]
-                depths = data["depths"].to(device)  # [1, H, W, 1]
-                depths_gt = data["depths"].to(device)  # [1, H, W, 1]
-                masks = data["mask"].to(device) if "mask" in data else None # [1, H, W]
+                points = data["points"].to(device)  # [1, M, 2]
+                depths_gt = data["depths"].to(device)  # [1, M]
 
             height, width = pixels.shape[1:3]
 
@@ -765,15 +699,7 @@ class Runner:
             sh_degree_to_use = min(step // cfg.sh_degree_interval, cfg.sh_degree)
 
             # forward
-            (
-                renders,
-                alphas,
-                normals,
-                normals_from_depth,
-                render_distort,
-                render_median,
-                info,
-            ) = self.rasterize_splats(
+            renders, alphas, normals, normals_from_depth, render_distort, render_median, info = self.rasterize_splats(
                 camtoworlds=camtoworlds,
                 Ks=Ks,
                 width=width,
@@ -783,8 +709,10 @@ class Runner:
                 far_plane=cfg.far_plane,
                 image_ids=image_ids,
                 render_mode="RGB+ED" if cfg.depth_loss else "RGB+D",
-                distloss=self.cfg.dist_loss,
+                masks=masks,
+                sub_gaussian=cfg.sub_gaussian,
             )
+            
             if renders.shape[-1] == 4:
                 colors, depths = renders[..., 0:3], renders[..., 3:4]
             else:
@@ -794,133 +722,77 @@ class Runner:
                 bkgd = torch.rand(1, 3, device=device)
                 colors = colors + bkgd * (1.0 - alphas)
 
-            self.strategy.step_pre_backward(
-                params=self.splats,
-                optimizers=self.optimizers,
-                state=self.strategy_state,
-                step=step,
-                info=info,
-            )
-            
-            masks = data["mask"].to(device) if "mask" in data else None
-            
-            def overlay_mask_on_colors(colors, masks, alpha=0.4):
-                """
-                将mask区域用透明绿色覆盖在colors上，并保存到tmp目录。
-                colors: [B, H, W, 3]，范围[0,1]
-                masks:  [B, H, W]，bool或0/1
-                alpha:  绿色的透明度
-                """
-                if masks is None:
-                    return
-                green = torch.tensor([0.0, 1.0, 0.0], device=colors.device, dtype=colors.dtype)
-                mask_expanded = masks.unsqueeze(-1).expand_as(colors)
-                green_layer = green.view(1, 1, 1, 3).expand_as(colors)
-                overlayed = torch.where(mask_expanded, colors * (1 - alpha) + green_layer * alpha, colors)
-                # 保存图片
-                import os
-                import imageio
-                os.makedirs('tmp', exist_ok=True)
-                # 假设有step和image_ids变量
-                img_id = image_ids[0].item() if 'image_ids' in locals() else 0
-                fname = f'tmp/overlay_step{step}_img{img_id}.png'
-                # 只保存第一个batch
-                arr = overlayed[0].detach().cpu().numpy()
-                arr = (arr * 255).clip(0, 255).astype('uint8')
-                print("range of arr", arr.min(), arr.max())
-                imageio.imwrite(fname, arr)
-                print(f"Overlay mask image saved to {fname}")
+            # 2DGS strategy pre-backward step
+            # self.strategy.step_pre_backward(
+            #     params=self.splats,
+            #     optimizers=self.optimizers,
+            #     state=self.strategy_state,
+            #     step=step,
+            #     info=info,
+            # )
 
-            # if step > 1000 and step < 1100:
-            #     colors_before_mask = colors.clone() 
-            #     overlay_mask_on_colors(colors_before_mask, masks)
-            if masks is not None:
-                pixels = pixels * masks[..., None]
-                colors = colors * masks[..., None]
+            # Apply mask if available
+            # if masks is not None:
+            #     pixels = pixels * masks[..., None]
+            #     colors = colors * masks[..., None]
 
             # loss
             l1loss = F.l1_loss(colors, pixels)
             ssimloss = 1.0 - self.ssim(
                 pixels.permute(0, 3, 1, 2), colors.permute(0, 3, 1, 2)
             )
-            # 计算mask外区域的alpha约束loss
-            outside_mask = ~masks  # [1, H, W]
-            outside_alphas = alphas.squeeze(-1) * outside_mask  # [1, H, W]
-            alpha_loss = outside_alphas.mean()   # 增大权重以强制mask外区域为透明
+            loss = l1loss * (1.0 - cfg.ssim_lambda) + ssimloss * cfg.ssim_lambda
             
-            loss = l1loss * (1.0 - cfg.ssim_lambda) + ssimloss * cfg.ssim_lambda  + alpha_loss * 0.1
-
-        
-
+            # 计算mask外区域的alpha约束loss
+            if masks is not None:
+                # mask外区域的alpha约束
+                outside_mask = ~masks  # [1, H, W]
+                outside_alphas = alphas.squeeze(-1) * outside_mask  # [1, H, W]
+                alpha_loss_outside = outside_alphas.mean()   # 强制mask外区域为透明
+                
+                # mask内区域的alpha约束
+                inside_mask = masks  # [1, H, W]
+                inside_alphas = alphas.squeeze(-1) * inside_mask  # [1, H, W]
+                alpha_loss_inside = F.binary_cross_entropy(inside_alphas, inside_mask.float())  # 强制mask内区域为不透明
+                
+                # 总的alpha loss
+                alpha_loss = alpha_loss_outside + alpha_loss_inside
+                loss += alpha_loss * cfg.alpha_loss_weight
+                
             if cfg.depth_loss:
-                # depths和depths_gt已经是对齐的深度图 [1, H, W, 1]
-                depths = depths.squeeze(-1)  # [1, H, W]
-                depths_gt = depths_gt.squeeze(-1)  # [1, H, W]
-                assert depths.shape == depths_gt.shape, f"depths and depths_gt shape mismatch: {depths.shape} != {depths_gt.shape}"
-                assert depths.shape == masks.shape, f"depths and masks shape mismatch: {depths.shape} != {masks.shape}"
-                
-
-                # # 只在前景区域计算scale和shift
-                depth_masks = torch.ones_like(depths).bool()
-                valid_depths = depths[depth_masks]
-                valid_depths_gt = depths_gt[depth_masks]
-
-
-                # 构建最小二乘问题的矩阵
-                A = torch.stack([valid_depths, torch.ones_like(valid_depths)], dim=1)  # [N, 2]
-                b = valid_depths_gt  # [N]
-                
-                # 求解最小二乘问题: min ||A[scale, shift]^T - b||^2
-                # 使用正规方程: (A^T A) x = A^T b
-                ATA = A.T @ A  # [2, 2]
-                ATb = A.T @ b  # [2]
-                solution = torch.linalg.solve(ATA, ATb)  # [2]
-                scale, shift = solution[0], solution[1]
-
-                # 应用scale和shift到预测的深度图
-                aligned_depths = depths * scale + shift
- 
-                # 在前景区域计算loss
-                depthloss = F.l1_loss(aligned_depths[masks], depths_gt[masks])
+                # query depths from depth map
+                points = torch.stack(
+                    [
+                        points[:, :, 0] / (width - 1) * 2 - 1,
+                        points[:, :, 1] / (height - 1) * 2 - 1,
+                    ],
+                    dim=-1,
+                )  # normalize to [-1, 1]
+                grid = points.unsqueeze(2)  # [1, M, 1, 2]
+                depths = F.grid_sample(
+                    depths.permute(0, 3, 1, 2), grid, align_corners=True
+                )  # [1, 1, M, 1]
+                depths = depths.squeeze(3).squeeze(1)  # [1, M]
+                # calculate loss in disparity space
+                disp = torch.where(depths > 0.0, 1.0 / depths, torch.zeros_like(depths))
+                disp_gt = 1.0 / depths_gt  # [1, M]
+                depthloss = F.l1_loss(disp, disp_gt) * self.scene_scale
                 loss += depthloss * cfg.depth_lambda
 
-            if cfg.normal_loss:
-                if step > cfg.normal_start_iter:
-                    curr_normal_lambda = cfg.normal_lambda
-                else:
-                    curr_normal_lambda = 0.0
-                # normal consistency loss
-                normals = normals.squeeze(0).permute((2, 0, 1))
-                normals_from_depth *= alphas.squeeze(0).detach()
-                if len(normals_from_depth.shape) == 4:
-                    normals_from_depth = normals_from_depth.squeeze(0)
-                normals_from_depth = normals_from_depth.permute((2, 0, 1))
-                normal_error = (1 - (normals * normals_from_depth).sum(dim=0))[None]
-                normalloss = curr_normal_lambda * normal_error.mean()
-                loss += normalloss
-
-            if cfg.dist_loss:
-                if step > cfg.dist_start_iter:
-                    curr_dist_lambda = cfg.dist_lambda
-                else:
-                    curr_dist_lambda = 0.0
-                distloss = render_distort.mean()
-                loss += distloss * curr_dist_lambda
-
             loss.backward()
-            desc = f"loss={loss.item():.3f}| " f"sh degree={sh_degree_to_use}| "
 
+            desc = f"loss={loss.item():.3f}| " f"sh degree={sh_degree_to_use}| "
             if cfg.depth_loss:
                 desc += f"depth loss={depthloss.item():.6f}| "
-            if cfg.dist_loss:
-                desc += f"dist loss={distloss.item():.6f}"
+            if masks is not None:
+                desc += f"alpha loss={alpha_loss.item():.6f}| "
             if cfg.pose_opt and cfg.pose_noise:
                 # monitor the pose error if we inject noise
                 pose_err = F.l1_loss(camtoworlds_gt, camtoworlds)
                 desc += f"pose err={pose_err.item():.6f}| "
             pbar.set_description(desc)
 
-            if cfg.tb_every > 0 and step % cfg.tb_every == 0:
+            if world_rank == 0 and cfg.tb_every > 0 and step % cfg.tb_every == 0:
                 mem = torch.cuda.max_memory_allocated() / 1024**3
                 self.writer.add_scalar("train/loss", loss.item(), step)
                 self.writer.add_scalar("train/l1loss", l1loss.item(), step)
@@ -929,29 +801,23 @@ class Runner:
                 self.writer.add_scalar("train/mem", mem, step)
                 if cfg.depth_loss:
                     self.writer.add_scalar("train/depthloss", depthloss.item(), step)
-                if cfg.normal_loss:
-                    self.writer.add_scalar("train/normalloss", normalloss.item(), step)
-                if cfg.dist_loss:
-                    self.writer.add_scalar("train/distloss", distloss.item(), step)
+                if masks is not None:
+                    self.writer.add_scalar("train/alpha_loss", alpha_loss.item(), step)
                 if cfg.tb_save_image:
-                    canvas = (
-                        torch.cat([pixels, colors[..., :3]], dim=2)
-                        .detach()
-                        .cpu()
-                        .numpy()
-                    )
+                    canvas = torch.cat([pixels, colors], dim=2).detach().cpu().numpy()
                     canvas = canvas.reshape(-1, *canvas.shape[2:])
                     self.writer.add_image("train/render", canvas, step)
                 self.writer.flush()
 
-            self.strategy.step_post_backward(
-                params=self.splats,
-                optimizers=self.optimizers,
-                state=self.strategy_state,
-                step=step,
-                info=info,
-                packed=cfg.packed,
-            )
+            # 2DGS strategy post-backward step
+            # self.strategy.step_post_backward(
+            #     params=self.splats,
+            #     optimizers=self.optimizers,
+            #     state=self.strategy_state,
+            #     step=step,
+            #     info=info,
+            #     packed=cfg.packed,
+            # )
 
             # Turn Gradients into Sparse Tensor before running optimizer
             if cfg.sparse_grad:
@@ -978,11 +844,10 @@ class Runner:
             for optimizer in self.app_optimizers:
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
-
             for scheduler in schedulers:
                 scheduler.step()
 
-            # save checkpoint
+            # save checkpoint before updating the model
             if step in [i - 1 for i in cfg.save_steps] or step == max_steps - 1:
                 mem = torch.cuda.max_memory_allocated() / 1024**3
                 stats = {
@@ -991,26 +856,67 @@ class Runner:
                     "num_GS": len(self.splats["means"]),
                 }
                 print("Step: ", step, stats)
-                with open(f"{self.stats_dir}/train_step{step:04d}.json", "w") as f:
+                with open(
+                    f"{self.stats_dir}/train_step{step:04d}_rank{self.world_rank}.json",
+                    "w",
+                ) as f:
                     json.dump(stats, f)
+                # 保存时应用变换参数到高斯点
+                splats_to_save = self.splats.state_dict().copy()
+                if "transform_scale" in self.splats and "anchor_points" in self.splats:
+                    # 获取变换参数
+                    transform_scale = torch.exp(self.splats["transform_scale"])
+                    transform_rotation = self.splats["transform_rotation"]
+                    transform_translation = self.splats["transform_translation"]
+                    
+                    # 归一化四元数
+                    transform_rotation = transform_rotation / torch.norm(transform_rotation)
+                    
+                    # 获取原始anchor points
+                    anchor_points = self.splats["anchor_points"]
+                    offsets = self.splats["means"]
+                    
+                    # 计算变换后的位置
+                    N = len(anchor_points)
+                    if cfg.sub_gaussian > 0:
+                        anchor_indices = torch.arange(N, device=offsets.device).repeat_interleave(cfg.sub_gaussian)
+                        corresponding_anchors = anchor_points[anchor_indices]
+                        means = corresponding_anchors + torch.tanh(offsets) * cfg.init_scale
+                    else:
+                        means = anchor_points
+                    
+                    # 应用变换
+                    means_rotated = self._quaternion_rotate(means, transform_rotation)
+                    means_scaled = means_rotated * transform_scale
+                    means_transformed = means_scaled + transform_translation
+                    
+                    # 更新保存的means
+                    splats_to_save["means"] = means_transformed
+                    
+                    # 保存变换参数
+                    splats_to_save["transform_scale"] = self.splats["transform_scale"]
+                    splats_to_save["transform_rotation"] = self.splats["transform_rotation"]
+                    splats_to_save["transform_translation"] = self.splats["transform_translation"]
+                
+                data = {"step": step, "splats": splats_to_save}
+                if cfg.pose_opt:
+                    if world_size > 1:
+                        data["pose_adjust"] = self.pose_adjust.module.state_dict()
+                    else:
+                        data["pose_adjust"] = self.pose_adjust.state_dict()
+                if cfg.app_opt:
+                    if world_size > 1:
+                        data["app_module"] = self.app_module.module.state_dict()
+                    else:
+                        data["app_module"] = self.app_module.state_dict()
                 torch.save(
-                    {
-                        "step": step,
-                        "splats": self.splats.state_dict(),
-                    },
-                    f"{self.ckpt_dir}/reconstruction_ckpt_{step}.pt",
-                ) 
+                    data, f"{self.ckpt_dir}/ckpt_{step}_rank{self.world_rank}.pt"
+                )
 
             # eval the full set
-            if step in [i - 1 for i in cfg.eval_steps] or step == max_steps - 1:
+            if step in [i - 1 for i in cfg.eval_steps]:
                 self.eval(step)
                 self.render_traj(step)
-
-            # 在训练结束时保存视频
-            if step == max_steps - 1:
-                video_path = f"{video_dir}/optimization.mp4"
-                imageio.mimsave(video_path, frames, fps=10)  # 使用较低的帧率以便观察变化
-                print(f"\nSaved video to {video_path}")
 
             if not cfg.disable_viewer:
                 self.viewer.lock.release()
@@ -1024,38 +930,31 @@ class Runner:
                 )
                 # Update the scene.
                 self.viewer.update(step, num_train_rays_per_step)
-                # 在最后一步，删除所有背景高斯点
-       
 
     @torch.no_grad()
-    def eval(self, step: int):
+    def eval(self, step: int, stage: str = "val"):
         """Entry for evaluation."""
         print("Running evaluation...")
         cfg = self.cfg
         device = self.device
+        world_rank = self.world_rank
+        world_size = self.world_size
 
         valloader = torch.utils.data.DataLoader(
             self.valset, batch_size=1, shuffle=False, num_workers=1
         )
         ellipse_time = 0
-        metrics = {"psnr": [], "ssim": [], "lpips": []}
+        metrics = defaultdict(list)
         for i, data in enumerate(valloader):
             camtoworlds = data["camtoworld"].to(device)
             Ks = data["K"].to(device)
             pixels = data["image"].to(device) / 255.0
+            masks = data["mask"].to(device) if "mask" in data else None
             height, width = pixels.shape[1:3]
 
             torch.cuda.synchronize()
             tic = time.time()
-            (
-                colors,
-                alphas,
-                normals,
-                normals_from_depth,
-                render_distort,
-                render_median,
-                info,
-            ) = self.rasterize_splats(
+            colors, alpha, normals, normals_from_depth, render_distort, render_median, _ = self.rasterize_splats(
                 camtoworlds=camtoworlds,
                 Ks=Ks,
                 width=width,
@@ -1063,98 +962,61 @@ class Runner:
                 sh_degree=cfg.sh_degree,
                 near_plane=cfg.near_plane,
                 far_plane=cfg.far_plane,
-                render_mode="RGB+ED",
+                masks=masks,
+                sub_gaussian=cfg.sub_gaussian,
             )  # [1, H, W, 3]
-            colors = torch.clamp(colors, 0.0, 1.0)
-            colors = colors[..., :3]  # Take RGB channels
             torch.cuda.synchronize()
             ellipse_time += max(time.time() - tic, 1e-10)
 
-            # write images
-            canvas = torch.cat([pixels, colors], dim=2).squeeze(0).cpu().numpy()
-            imageio.imwrite(
-                f"{self.render_dir}/val_{i:04d}.png", (canvas * 255).astype(np.uint8)
-            )
+            colors = torch.clamp(colors, 0.0, 1.0)
+            # 创建白色背景
+            white_background = torch.ones_like(colors)  # [1, H, W, 3]
+            
+            # 使用alpha通道进行混合
+            colors_on_white = colors * alpha + white_background * (1 - alpha)
+            
+            # 原始图像仍然使用mask
+            if masks is not None:
+                pixels = pixels * masks.unsqueeze(-1)
+            canvas_list = [pixels, colors_on_white]
 
-            # write median depths
-            render_median = (render_median - render_median.min()) / (
-                render_median.max() - render_median.min()
-            )
-            # render_median = render_median.detach().cpu().squeeze(0).unsqueeze(-1).repeat(1, 1, 3).numpy()
-            render_median = (
-                apply_float_colormap(render_median).detach().cpu().squeeze(0).numpy()
-            )
+            if world_rank == 0:
+                # write images
+                canvas = torch.cat(canvas_list, dim=2).squeeze(0).cpu().numpy()
+                canvas = (canvas * 255).astype(np.uint8)
+                imageio.imwrite(
+                    f"{self.render_dir}/{stage}_step{step}_{i:04d}.png",
+                    canvas,
+                )
 
-            imageio.imwrite(
-                f"{self.render_dir}/val_{i:04d}_median_depth_{step}.png",
-                (render_median * 255).astype(np.uint8),
+                pixels_p = pixels.permute(0, 3, 1, 2)  # [1, 3, H, W]
+                colors_p = colors.permute(0, 3, 1, 2)  # [1, 3, H, W]
+                metrics["psnr"].append(self.psnr(colors_p, pixels_p))
+                metrics["ssim"].append(self.ssim(colors_p, pixels_p))
+                metrics["lpips"].append(self.lpips(colors_p, pixels_p))
+
+        if world_rank == 0:
+            ellipse_time /= len(valloader)
+
+            stats = {k: torch.stack(v).mean().item() for k, v in metrics.items()}
+            stats.update(
+                {
+                    "ellipse_time": ellipse_time,
+                    "num_GS": len(self.splats["means"]),
+                }
             )
-
-            # write normals
-            normals = (normals * 0.5 + 0.5).squeeze(0).cpu().numpy()
-            normals_output = (normals * 255).astype(np.uint8)
-            imageio.imwrite(
-                f"{self.render_dir}/val_{i:04d}_normal_{step}.png", normals_output
+            print(
+                f"PSNR: {stats['psnr']:.3f}, SSIM: {stats['ssim']:.4f}, LPIPS: {stats['lpips']:.3f} "
+                f"Time: {stats['ellipse_time']:.3f}s/image "
+                f"Number of GS: {stats['num_GS']}"
             )
-
-            # write normals from depth
-            normals_from_depth *= alphas.squeeze(0).detach()
-            normals_from_depth = (normals_from_depth * 0.5 + 0.5).cpu().numpy()
-            normals_from_depth = (normals_from_depth - np.min(normals_from_depth)) / (
-                np.max(normals_from_depth) - np.min(normals_from_depth)
-            )
-            normals_from_depth_output = (normals_from_depth * 255).astype(np.uint8)
-            if len(normals_from_depth_output.shape) == 4:
-                normals_from_depth_output = normals_from_depth_output.squeeze(0)
-            imageio.imwrite(
-                f"{self.render_dir}/val_{i:04d}_normals_from_depth_{step}.png",
-                normals_from_depth_output,
-            )
-
-            # write distortions
-
-            render_dist = render_distort
-            dist_max = torch.max(render_dist)
-            dist_min = torch.min(render_dist)
-            render_dist = (render_dist - dist_min) / (dist_max - dist_min)
-            render_dist = (
-                apply_float_colormap(render_dist).detach().cpu().squeeze(0).numpy()
-            )
-            imageio.imwrite(
-                f"{self.render_dir}/val_{i:04d}_distortions_{step}.png",
-                (render_dist * 255).astype(np.uint8),
-            )
-
-            pixels = pixels.permute(0, 3, 1, 2)  # [1, 3, H, W]
-            colors = colors.permute(0, 3, 1, 2)  # [1, 3, H, W]
-            metrics["psnr"].append(self.psnr(colors, pixels))
-            metrics["ssim"].append(self.ssim(colors, pixels))
-            metrics["lpips"].append(self.lpips(colors, pixels))
-
-        ellipse_time /= len(valloader)
-
-        psnr = torch.stack(metrics["psnr"]).mean()
-        ssim = torch.stack(metrics["ssim"]).mean()
-        lpips = torch.stack(metrics["lpips"]).mean()
-        print(
-            f"PSNR: {psnr.item():.3f}, SSIM: {ssim.item():.4f}, LPIPS: {lpips.item():.3f} "
-            f"Time: {ellipse_time:.3f}s/image "
-            f"Number of GS: {len(self.splats['means'])}"
-        )
-        # save stats as json
-        stats = {
-            "psnr": psnr.item(),
-            "ssim": ssim.item(),
-            "lpips": lpips.item(),
-            "ellipse_time": ellipse_time,
-            "num_GS": len(self.splats["means"]),
-        }
-        with open(f"{self.stats_dir}/val_step{step:04d}.json", "w") as f:
-            json.dump(stats, f)
-        # save stats to tensorboard
-        for k, v in stats.items():
-            self.writer.add_scalar(f"val/{k}", v, step)
-        self.writer.flush()
+            # save stats as json
+            with open(f"{self.stats_dir}/{stage}_step{step:04d}.json", "w") as f:
+                json.dump(stats, f)
+            # save stats to tensorboard
+            for k, v in stats.items():
+                self.writer.add_scalar(f"{stage}/{k}", v, step)
+            self.writer.flush()
 
     @torch.no_grad()
     def render_traj(self, step: int):
@@ -1164,6 +1026,8 @@ class Runner:
         device = self.device
 
         images_order = self.parser.image_names
+        
+
         unordered_camtoworlds = self.parser.camtoworlds
         camtoworlds = []
         for i in range(len(unordered_camtoworlds)):
@@ -1186,7 +1050,7 @@ class Runner:
 
         canvas_all = []
         for i in tqdm.trange(len(camtoworlds), desc="Rendering trajectory"):
-            renders, _, _, surf_normals, _, _, _ = self.rasterize_splats(
+            renders, _, _, surf_normals, _, _, _= self.rasterize_splats(
                 camtoworlds=camtoworlds[i : i + 1],
                 Ks=K[None],
                 width=width,
@@ -1195,7 +1059,6 @@ class Runner:
                 near_plane=cfg.near_plane,
                 far_plane=cfg.far_plane,
                 render_mode="RGB+ED",
-                background_splats=self.background_splats,
             )  # [1, H, W, 4]
             colors = torch.clamp(renders[0, ..., 0:3], 0.0, 1.0)  # [H, W, 3]
             depths = renders[0, ..., 3:4]  # [H, W, 1]
@@ -1207,7 +1070,7 @@ class Runner:
 
             # write images
             canvas = torch.cat(
-                [colors, depths.repeat(1, 1, 3)], dim=0 if width > height else 1
+                [colors], dim=0 if width > height else 1
             )
             canvas = (canvas.cpu().numpy() * 255).astype(np.uint8)
             canvas_all.append(canvas)
@@ -1215,7 +1078,7 @@ class Runner:
         # save to video
         video_dir = f"{cfg.result_dir}/videos"
         os.makedirs(video_dir, exist_ok=True)
-        writer = imageio.get_writer(f"{video_dir}/traj_{step}.mp4", fps=30)
+        writer = imageio.get_writer(f"{video_dir}/traj_{step}.mp4", fps=12)
         for canvas in canvas_all:
             writer.append_data(canvas)
         writer.close()
@@ -1236,17 +1099,15 @@ class Runner:
         K = camera_state.get_K((width, height))
         c2w = torch.from_numpy(c2w).float().to(self.device)
         K = torch.from_numpy(K).float().to(self.device)
-        
 
-        (
-            render_colors,
-            render_alphas,
-            render_normals,
-            normals_from_depth,
-            render_distort,
-            render_median,
-            info,
-        ) = self.rasterize_splats(
+        RENDER_MODE_MAP = {
+            "rgb": "RGB",
+            "depth(accumulated)": "D",
+            "depth(expected)": "ED",
+            "alpha": "RGB",
+        }
+
+        render_colors, render_alphas, render_normals, normals_from_depth, render_distort, render_median, info = self.rasterize_splats(
             camtoworlds=c2w[None],
             Ks=K[None],
             width=width,
@@ -1256,18 +1117,21 @@ class Runner:
             far_plane=render_tab_state.far_plane,
             radius_clip=render_tab_state.radius_clip,
             eps2d=render_tab_state.eps2d,
-            render_mode="RGB+ED",
-            # backgrounds=torch.tensor([render_tab_state.backgrounds], device=self.device)
-            # / 255.0,
-            backgrounds=torch.tensor(self.cfg.background_color, device=self.device).view(1, 3),
-            background_splats=self.background_splats,
+            backgrounds=torch.tensor([render_tab_state.backgrounds], device=self.device)
+            / 255.0,
+            render_mode=RENDER_MODE_MAP[render_tab_state.render_mode],
+            sub_gaussian=self.cfg.sub_gaussian,
         )  # [1, H, W, 3]
         render_tab_state.total_gs_count = len(self.splats["means"])
         render_tab_state.rendered_gs_count = (info["radii"] > 0).all(-1).sum().item()
 
-        if render_tab_state.render_mode == "depth":
+        if render_tab_state.render_mode == "rgb":
+            # colors represented with sh are not guranteed to be in [0, 1]
+            render_colors = render_colors[0, ..., 0:3].clamp(0, 1)
+            renders = render_colors.cpu().numpy()
+        elif render_tab_state.render_mode in ["depth(accumulated)", "depth(expected)"]:
             # normalize depth to [0, 1]
-            depth = render_median
+            depth = render_colors[0, ..., 0:1] if render_tab_state.render_mode == "depth(accumulated)" else render_median
             if render_tab_state.normalize_nearfar:
                 near_plane = render_tab_state.near_plane
                 far_plane = render_tab_state.far_plane
@@ -1283,18 +1147,47 @@ class Runner:
                 .cpu()
                 .numpy()
             )
-        elif render_tab_state.render_mode == "normal":
-            render_normals = render_normals * 0.5 + 0.5  # normalize to [0, 1]
-            renders = render_normals.cpu().numpy()
         elif render_tab_state.render_mode == "alpha":
             alpha = render_alphas[0, ..., 0:1]
+            if render_tab_state.inverse:
+                alpha = 1 - alpha
             renders = (
                 apply_float_colormap(alpha, render_tab_state.colormap).cpu().numpy()
             )
-        else:
-            render_colors = render_colors[0, ..., 0:3].clamp(0, 1)
-            renders = render_colors.cpu().numpy()
         return renders
+
+
+def main(local_rank: int, world_rank, world_size: int, cfg: Config):
+    # 添加YAML配置支持
+    if hasattr(cfg, 'config') and cfg.config is not None:
+        yaml_config = load_yaml_config(cfg.config)
+        cfg = update_config_from_yaml(cfg, yaml_config)
+    
+    if world_size > 1 and not cfg.disable_viewer:
+        cfg.disable_viewer = True
+        if world_rank == 0:
+            print("Viewer is disabled in distributed training.")
+
+    runner = Runner(local_rank, world_rank, world_size, cfg)
+
+    if cfg.ckpt is not None:
+        # run eval only
+        ckpts = [
+            torch.load(file, map_location=runner.device, weights_only=True)
+            for file in cfg.ckpt
+        ]
+        for k in runner.splats.keys():
+            runner.splats[k].data = torch.cat([ckpt["splats"][k] for ckpt in ckpts])
+        step = ckpts[0]["step"]
+        runner.eval(step=step)
+        runner.render_traj(step=step)
+    else:
+        runner.train()
+
+    if not cfg.disable_viewer:
+        runner.viewer.complete()
+        print("Viewer running... Ctrl+C to exit.")
+        time.sleep(1000000)
 
 
 def load_yaml_config(config_path: str) -> Dict:
@@ -1302,41 +1195,48 @@ def load_yaml_config(config_path: str) -> Dict:
     with open(config_path, 'r') as f:
         return yaml.safe_load(f)
 
+
 def update_config_from_yaml(cfg: Config, yaml_config: Dict) -> Config:
     """用YAML配置更新Config对象"""
-    # 获取Config的所有字段
-    config_dict = asdict(cfg)
-    
+    # 更新关键参数
     cfg.data_dir = yaml_config["work_dir"]+"/3d"
     cfg.result_dir = yaml_config["work_dir"]+"/3d"
     cfg.bottom_threshold = yaml_config["simulator_config"]["lift_height"]
+    cfg.sub_gaussian = yaml_config["sub-gaussian"]
+    cfg.init_scale = yaml_config["simulator_config"]["entities"][0]["particle_size"]
+    cfg.enable_foreground_transform = yaml_config["enable_foreground_transform"]
     return cfg
-
-def main(cfg: Config):
-    # 添加YAML配置支持
-    if hasattr(cfg, 'config') and cfg.config is not None:
-        yaml_config = load_yaml_config(cfg.config)
-        cfg = update_config_from_yaml(cfg, yaml_config)
-    
-    runner = Runner(cfg)
-
-    if cfg.ckpt is not None:
-        # run eval only
-        ckpt = torch.load(cfg.ckpt, map_location=runner.device)
-        for k in runner.splats.keys():
-            runner.splats[k].data = ckpt["splats"][k]
-
-        runner.eval(step=ckpt["step"])
-        runner.render_traj(step=ckpt["step"])
-    else:
-        runner.train()
-
-    if not cfg.disable_viewer:
-        print("Viewer running... Ctrl+C to exit.")
-        time.sleep(1000000)
 
 
 if __name__ == "__main__":
+    """
+    Usage:
+
+    ```bash
+    # Single GPU training
+    python simple_trainer_2dgs_dev.py --config path/to/config.yaml
+
+    # Distributed training on 4 GPUs: Effectively 4x batch size so run 4x less steps.
+    CUDA_VISIBLE_DEVICES=0,1,2,3 python simple_trainer_2dgs_dev.py --config path/to/config.yaml --steps_scaler 0.25
+    ```
+    """
+    
     cfg = tyro.cli(Config)
+
+    # 添加YAML配置支持
+    if cfg.config is not None:
+        yaml_config = load_yaml_config(cfg.config)
+        cfg = update_config_from_yaml(cfg, yaml_config)
+
     cfg.adjust_steps(cfg.steps_scaler)
-    main(cfg)
+
+    # Initialize distributed training
+    local_rank = int(os.environ.get("LOCAL_RANK", 0))
+    world_size = int(os.environ.get("WORLD_SIZE", 1))
+    world_rank = int(os.environ.get("RANK", 0))
+
+    if world_size > 1:
+        torch.distributed.init_process_group(backend="nccl")
+        torch.cuda.set_device(local_rank)
+
+    main(local_rank, world_rank, world_size, cfg)

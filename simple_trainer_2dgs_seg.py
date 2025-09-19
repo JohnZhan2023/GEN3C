@@ -113,7 +113,7 @@ class Config:
     # Stop refining GSs after this iteration
     refine_stop_iter: int = 7_000
     # Reset opacities every this steps
-    reset_every: int = 5000
+    reset_every: int = 10001
     # Refine GSs every this steps
     refine_every: int = 500
 
@@ -129,7 +129,7 @@ class Config:
     revised_opacity: bool = False
 
     # Use random background for training to discourage transparency
-    random_bkgd: bool = False
+    random_bkgd: bool = True
 
     # Enable camera optimization.
     pose_opt: bool = False
@@ -179,6 +179,13 @@ class Config:
 
     # Add YAML configuration file path
     config: Optional[str] = None
+    work_dir: Optional[str] = None
+    scene_name: Optional[str] = None
+    
+    # Enable sky gaussians initialization
+    sky_gaussians: bool = False
+    # Number of sky gaussians to initialize
+    sky_num_pts: int = 100
 
     def adjust_steps(self, factor: float):
         self.eval_steps = [int(i * factor) for i in self.eval_steps]
@@ -204,6 +211,8 @@ def create_splats_with_optimizers(
     batch_size: int = 1,
     feature_dim: Optional[int] = None,
     device: str = "cuda",
+    sky_gaussians: bool = False,
+    sky_num_pts: int = 100,
 ) -> Tuple[torch.nn.ParameterDict, Dict[str, torch.optim.Optimizer], torch.nn.Module]:
     if init_type == "sfm":
         points = torch.from_numpy(parser.points).float()
@@ -213,6 +222,34 @@ def create_splats_with_optimizers(
         rgbs = torch.rand((init_num_pts, 3))
     else:
         raise ValueError("Please specify a correct init_type: sfm or random")
+
+    # 添加天空高斯点
+    if sky_gaussians:
+        print("Initializing sky gaussians...")
+        # 计算相机位置的平均值作为天空高斯点的中心方向
+        camera_centers = []
+        for camtoworld in parser.camtoworlds:
+            camera_center = camtoworld[:3, 3]  # 相机位置
+            camera_centers.append(camera_center)
+        camera_centers = np.array(camera_centers)
+        avg_camera_center = np.mean(camera_centers, axis=0)
+        
+        # 在相机前方很远的地方初始化天空高斯点
+        sky_distance = (scene_scale+ 10.0)  * 10.0  # 距离相机很远
+        sky_center = avg_camera_center + np.array([0, 0, sky_distance])  # 在相机前方
+        
+        # 在天空中心周围随机分布天空高斯点
+        sky_points = torch.from_numpy(sky_center).float() + scene_scale * 5.0 * (torch.rand((sky_num_pts, 3)) * 2 - 1)
+        # 天空颜色初始化为蓝色，带一些随机变化
+        sky_rgbs = torch.zeros((sky_num_pts, 3))
+        sky_rgbs[:, 2] = 0.8 + torch.rand(sky_num_pts) * 0.2  # 蓝色通道 0.8-1.0
+        sky_rgbs[:, 0] = 0.1 + torch.rand(sky_num_pts) * 0.2  # 红色通道 0.1-0.3
+        sky_rgbs[:, 1] = 0.3 + torch.rand(sky_num_pts) * 0.3  # 绿色通道 0.3-0.6
+        
+        # 合并天空高斯点和原始高斯点
+        points = torch.cat([points, sky_points], dim=0)
+        rgbs = torch.cat([rgbs, sky_rgbs], dim=0)
+        print(f"Sky gaussians added. Total points: {points.shape[0]}")
 
     N = points.shape[0]
     # Initialize the GS size to be the average dist of the 3 nearest neighbors
@@ -303,14 +340,7 @@ class Runner:
             load_depths=cfg.depth_loss,
         )
         self.valset = Dataset(self.parser, split="val")
-        # add the first two in trainset to valset
-        # 修复：Dataset对象没有extend方法，需要创建新的数据集
-        # 方案：创建一个包含验证集和训练集前两个样本的新数据集
-        # from torch.utils.data import ConcatDataset
-        # train_subset = torch.utils.data.Subset(self.trainset, range(2))  # 取前两个样本
-        # self.valset = ConcatDataset([self.valset, train_subset])
-        #-----------------------------------------------
-        # write in the camera parameters
+
         def save_camera_params(K, camtoworld, img_id, save_dir):
             os.makedirs(save_dir, exist_ok=True)
             if isinstance(K, torch.Tensor):
@@ -377,6 +407,8 @@ class Runner:
             batch_size=cfg.batch_size,
             feature_dim=feature_dim,
             device=self.device,
+            sky_gaussians=cfg.sky_gaussians,
+            sky_num_pts=cfg.sky_num_pts,
         )
         print("Model initialized. Number of GS:", len(self.splats["means"]))
         self.model_type = cfg.model_type
@@ -461,6 +493,21 @@ class Runner:
                 output_dir=Path(cfg.result_dir),
                 mode="training",
             )
+
+        sky_mask_dir = os.path.join(self.cfg.work_dir, "3d/sky_masks")
+        if os.path.exists(sky_mask_dir):
+            # load the sky mask
+            self.sky_mask = []
+            for mask_path in sorted(os.listdir(sky_mask_dir)):
+                mask = cv2.imread(os.path.join(sky_mask_dir, mask_path), cv2.IMREAD_GRAYSCALE)
+                # 将numpy数组转换为tensor
+                mask_tensor = torch.from_numpy(mask).float() / 255.0  # 归一化到[0,1]
+                self.sky_mask.append(mask_tensor)
+            self.sky_mask = torch.stack(self.sky_mask)
+        else:
+            self.sky_mask = None
+
+        
 
     def rasterize_splats(
         self,
@@ -882,10 +929,11 @@ class Runner:
 
 
             # mask loss 
-            # inside_mask = masks  # [1, H, W]
+            # inside_mask = self.sky_mask[image_ids.cpu().numpy()]  # [1, H, W]
+            # inside_mask = torch.tensor(inside_mask).to(device)
             # inside_alphas = alphas.squeeze(-1) * inside_mask  # [1, H, W]
             # alpha_loss = inside_alphas.mean()   # 增大权重以强制mask外区域为透明
-            # loss = loss + alpha_loss * 1.0
+            # loss = loss + alpha_loss * 0.0
 
 
             # if cfg.depth_loss and step < cfg.depth_end_iter:
@@ -1466,6 +1514,15 @@ def update_config_from_yaml(cfg: Config, yaml_config: Dict) -> Config:
     
     cfg.data_dir = yaml_config["work_dir"]+"/3d"
     cfg.result_dir = yaml_config["work_dir"]+"/3d"
+    cfg.work_dir = yaml_config["work_dir"]
+    cfg.scene_name = yaml_config["scene_name"]
+    
+    # 更新天空高斯点配置
+    if "sky_gaussians" in yaml_config:
+        cfg.sky_gaussians = yaml_config["sky_gaussians"]
+    if "sky_num_pts" in yaml_config:
+        cfg.sky_num_pts = yaml_config["sky_num_pts"]
+    
     return cfg
 
 def main(cfg: Config):

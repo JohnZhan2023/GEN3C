@@ -94,6 +94,136 @@ def render_gs(cam, means, quats, scales, opacities, colors, background_color):
     return render_colors, render_alphas
 
 
+def render_2d_gs(cam, foreground_data, background_data, background_color):
+    """
+    使用2DGS渲染前景和背景数据
+    
+    Args:
+        cam: 相机对象
+        foreground_data: 前景高斯数据字典，包含 means, quats, scales, opacities, colors
+        background_data: 背景高斯数据字典，包含 means, quats, scales, opacities, colors  
+        background_color: 背景颜色 [R, G, B]
+    
+    Returns:
+        render_colors: 渲染的颜色图像
+        render_alphas: 渲染的alpha通道
+    """
+    # 确保输入是float32类型
+    worldtocam = torch.linalg.inv(cam.camtoworld).float()
+    K = cam.K.float()
+    # 确保在正确的设备上
+    worldtocam = worldtocam.to(cam.device)
+    K = cam.K.to(cam.device)
+
+    # unsqueeze the first dimension
+    worldtocam = worldtocam.unsqueeze(0)
+    K = K.unsqueeze(0)
+
+    # 确保width和height是int类型
+    width = int(cam.width)
+    height = int(cam.height)
+    
+    # 准备合并的数据列表
+    all_means = []
+    all_quats = []
+    all_scales = []
+    all_opacities = []
+    all_colors = []
+
+    # 1. 处理背景数据
+    if background_data is not None and len(background_data['means']) > 0:
+        bg_means = background_data['means'].float().to(cam.device)  # [N, 3]
+        bg_quats = background_data['quats'].float().to(cam.device)  # [N, 4]
+        bg_scales = background_data['scales'].float().to(cam.device)  # [N, 3]
+        bg_opacities = background_data['opacities'].float().to(cam.device)  # [N]
+        bg_colors = background_data['colors'].float().to(cam.device)  # [N, K, 3]
+        
+        # 确保bg_colors是[N, K, 3]的形状
+        if len(bg_colors.shape) == 2:  # [N, 3]
+            bg_colors = bg_colors.unsqueeze(1)  # [N, 1, 3]
+        elif len(bg_colors.shape) > 3:  # [N, 1, 1, 3] or more
+            bg_colors = bg_colors.squeeze()  # 移除所有维度为1的维度
+            if len(bg_colors.shape) == 2:  # [N, 3]
+                bg_colors = bg_colors.unsqueeze(1)  # [N, 1, 3]
+        
+        all_means.append(bg_means)
+        all_quats.append(bg_quats)
+        all_scales.append(bg_scales)
+        all_opacities.append(bg_opacities)
+        all_colors.append(bg_colors)
+
+    # 2. 处理前景数据
+    if foreground_data is not None and len(foreground_data['means']) > 0:
+        fg_means = foreground_data['means'].float().to(cam.device)  # [N, 3]
+        fg_quats = foreground_data['quats'].float().to(cam.device)  # [N, 4]
+        fg_scales = foreground_data['scales'].float().to(cam.device)  # [N, 3]
+        fg_opacities = foreground_data['opacities'].float().to(cam.device)  # [N]
+        fg_colors = foreground_data['colors'].float().to(cam.device)  # [N, K, 3]
+        
+        # 确保fg_colors是[N, K, 3]的形状
+        if len(fg_colors.shape) == 2:  # [N, 3]
+            fg_colors = fg_colors.unsqueeze(1)  # [N, 1, 3]
+        elif len(fg_colors.shape) > 3:  # [N, 1, 1, 3] or more
+            fg_colors = fg_colors.squeeze()  # 移除所有维度为1的维度
+            if len(fg_colors.shape) == 2:  # [N, 3]
+                fg_colors = fg_colors.unsqueeze(1)  # [N, 1, 3]
+        
+        all_means.append(fg_means)
+        all_quats.append(fg_quats)
+        all_scales.append(fg_scales)
+        all_opacities.append(fg_opacities)
+        all_colors.append(fg_colors)
+
+    # 3. 如果没有任何数据，返回纯色背景
+    if not all_means:
+        bg_color_tensor = torch.tensor(background_color, dtype=torch.float32, device=cam.device)
+        final_colors = bg_color_tensor.view(1, 1, 1, 3).expand(1, height, width, 3)
+        final_alpha = torch.zeros(1, height, width, 1, device=cam.device)
+        return final_colors, final_alpha
+
+    # 4. 拼接所有数据
+    means = torch.cat(all_means, dim=0)
+    quats = torch.cat(all_quats, dim=0)
+    scales = torch.cat(all_scales, dim=0)
+    opacities = torch.cat(all_opacities, dim=0)
+    colors = torch.cat(all_colors, dim=0)
+
+    # 5. 确保所有张量都在同一设备上
+    assert means.device == quats.device == scales.device == opacities.device == colors.device == worldtocam.device == K.device, f"设备不匹配: means={means.device}, quats={quats.device}, scales={scales.device}, opacities={opacities.device}, colors={colors.device}, worldtocam={worldtocam.device}, K={K.device}"
+
+    # 6. 使用2DGS进行渲染
+    (
+        render_colors,
+        render_alphas,
+        render_normals,
+        normals_from_depth,
+        render_distort,
+        render_median,
+        info,
+    ) = rasterization_2dgs(
+        means=means,
+        quats=quats,
+        scales=scales,
+        opacities=opacities,
+        colors=colors,
+        viewmats=worldtocam,
+        Ks=K,
+        width=width,
+        height=height,
+        packed=False,
+        absgrad=False,
+        sparse_grad=False,
+        sh_degree=0,
+        render_mode="RGB+ED",
+        near_plane=0.2,
+        far_plane=200.0,
+        radius_clip=0.0,
+        backgrounds=torch.tensor(background_color, dtype=torch.float32).to(cam.device).view(1, 3),
+    )
+    
+    return render_colors, render_alphas
+
+
 def render_mixed_gs(cam, foreground_data=None, background_data=None, background_color=None):
     """
     混合渲染：前景使用3DGS，背景使用2DGS

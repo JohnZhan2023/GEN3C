@@ -63,9 +63,9 @@ def main(config_path, round_num):
 
 
     entities = scene.entities
-    if config['scene_name'] == "cloth":
-        # 固定布料的一些点
-        entities[0].fix_particle(entities[0].find_closest_particle((0, 0, 20.0)))
+    # if config['scene_name'] == "cloth":
+    #     # 固定布料的一些点
+    #     entities[0].fix_particle(entities[0].find_closest_particle((0, 0, 20.0)))
     simulation_entity_id = config['simulator_config']['simulation_entity_id']
     entities = [entities[i] for i in simulation_entity_id]
 
@@ -102,10 +102,10 @@ def main(config_path, round_num):
 
 def entity_update(entities, config, i):
     if config['scene_name'] == "venice":
-        direction = np.array([1, -1, 0])
+        direction = np.array([-1.7, 0.2, -0.05])
         entity = entities[0]
         current_pos = entity.get_pos().cpu().numpy()
-        entity.set_pos(current_pos + direction * 0.001)
+        entity.set_pos(current_pos + direction * 0.002)
     pass
 
 if __name__ == "__main__":

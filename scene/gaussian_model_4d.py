@@ -26,11 +26,15 @@ from utils.general import (
 )
 import trimesh
 import numpy as np
+import matplotlib.pyplot as plt
+import cv2
 
 def load_physical_params(phys_dir: str, frame_id: int) -> torch.Tensor:
     """加载physical_params作为前景高斯点"""
     params_path = os.path.join(phys_dir, f"{frame_id:04d}.npy")
-    params = np.load(params_path)[None, ...]
+    params = np.load(params_path)
+    if params.shape[0] == 3:
+        params = params[None, ...]
     return torch.from_numpy(params).float()
 
 def analyze_tensor_stats(name, tensor):
@@ -58,21 +62,7 @@ class GaussianModel:
         self.dt = float(dt)
         self.simulation_id = simulation_id
         self.config = config
-
-        # background gs
-        self._xyz_bg = torch.empty(0)
-        self._shs_bg = torch.empty(0)
-        self._scaling_bg = torch.empty(0)
-        self._rotation_bg = torch.empty(0)
-        self._opacity_bg = torch.empty(0)
-        self._original_bg_count = 0  # 记录原始背景高斯球的数量
         
-        # 添加梯度统计相关的属性
-        self._xyz_bg_grad_accum = None  # 累积的位置梯度
-        self._xyz_bg_grad_n = None      # 梯度计数器
-        self._last_densification_step = 0  # 上次致密化的步数
-        self._grad_threshold = 0.001     # 降低梯度阈值，使更多点可以分裂
-        self._max_bg_gaussians = 1000000  # 增加最大背景高斯数量限制
 
         self.sub_gaussian = sub_gaussian
 
@@ -84,8 +74,8 @@ class GaussianModel:
 
     ###### ------------------ I/O ------------------ ######
 
-    def load_normal_background(self, work_dir, T = 49, simulation_id=None):
-        """加载普通的背景高斯（用于优化）
+    def load_normal_background(self, work_dir, T = 49, simulation_id=None, add_foreground=False):
+        """加载普通的背景高斯（用于优化），同时加载前景并设置为透明
         
         Args:
             work_dir: 工作目录
@@ -95,55 +85,150 @@ class GaussianModel:
         background_gs_dir = os.path.join(work_dir, "background/background.pt")
         background_gs = torch.load(background_gs_dir)['splats']
         
-        # 基础位置
-        base_xyz = background_gs['means'].cuda()
-        
-        # 为每一帧创建可变位置
-        for frame_id in range(self.num_frames):
-            setattr(self, f"t_xyz_bg_{frame_id:03d}", nn.Parameter(base_xyz.clone() + torch.randn_like(base_xyz) * 0.005, requires_grad=True))
-        
-        # 其他参数保持不变
-        self._shs_bg = background_gs['sh0'].cuda().requires_grad_(True)
-        self._scaling_bg = background_gs['scales'].cuda().requires_grad_(True)
-        self._rotation_bg = background_gs['quats'].cuda().requires_grad_(True)
-        self._opacity_bg = background_gs['opacities'].cuda().unsqueeze(1).requires_grad_(True)
-        
-        # 记录原始背景高斯球的数量
-        self._original_bg_count = base_xyz.shape[0]
 
-        # 初始化时间属性
-        num_bg_gaussians = base_xyz.shape[0]
-        self._t0_bg = torch.nn.Parameter(torch.ones(num_bg_gaussians, dtype=torch.float32, device=base_xyz.device)*24, requires_grad=True)
-        self._duration_bg = torch.nn.Parameter(torch.full((num_bg_gaussians,), 24.0, dtype=torch.float32, device=base_xyz.device), requires_grad=True)
+        foreground_gs_dir = os.path.join(work_dir, "foreground", "foreground.pt")
+        foreground_gs = torch.load(foreground_gs_dir)['splats']
+        # 合并背景和前景的位置
+        bg_xyz = background_gs['means'].cuda()
+        fg_xyz = foreground_gs['means'].cuda()
+        # 取z的众数，并将所有前景高斯的z设置为该众数
+        z_values = fg_xyz[:, 2]
+        # 选取z从小到大排序后1/4位置的值
+        sorted_z, _ = torch.sort(z_values)
+        idx = int(len(sorted_z) * 0.25)
+        z_quarter = sorted_z[idx].item()
+        fg_xyz[:, 2] = z_quarter
 
-    def load_optimized_background(self, work_dir):
+        # 从config中读取max_z，如果没有则默认用z_quarter
+        max_z = self.config["optimization_config"].get("max_z", z_quarter)
+        fg_xyz[:, 2] = torch.clamp(fg_xyz[:, 2], max=max_z)
+
+        combined_xyz = torch.cat([bg_xyz, fg_xyz], dim=0)
+
+        
+        # 记录原始背景高斯球的数量（不包括前景）
+        self._original_bg_count = bg_xyz.shape[0]
+        # 球谐系数
+        bg_shs = background_gs['sh0'].cuda()
+        fg_shs = foreground_gs['sh0'].cuda()
+        # set the fg_shs to be the sky blue
+        combined_shs = torch.cat([bg_shs, fg_shs], dim=0)
+        
+        # 缩放
+        bg_scales = background_gs['scales'].cuda()
+        fg_scales = foreground_gs['scales'].cuda()
+        combined_scales = torch.cat([bg_scales, fg_scales], dim=0)
+        
+        # 旋转
+        bg_rotations = background_gs['quats'].cuda()
+        fg_rotations = foreground_gs['quats'].cuda()
+        combined_rotations = torch.cat([bg_rotations, fg_rotations], dim=0)
+        
+        # 不透明度：背景正常，前景设为透明
+        bg_opacities = background_gs['opacities'].cuda().unsqueeze(1)
+        fg_opacities = torch.ones_like(foreground_gs['opacities'].cuda().unsqueeze(1)) * (1)  # 透明
+        combined_opacities = torch.cat([bg_opacities, fg_opacities], dim=0)
+        
+        # 时间参数：背景正常，前景设为不可见时间
+        num_bg_gaussians = bg_xyz.shape[0]
+        num_fg_gaussians = fg_xyz.shape[0]
+        
+        bg_t0 = torch.ones(num_bg_gaussians, dtype=torch.float32, device=bg_xyz.device) * 24
+        fg_t0 = torch.ones(num_fg_gaussians, dtype=torch.float32, device=fg_xyz.device) * (24)  # 负时间
+        combined_t0 = torch.cat([bg_t0, fg_t0], dim=0)
+        
+        bg_duration = torch.full((num_bg_gaussians,), 49.0, dtype=torch.float32, device=bg_xyz.device)
+        fg_duration = torch.full((num_fg_gaussians,), 49.0, dtype=torch.float32, device=fg_xyz.device)
+        combined_duration = torch.cat([bg_duration, fg_duration], dim=0)
+        
+        # 创建共享的参数
+        if add_foreground:
+            for frame_id in range(self.num_frames):
+                setattr(self, f"t_xyz_bg_{frame_id:03d}", nn.Parameter(combined_xyz.clone(), requires_grad=True))
+            
+            self._shs_bg = nn.Parameter(combined_shs, requires_grad=True)
+            self._scaling_bg = nn.Parameter(combined_scales, requires_grad=True)
+            self._rotation_bg = nn.Parameter(combined_rotations, requires_grad=True)
+            self._opacity_bg = nn.Parameter(combined_opacities, requires_grad=True)
+            self._t0_bg = nn.Parameter(combined_t0, requires_grad=True)
+            self._duration_bg = nn.Parameter(combined_duration, requires_grad=True)
+            print(f"Background gaussians: {background_gs['means'].shape[0]}")
+            print(f"Foreground gaussians: {foreground_gs['means'].shape[0]}")
+        else:
+            for frame_id in range(self.num_frames):
+                setattr(self, f"t_xyz_bg_{frame_id:03d}", nn.Parameter(bg_xyz.clone(), requires_grad=True))
+            
+            self._shs_bg = nn.Parameter(bg_shs, requires_grad=True)
+            self._scaling_bg = nn.Parameter(bg_scales, requires_grad=True)
+            self._rotation_bg = nn.Parameter(bg_rotations, requires_grad=True)
+            self._opacity_bg = nn.Parameter(bg_opacities, requires_grad=True)
+            self._t0_bg = nn.Parameter(bg_t0, requires_grad=True)
+            self._duration_bg = nn.Parameter(bg_duration, requires_grad=True)
+            print(f"Background gaussians: {background_gs['means'].shape[0]}")
+        self.bg_gs_num = bg_xyz.shape[0]
+
+    def load_optimized_background(self, work_dir, T=49):
         """加载优化后的背景高斯
         
         Args:
             work_dir: 工作目录
+            T: 帧数
         """
+        self.num_frames = T
         background_gs_dir = os.path.join(work_dir, "optimized_background/background.pt")
             
         background_gs = torch.load(background_gs_dir)['splats']
-        self._xyz_bg = background_gs['means'].cuda().requires_grad_(False)
-        self._shs_bg = background_gs['sh0'].cuda().requires_grad_(False)
-        self._scaling_bg = background_gs['scales'].cuda().requires_grad_(False)
-        self._rotation_bg = background_gs['quats'].cuda().requires_grad_(False)
-        self._opacity_bg = background_gs['opacities'].cuda().requires_grad_(False)
-        self._t0_bg = background_gs['t0'].cuda().requires_grad_(False)
-        self._duration_bg = background_gs['duration'].cuda().requires_grad_(False)
+        
+        # 加载每一帧的xyz
+        for frame_id in range(T):
+            if f'frame_{frame_id:03d}' in background_gs:
+                # 新格式：每帧有独立的数据
+                frame_data = background_gs[f'frame_{frame_id:03d}']
+                setattr(self, f"t_xyz_bg_{frame_id:03d}", frame_data['means'].cuda().requires_grad_(False))
+                if frame_id == 0:  # 只在第一帧加载共享参数
+                    self._shs_bg = frame_data['sh0'].cuda().requires_grad_(False)
+                    self._scaling_bg = frame_data['scales'].cuda().requires_grad_(False)
+                    self._rotation_bg = frame_data['quats'].cuda().requires_grad_(False)
+                    self._opacity_bg = frame_data['opacities'].cuda().requires_grad_(False)
+            else:
+                # 旧格式：所有帧共享同一个数据
+                setattr(self, f"t_xyz_bg_{frame_id:03d}", background_gs['means'].cuda().requires_grad_(False))
+                if frame_id == 0:  # 只在第一帧加载共享参数
+                    self._shs_bg = background_gs['sh0'].cuda().requires_grad_(False)
+                    self._scaling_bg = background_gs['scales'].cuda().requires_grad_(False)
+                    self._rotation_bg = background_gs['quats'].cuda().requires_grad_(False)
+                    self._opacity_bg = background_gs['opacities'].cuda().requires_grad_(False)
+        
+        # 加载或初始化时间参数
+        if 't0' in background_gs and 'duration' in background_gs:
+            self._t0_bg = background_gs['t0'].cuda().requires_grad_(False)
+            self._duration_bg = background_gs['duration'].cuda().requires_grad_(False)
+        else:
+            # 如果没有时间参数，则初始化
+            num_bg_gaussians = background_gs['means'].shape[0] if 'means' in background_gs else background_gs['frame_000']['means'].shape[0]
+            device = background_gs['means'].device if 'means' in background_gs else background_gs['frame_000']['means'].device
+            self._t0_bg = torch.ones(num_bg_gaussians, dtype=torch.float32, device=device)*24
+            self._duration_bg = torch.full((num_bg_gaussians,), 49.0, dtype=torch.float32, device=device)
         
         # 记录原始背景高斯球的数量
-        self._original_bg_count = self._xyz_bg.shape[0]
+        self._original_bg_count = background_gs['means'].shape[0]
 
     def load_from_work_dir(self, work_dir):
         if self.config['scene_name'] == "venice":
             gs_representation = True
         else:
             gs_representation = False
+            # set bg not to be optimized
+            # self._shs_bg.requires_grad_(False)
+            # self._scaling_bg.requires_grad_(False)
+            # self._rotation_bg.requires_grad_(False)
+            # self._opacity_bg.requires_grad_(False)
+            # self._t0_bg.requires_grad_(False)
+            # self._duration_bg.requires_grad_(False)
+            # for t_idx in range(self.num_frames):
+            #     getattr(self, f"t_xyz_bg_{t_idx:03d}").requires_grad_(False)
         self.work_dir = work_dir
         # 加载优化后的背景高斯
-        self.load_normal_background(work_dir)
 
         # set the foreground gs using the first frame
         if not gs_representation:
@@ -162,6 +247,7 @@ class GaussianModel:
         physical_params_files = [f for f in os.listdir(physical_params_dir) if f.endswith('.npy')]
         physical_params_files.sort()
         self.num_frames = len(physical_params_files)
+
 
         physic_initial_points = load_physical_params(physical_params_dir, 0)[0]
         if not gs_representation:
@@ -240,16 +326,21 @@ class GaussianModel:
         Args:
             frames_num: 总帧数
         """
-        self.percent_dense = 0.01
-        
-        optimize_params = []
-        # set all background gs to be fixed no requires_grad
-        self._xyz_bg.requires_grad_(False)
+
+        # set all bg gaussians not to be optimized
+        self._shs_bg.requires_grad_(False)
         self._scaling_bg.requires_grad_(False)
         self._rotation_bg.requires_grad_(False)
         self._opacity_bg.requires_grad_(False)
         self._t0_bg.requires_grad_(False)
         self._duration_bg.requires_grad_(False)
+        # set bg xyz not to be optimized
+        for t_idx in range(frames_num):
+            getattr(self, f"t_xyz_bg_{t_idx:03d}").requires_grad_(False)
+
+        self.percent_dense = 0.01
+        
+        optimize_params = []
         
         # 根据physical_bone_mask设置前景高斯点的优化策略
         for t_idx in range(frames_num):
@@ -300,175 +391,30 @@ class GaussianModel:
 
         self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
 
-    def accumulate_bg_gradients(self):
-        """收集背景高斯的梯度信息，只收集原始高斯球的梯度"""
-        if self._xyz_bg.grad is not None:
-            if self._xyz_bg_grad_accum is None:
-                self._xyz_bg_grad_accum = torch.zeros(self._original_bg_count, 3, device=self._xyz_bg.device)
-                self._xyz_bg_grad_n = torch.zeros(self._original_bg_count, device=self._xyz_bg.device)
-            
-            # 只累积原始高斯球的梯度
-            grad = self._xyz_bg.grad.detach()[:self._original_bg_count]
-            self._xyz_bg_grad_accum += grad ** 2
-            self._xyz_bg_grad_n += 1
-            
-            # 清除梯度，避免梯度累积
-            self._xyz_bg.grad = None
-
-
-    def get_bg_gradients_stats(self):
-        """获取背景高斯的梯度统计信息"""
-        if self._xyz_bg_grad_accum is None:
-            return None
-        
-        # 计算平均梯度
-        avg_grad = torch.sqrt(self._xyz_bg_grad_accum / self._xyz_bg_grad_n.unsqueeze(1))
-        grad_norm = torch.norm(avg_grad, dim=1)  # [N]
-        return grad_norm
-
-    def reset_bg_gradients_stats(self):
-        """重置梯度统计信息"""
-        self._xyz_bg_grad_accum = None
-        self._xyz_bg_grad_n = None
-
-    def densify_background_gaussians(self, min_opacity=0.001):
-        """背景高斯球的致密化操作
-        
-        Args:
-            min_opacity: 最小不透明度阈值,低于此值的高斯球不参与分裂
-        """
-        
-        # 获取原始高斯球的梯度统计
-        grad_stats = self.get_bg_gradients_stats()
-        if grad_stats is None:
-            return False
-        
-        # 获取原始高斯球的参数
-        opacity = torch.sigmoid(self._opacity_bg[:self._original_bg_count]).squeeze(1)
-        
-        # 选择需要分裂的高斯球
-        split_mask = (grad_stats > self._grad_threshold) & (opacity > min_opacity)
-        split_indices = torch.where(split_mask)[0]
-        
-        if len(split_indices) == 0:
-            return False
-            
-        # 限制分裂数量
-        if len(split_indices) > 1000:
-            split_indices = split_indices[:1000]
-        
-        # 检查是否超过最大高斯球数量限制
-        current_gaussians = len(self._xyz_bg)
-        if current_gaussians >= self._max_bg_gaussians:
-            return False
-            
-        # 从原始高斯球中选择要复制的参数
-        old_xyz = self._xyz_bg[:self._original_bg_count]
-        old_scaling = self._scaling_bg[:self._original_bg_count]
-        old_rotation = self._rotation_bg[:self._original_bg_count]
-        old_opacity = self._opacity_bg[:self._original_bg_count]
-        old_t0 = self._t0_bg[:self._original_bg_count]
-        old_duration = self._duration_bg[:self._original_bg_count]
-        old_shs = self._shs_bg[:self._original_bg_count]
-        
-        # 创建新的高斯球
-        new_params = {
-            'xyz': [],
-            'scaling': [],
-            'rotation': [],
-            'opacity': [],
-            't0': [],
-            'duration': [],
-            'shs': []
-        }
-        
-        # 为每个选中的高斯球创建一个副本，并添加随机扰动
-        for idx in split_indices:
-            # 获取原始参数
-            orig_xyz = old_xyz[idx]
-            orig_scaling = old_scaling[idx]
-            orig_rotation = old_rotation[idx]
-            orig_opacity = old_opacity[idx]
-            orig_t0 = old_t0[idx]
-            orig_duration = old_duration[idx]
-            orig_shs = old_shs[idx]
-            
-            # 添加随机扰动
-            # 1. 位置扰动：根据高斯球的尺度
-            xyz_noise = torch.randn_like(orig_xyz) * torch.exp(orig_scaling).mean() * 0.5
-            
-            # 2. 缩放扰动：在原始缩放的基础上添加小的随机扰动
-            scale_noise = torch.randn_like(orig_scaling) * 0.1
-            
-            # 3. 球谐系数扰动：添加小的随机扰动
-            shs_noise = torch.randn_like(orig_shs) * 0.1
-            
-            # 添加扰动后的参数
-            new_params['xyz'].append(orig_xyz + xyz_noise)
-            new_params['scaling'].append(orig_scaling + scale_noise)
-            new_params['rotation'].append(orig_rotation)
-            new_params['opacity'].append(orig_opacity)
-            new_params['t0'].append(orig_t0)
-            new_params['duration'].append(orig_duration)
-            new_params['shs'].append(orig_shs + shs_noise)
-        
-        # 将列表转换为tensor
-        for key in new_params:
-            new_params[key] = torch.stack(new_params[key]).clone().detach()
-        
-        # 如果已经有之前的新高斯球，就合并
-        if hasattr(self, '_new_xyz_bg'):
-            for key, value in new_params.items():
-                new_params[key] = torch.cat([getattr(self, f'_new_{key}_bg'), value], dim=0)
-        
-        # 将新参数转换为可优化的参数
-        self._new_xyz_bg = nn.Parameter(new_params['xyz'], requires_grad=True)
-        self._new_scaling_bg = nn.Parameter(new_params['scaling'], requires_grad=True)
-        self._new_rotation_bg = nn.Parameter(new_params['rotation'], requires_grad=False)
-        self._new_opacity_bg = nn.Parameter(new_params['opacity'], requires_grad=True)
-        self._new_t0_bg = nn.Parameter(new_params['t0'], requires_grad=True)
-        self._new_duration_bg = nn.Parameter(new_params['duration'], requires_grad=True)
-        self._new_shs_bg = nn.Parameter(new_params['shs'], requires_grad=True)
-        
-        # 更新完整的高斯球参数（原始部分 + 新部分）
-        # 使用clone和detach来确保是叶子节点
-        self._xyz_bg = nn.Parameter(torch.cat([old_xyz, self._new_xyz_bg], dim=0).clone().detach(), requires_grad=True)
-        self._scaling_bg = nn.Parameter(torch.cat([old_scaling, self._new_scaling_bg], dim=0).clone().detach(), requires_grad=True)
-        self._rotation_bg = nn.Parameter(torch.cat([old_rotation, self._new_rotation_bg], dim=0).clone().detach(), requires_grad=False)
-        self._opacity_bg = nn.Parameter(torch.cat([old_opacity, self._new_opacity_bg], dim=0).clone().detach(), requires_grad=True)
-        self._t0_bg = nn.Parameter(torch.cat([old_t0, self._new_t0_bg], dim=0).clone().detach(), requires_grad=True)
-        self._duration_bg = nn.Parameter(torch.cat([old_duration, self._new_duration_bg], dim=0).clone().detach(), requires_grad=True)
-        self._shs_bg = nn.Parameter(torch.cat([old_shs, self._new_shs_bg], dim=0).clone().detach(), requires_grad=True)
-        
-        # 重置优化器
-        self.training_bg_setup(self.num_frames)
-        
-        # 重置梯度统计
-        self.reset_bg_gradients_stats()
-        
-        return len(split_indices)
 
     def training_bg_setup(self, frames_num):
         """为背景高斯点设置优化参数"""
         optimize_params = []
+        if self.config["scene_name"] in ["venice"]:
+            bg_xyz_lr = 1e-5
+        else:
+            bg_xyz_lr = 0
         
-        # 为每一帧的位置添加优化参数
+        # 为每一帧的xyz添加优化参数
         for t_idx in range(frames_num):
             xyz = getattr(self, f"t_xyz_bg_{t_idx:03d}")
-            optimize_params.append({
-                "params": xyz,
-                "lr": 3e-3,
-                "name": f"xyz_bg_{t_idx:03d}",
-            })
+            optimize_params.append(
+                {"params": xyz, "lr": 1e-5, "name": f"xyz_bg_{t_idx:03d}"}
+            )
         
-        # 其他参数只在第一帧设置
+        # 添加共享的参数
         optimize_params.extend([
-            {"params": self._scaling_bg, "lr": 1e-2, "name": "scaling_bg"},
             {"params": self._shs_bg, "lr": 3e-3, "name": "shs_bg"},
-            {"params": self._rotation_bg, "lr": 1e-2, "name": "rotation_bg"},
-            {"params": self._opacity_bg, "lr": 1e-2, "name": "opacity_bg"},
-            {"params": self._t0_bg, "lr": 5.0, "name": "t0_bg"},
-            {"params": self._duration_bg, "lr": 5.0, "name": "duration_bg"},
+            {"params": self._scaling_bg, "lr": 1e-3, "name": "scaling_bg"},
+            {"params": self._rotation_bg, "lr": 1e-3, "name": "rotation_bg"},
+            {"params": self._opacity_bg, "lr": 1e-3, "name": "opacity_bg"},
+            {"params": self._t0_bg, "lr": 0.5, "name": "t0_bg"},
+            {"params": self._duration_bg, "lr": 0.5, "name": "duration_bg"},
         ])
         
         self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
@@ -559,54 +505,13 @@ class GaussianModel:
             torch.Tensor: 当前时刻的背景高斯位置
         """
         xyz = getattr(self, f"t_xyz_bg_{t:03d}")
-        if hasattr(self, '_new_xyz_bg'):
-            # 确保返回的tensor需要梯度
-            result = torch.cat([xyz[:self._original_bg_count], self._new_xyz_bg], dim=0)
-            result.requires_grad_(True)
-            return result
         return xyz
 
-    def get_features_all(self, t=0):
-        """获取指定帧的所有特征（包括背景）"""
-        features = self.get_features(t)
-        sh_bg = self.get_features_bg(t)
-        return torch.cat([sh_bg.detach(), features], dim=0)
-    
-    def get_opacity_all(self, t=0):
-        """获取指定帧的所有不透明度（包括背景点）
-        
-        Args:
-            t: 时间帧
-        """
-        opacity_bg = self.get_opacity_bg(t)
-        opacity = self.get_opacity(t)
-        return torch.cat([opacity_bg.detach(), opacity], dim=0)
-    
-    def get_scaling_all(self, t=0):
-        """获取指定帧的所有缩放（包括背景点）
-        
-        Args:
-            t: 时间帧
-        """
-        scaling_bg = self.get_scaling_bg()
-        scaling = self.get_scaling(t)
-        return torch.cat([scaling_bg.detach(), scaling], dim=0)
-    
-    def get_rotation_all(self, t=0):
-        """获取指定帧的所有旋转（包括背景点）
-        
-        Args:
-            t: 时间帧
-        """
-        rotation_bg = self._rotation_bg
-        rotation = self.get_rotation(t)
-        return torch.cat([rotation_bg.detach(), rotation], dim=0)
-
-    def get_rotation_bg(self):
+    def get_rotation_bg(self, t=0):
         """获取背景高斯点旋转"""
         return self._rotation_bg
     
-    def get_scaling_bg(self):
+    def get_scaling_bg(self, t=0):
         """获取背景高斯点缩放"""
         scaling_bg = self._scaling_bg
         scaling_bg = torch.exp(scaling_bg).float()
@@ -627,30 +532,15 @@ class GaussianModel:
         spatial_opacity = torch.sigmoid(self._opacity_bg.squeeze(1)).float()
         
         # 时间不透明度：σ(t) = exp(-0.5 * ((t - μt) / s)^2)
-        # 这里μt是高斯球的起始时间，s是duration
-        t_current = torch.tensor(t, dtype=torch.float32, device=self._xyz_bg.device)
+        t_current = torch.tensor(t, dtype=torch.float32, device=self._opacity_bg.device)
         temporal_opacity = torch.exp(-0.5 * ((t_current - self._t0_bg) / self._duration_bg) ** 2)
         
         # 最终不透明度是时间不透明度和空间不透明度的乘积
         return spatial_opacity * temporal_opacity
     
     def get_features_bg(self, t=0):
-        """获取背景高斯点的特征（现在所有帧共用同一个特征）
-        对于新添加的点，返回红色的球谐系数
+        """获取背景高斯点的特征
         """
-        if hasattr(self, '_new_xyz_bg'):
-            # 分割原始点和新点的特征
-            original_features = self._shs_bg[:self._original_bg_count].float()
-            # 为新点创建红色的特征
-            new_features = torch.zeros_like(self._shs_bg[self._original_bg_count:]).float()
-            
-            # 设置为红色 [N, 1, 3]
-            new_features[:, :, 0] = 5.0  # R通道设置为较大的值
-            new_features[:, :, 1] = 0.0  # G通道
-            new_features[:, :, 2] = 0.0  # B通道
-
-            
-            return torch.cat([original_features, new_features], dim=0)
         return self._shs_bg.float()
 
     def save_generative_simulation(self, round_num = 1, semi_round = True):
@@ -703,22 +593,23 @@ class GaussianModel:
         save_dir = os.path.join(self.work_dir, "optimized_background")
         os.makedirs(save_dir, exist_ok=True)
         
-        # 准备需要保存的数据
-        # 对scales和opacity进行逆激活
-        scales = self._scaling_bg.detach()  # scales在模型中使用exp激活
-        opacity = self._opacity_bg.detach()  # opacity在模型中使用sigmoid激活
+        # 保存数据：每帧的xyz + 共享的其他参数
+        background_data = {'splats': {}}
         
-        background_data = {
-            'splats': {
-                'means': self._xyz_bg.detach().cpu(),  # 位置
-                'sh0': self._shs_bg.detach().cpu(),    # 球谐系数
-                'scales': scales.cpu(),  # 缩放已经是log空间
-                'quats': self._rotation_bg.detach().cpu(),  # 旋转
-                'opacities': opacity.cpu(),  # 不透明度已经是logit空间
-                't0': self._t0_bg.detach().cpu(),  # 时间参数
-                'duration': self._duration_bg.detach().cpu()  # 持续时间
+        # 保存每一帧的xyz
+        for frame_id in range(self.num_frames):
+            frame_data = {
+                'means': getattr(self, f"t_xyz_bg_{frame_id:03d}").detach().cpu()
             }
-        }
+            background_data['splats'][f'frame_{frame_id:03d}'] = frame_data
+        
+        # 保存共享的参数
+        background_data['splats']['sh0'] = self._shs_bg.detach().cpu()
+        background_data['splats']['scales'] = self._scaling_bg.detach().cpu()
+        background_data['splats']['quats'] = self._rotation_bg.detach().cpu()
+        background_data['splats']['opacities'] = self._opacity_bg.detach().cpu()
+        background_data['splats']['t0'] = self._t0_bg.detach().cpu()
+        background_data['splats']['duration'] = self._duration_bg.detach().cpu()
         
         # 保存数据
         save_path = os.path.join(save_dir, "background.pt")
@@ -799,4 +690,3 @@ class GaussianModel:
         transformed_data['quats'] = new_quats
         
         return transformed_data
-

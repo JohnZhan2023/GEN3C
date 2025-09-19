@@ -137,7 +137,7 @@ def config_scene_3d(config, scene_3d):
                 upper_bound = max_bound,
                 grid_density = int(sim_config['grid_density']),
                 particle_size = float(sim_config["entities"][0]['particle_size']),
-                gravity = (-6, 0, 9.8),
+                gravity = (-9, 0, 9.8),
             )
         )
         
@@ -304,25 +304,29 @@ def config_scene_3d(config, scene_3d):
                 dt       = 1e-1,
                 substeps = 10,
             ),
+            pbd_options=gs.options.PBDOptions(
+                particle_size = float(sim_config['entities'][0]['particle_size']),
+                gravity = (0, 0, 0),  # 向上的重力使烟雾上升
+            ),
         )
         
         # 添加布料实体
         cloth = scene.add_entity(
             material = gs.materials.PBD.Cloth(
-                # static_friction=0.15 ,
-                # kinetic_friction=0.15,
-                # stretch_compliance=1e-7,
-                # bending_compliance=1e-5,
-                # stretch_relaxation=0.3,
-                # bending_relaxation=0.1,
-                # air_resistance=1e-3 
+                static_friction=0.15 ,
+                kinetic_friction=0.15,
+                stretch_compliance=1e-7,
+                bending_compliance=1e-5,
+                stretch_relaxation=0.3,
+                bending_relaxation=0.1,
+                air_resistance=1e-3 
             ),
             morph = gs.morphs.Mesh(
                 # file = scene_3d.mesh_path,
                 file = "3d_result/cloth/mesh.obj",
-                scale = 1.0,
-                pos = (0, 0, 0.5),
-                euler = (0, 0, 0)
+                scale = 0.5,
+                euler = (90, 180, 0),
+                pos = (1.9, 1.2, 0),
             )
         )     
         return scene
@@ -344,8 +348,78 @@ def config_scene_3d(config, scene_3d):
             ),
             morph = gs.morphs.Mesh(
                 file = scene_3d.mesh_path,
-                pos = (0, 0, 0),
-                euler = (0, 0, 0)
             )
         )
+        return scene
+
+    if config["scene_name"] == "snow_man":
+        sim_config = config['simulator_config']
+        
+        # 从YAML加载边界并转换为元组
+        min_bound = tuple(float(x) for x in sim_config['min_bound'])
+        max_bound = tuple(float(x) for x in sim_config['max_bound'])
+
+        # 构建场景：使用MPM让雪颗粒在重力作用下下落
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt = float(sim_config['dt']),
+                substeps = int(sim_config['substeps']),
+            ),
+            vis_options = gs.options.VisOptions(
+                show_world_frame = True,
+                world_frame_size = 1.0,
+                show_link_frame  = False,
+                show_cameras     = False,
+                plane_reflection = True,
+                ambient_light    = (0.1, 0.1, 0.1),
+                visualize_mpm_boundary = True,  # 显示MPM边界
+            ),
+            renderer=gs.renderers.Rasterizer(),
+            mpm_options=gs.options.MPMOptions(
+                lower_bound = min_bound,
+                upper_bound = max_bound,
+                particle_size = float(sim_config['entities'][0]['particle_size']),
+                gravity = (0, 0, -9.8),  # 重力向下
+            ),
+        )
+
+        # 创建雪实体（使用MPM.Snow材料），参考test_snow_man.py的实现
+        entities = []
+        for entity_config in sim_config['entities']:
+            material_config = entity_config['material']
+            transform_config = entity_config['transform']
+            visual_config = entity_config['visual']
+
+            # 使用MPM.Snow材料，提供更真实的雪物理特性
+            entity = scene.add_entity(
+                material = gs.materials.MPM.Snow(
+                    E = float(material_config.get('E', 8e5)),          # 弹性模量
+                    nu = float(material_config.get('nu', 0.2)),        # 泊松比
+                    rho = float(material_config.get('rho', 2000.0)),   # 密度
+                    yield_lower = float(material_config.get('yield_lower', 0.025)),  # 屈服下限
+                    yield_higher = float(material_config.get('yield_higher', 0.0045)), # 屈服上限
+                ),
+                morph = gs.morphs.Mesh(
+                    file=scene_3d.mesh_path,
+                    euler = tuple(transform_config['rotation']),
+                    pos = (
+                        transform_config['position'][0],
+                        transform_config['position'][1],
+                        transform_config['position'][2] - sim_config.get('lift_height', 0.0)
+                    )
+                ),
+                surface = gs.surfaces.Default(
+                    color = tuple(visual_config.get('color', (0.2, 0.4, 0.8, 1.0))),  # 蓝色，参考test_snow_man.py
+                    vis_mode = 'particle',
+                )
+            )
+            entities.append(entity)
+
+        # 地面平面，承接落下的雪
+        scene.add_entity(gs.morphs.Plane(
+            pos = (0, 0, 0),
+            euler = (0, float(sim_config.get('tilt_angle', 0.0)), 0)
+        ))
+
         return scene

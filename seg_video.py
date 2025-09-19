@@ -63,6 +63,8 @@ def generate_masks(video_path, sam2_predictor, points=None, negative_points=None
             points=points,
             labels=labels
         )
+
+
         
         # 传播到整个视频
         masks_dict = {}
@@ -83,13 +85,96 @@ def generate_masks(video_path, sam2_predictor, points=None, negative_points=None
                 
         return masks_dict
 
-def save_results(video_path, masks_dict, output_dir):
+
+def propagate_mask_from_first_frame(video_path, first_frame_mask_path, sam2_predictor, args=None):
+    """
+    使用已有的第一帧mask直接传播到后续帧
+    
+    Args:
+        video_path: 视频文件路径
+        first_frame_mask_path: 第一帧mask图片路径
+        sam2_predictor: SAM2预测器
+        args: 可选参数
+    
+    Returns:
+        masks_dict: 包含所有帧mask的字典 {frame_idx: mask}
+    """
+    if not video_path.endswith(".mp4"):
+        from toolkit.utils import images_to_mp4
+        images_to_mp4(video_path, os.path.join(os.path.dirname(video_path), "multiview.mp4"), fps=24)
+        video_path = os.path.join(os.path.dirname(video_path), "multiview.mp4")
+        if args is not None:
+            args.video_path = video_path
+    
+    # 加载第一帧的mask
+    if not os.path.exists(first_frame_mask_path):
+        print(f"错误: 第一帧mask文件不存在: {first_frame_mask_path}")
+        return {}
+    
+    first_mask = cv2.imread(first_frame_mask_path, cv2.IMREAD_GRAYSCALE)
+    if first_mask is None:
+        print(f"错误: 无法加载第一帧mask: {first_frame_mask_path}")
+        return {}
+    
+    # 将mask转换为二值mask（True/False）
+    first_mask_binary = (first_mask > 0)  # 保持为boolean类型
+    
+    # 确保mask是2D的
+    if first_mask_binary.ndim == 3:
+        first_mask_binary = first_mask_binary[:, :, 0]  # 取第一个通道
+    
+    print(f"第一帧mask形状: {first_mask_binary.shape}, 类型: {first_mask_binary.dtype}")
+    
+    # 初始化SAM2（使用视频文件模式）
+    with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
+        state = sam2_predictor.init_state(video_path)
+        
+        # 将第一帧的mask转换为torch tensor（必须是2D的bool类型）
+        first_mask_tensor = torch.from_numpy(first_mask_binary).bool()
+
+        
+        # 使用add_new_mask方法添加第一帧的mask
+        frame_idx, object_ids, mask_logits = sam2_predictor.add_new_mask(
+            state,
+            frame_idx=0,  # 第一帧
+            obj_id=1,
+            mask=first_mask_tensor
+        )
+        
+        print(f"已添加第一帧mask，开始传播到后续帧...")
+        
+        # 传播到整个视频
+        masks_dict = {}
+        
+        for frame_idx, object_ids, mask_logits in tqdm(
+            sam2_predictor.propagate_in_video(state),
+            desc="从第一帧mask传播"
+        ):
+            if len(mask_logits) > 0:
+                # 使用阈值将logits转换为二值mask
+                mask = (mask_logits[0] > 0.0).cpu().numpy()
+                # 确保mask是2D的
+                if mask.ndim == 3:
+                    mask = mask[0]  # 取第一个通道
+                    
+                mask = mask.astype(np.uint8) * 255
+                masks_dict[frame_idx] = mask
+        
+        print(f"完成mask传播，共处理 {len(masks_dict)} 帧")
+        return masks_dict
+
+
+def save_results(video_path, masks_dict, output_dir, sky = False):
     """保存分割结果，包括视频和二值mask"""
     print("正在保存结果...")
     
     # 创建输出目录
     os.makedirs(output_dir, exist_ok=True)
-    os.makedirs(os.path.join(output_dir, "3d/masks"), exist_ok=True)
+    if not sky:
+        mask_dir = os.path.join(output_dir, "3d/masks")
+    else:
+        mask_dir = os.path.join(output_dir, "3d/sky_masks")
+    os.makedirs(mask_dir, exist_ok=True)
     
     # 读取视频
     cap = cv2.VideoCapture(video_path)
@@ -128,7 +213,7 @@ def save_results(video_path, masks_dict, output_dir):
 
             
             # 保存二值mask
-            cv2.imwrite(os.path.join(output_dir, "3d/masks", f"{frame_idx:03d}.png"), foreground_mask)
+            cv2.imwrite(os.path.join(mask_dir, f"{frame_idx:03d}.png"), foreground_mask)
             
             # 创建彩色mask用于可视化
             colored_mask = np.zeros_like(frame)
@@ -401,6 +486,60 @@ def save_specific_frame(video_path, masks_dict, output_dir, target_frame=121):
     
     cap.release()
 
+def save_sky_specific_frame(video_path, masks_dict, output_dir, target_frame=121):
+    """保存特定帧的天空分割结果"""
+    print(f"正在保存第{target_frame}帧的天空分割结果...")
+    
+    # 读取视频
+    cap = cv2.VideoCapture(video_path)
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    
+    # 跳转到目标帧
+    cap.set(cv2.CAP_PROP_POS_FRAMES, target_frame)
+    ret, frame = cap.read()
+    if not ret:
+        print(f"无法读取第{target_frame}帧")
+        cap.release()
+        return
+        
+    if target_frame in masks_dict:
+        # 获取mask并确保它是2D的
+        mask = masks_dict[target_frame]
+        if mask.ndim == 3:
+            mask = mask[0]  # 取第一个通道
+        
+        # 调整mask大小以匹配视频帧
+        if mask.shape[:2] != (height, width):
+            mask = cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
+        
+        # 创建二值mask
+        sky_mask = (mask > 0).astype(np.uint8)  # 天空mask
+        
+        # 创建一个全黑的图像
+        result = np.zeros_like(frame)
+        
+        # 只在天空mask区域内保留原始图像
+        result[sky_mask > 0] = frame[sky_mask > 0]
+        
+        # 保存天空分割结果
+        cv2.imwrite(os.path.join(output_dir, "segment_sky.png"), result)
+        print(f"已保存天空分割结果到: {os.path.join(output_dir, 'segment_sky.png')}")
+        
+        # 创建天空mask的可视化（蓝色标记天空区域）
+        sky_visualization = frame.copy()
+        sky_colored_mask = np.zeros_like(frame)
+        sky_colored_mask[sky_mask > 0] = [255, 0, 0]  # 蓝色标记天空
+        sky_visualization = cv2.addWeighted(sky_visualization, 0.7, sky_colored_mask, 0.3, 0)
+        
+        cv2.imwrite(os.path.join(output_dir, "segment_sky_visualization.png"), sky_visualization)
+        print(f"已保存天空可视化结果到: {os.path.join(output_dir, 'segment_sky_visualization.png')}")
+        
+    else:
+        print(f"第{target_frame}帧没有对应的天空mask")
+    
+    cap.release()
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config_path", type=str, required=False, help="输入视频路径")
@@ -415,6 +554,7 @@ def main():
         args.video_path = config["segment_config"]["video_path"]
         args.output_dir = config["work_dir"]
         args.points = config["segment_config"]["points"]
+        args.scene_name = config["scene_name"]
         if "negative_points" in config["segment_config"]:
             args.negative_points = config["segment_config"]["negative_points"]
         else:
@@ -423,13 +563,45 @@ def main():
     # 初始化SAM2
     sam2_predictor = build_sam2_video_predictor(args.model_cfg, args.checkpoint)
     
-    # 生成masks
-    masks_dict = generate_masks(args.video_path, sam2_predictor, args = args, points=args.points, negative_points=args.negative_points)
+    # 生成前景masks
+    print("正在分割前景...")
+    foreground_masks_dict = generate_masks(args.video_path, sam2_predictor, args=args, points=args.points, negative_points=args.negative_points)
     print(args.video_path)
-    save_results(args.video_path, masks_dict, args.output_dir)
+    save_results(args.video_path, foreground_masks_dict, args.output_dir, sky=False)
     
-    # 保存第121帧的分割结果
-    save_specific_frame(args.video_path, masks_dict, args.output_dir, target_frame=121)
+    # 保存第121帧的前景分割结果
+    save_specific_frame(args.video_path, foreground_masks_dict, args.output_dir, target_frame=121)
+
+    # 检查是否存在天空示例图片，如果存在则进行天空分割
+    examples_sky = f"examples/imgs/{args.scene_name}/sky.png"
+    if os.path.exists(examples_sky):
+        print("正在分割天空...")
+        
+        # 获取视频尺寸来设置天空分割点
+        cap = cv2.VideoCapture(args.video_path)
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        cap.release()
+        
+        # 修复：points应该是一个包含点坐标的列表
+        # 在图像上方区域添加多个点来更好地分割天空
+        sky_points = [
+            [width//4, height//10],      # 左上区域
+        ]
+        
+        # 生成天空masks
+        sky_masks_dict = generate_masks(args.video_path, sam2_predictor, args=args, points=sky_points, negative_points=None)
+        
+        # 保存天空分割结果到单独的目录
+        save_results(args.video_path, sky_masks_dict, args.output_dir, sky=True)
+        
+        # 保存第121帧的天空分割结果
+        save_sky_specific_frame(args.video_path, sky_masks_dict, args.output_dir, target_frame=121)
+        
+        print("天空分割完成！")
+    else:
+        print(f"未找到天空示例图片: {examples_sky}")
+
  
 
 if __name__ == "__main__":

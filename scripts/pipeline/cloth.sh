@@ -12,11 +12,11 @@ python simple_trainer_2dgs_seg.py --config examples/configs/cloth.yaml
 python segment_gaussians.py --config_path examples/configs/cloth.yaml
 
 
-
+unset LD_LIBRARY_PATH
 conda activate genesis
 python simulation.py --config examples/configs/cloth.yaml
 
-python simple_trainer_3dgs_dev.py --config examples/configs/cloth.yaml
+python simple_trainer_2dgs_dev.py --config examples/configs/cloth.yaml
 
 conda activate /svl/u/zzli/conda/envs/wpenv
 python render_particle_dynamics.py --config examples/configs/cloth.yaml

@@ -5,6 +5,8 @@ prompt: "Thick white smoke slowly rises from the manhole cover, forming a dense 
 seed: 23
 sub-gaussian: 0
 
+enable_foreground_transform: true
+
 
 
 gen3c_config:
