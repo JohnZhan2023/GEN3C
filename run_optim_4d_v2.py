@@ -442,6 +442,10 @@ def run(args):
                 # 使用混合渲染：前景3DGS + 背景2DGS
                 if gaussians.config["scene_name"] == "venice":
                     render_image, render_alpha = render_2d_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+
+                elif not "smoke" in gaussians.config["scene_name"]:
+                    render_image, render_alpha = render_mixed_gs(cam, foreground_data)  # [1, H, W, 3]
+
                 else:
                     render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
                 # render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color = background_color)  # [1, H, W, 3]
@@ -455,11 +459,13 @@ def run(args):
                 if args.config["scene_name"] == "venice":
                     obj_mask_np = obj_masks_list.get(tid)
                     mask_np = obj_mask_np | mask_np
-
-                # mask loss
                 mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
-                alpha_with_mask = render_alpha * (1-mask_tensor)
-                opacity_outside = alpha_with_mask.mean() * 0.0 # 恢复原始权重
+                if not "smoke" in gaussians.config["scene_name"]:
+                    # mask loss
+                    alpha_with_mask = render_alpha * (1-mask_tensor)
+                    opacity_outside = alpha_with_mask.mean() * 10.0 # 恢复原始权重
+                else:
+                    opacity_outside = 0.0
 
                 no_loss_mask = 1 - mask_tensor
  

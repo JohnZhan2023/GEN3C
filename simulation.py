@@ -65,7 +65,7 @@ def main(config_path, round_num):
     entities = scene.entities
     if config['scene_name'] == "cloth":
         cloth = entities[0]
-        close_ratio = 0.1
+        close_ratio = 0.2
         cloth_1_particles = cloth.init_particles
         cloth_1_particles_z = cloth_1_particles[:, 2]
         z_threshold = cloth_1_particles_z.max() + (cloth_1_particles_z.min() - cloth_1_particles_z.max()) * (1 - close_ratio)
@@ -73,6 +73,12 @@ def main(config_path, round_num):
             if cloth_1_particles[i, 2] < z_threshold:
                 cloth.solver.fix_particle(i+cloth.particle_start)
         # cloth.fix_particle(cloth.find_closest_particle((1, 0, -1.0)))
+        cloth_1_particles_x = cloth_1_particles[:, 0]
+        cloth_1_particles_y = cloth_1_particles[:, 1]
+        max_x_index = cloth_1_particles_x.argmax()
+        max_y_index = cloth_1_particles_y.argmax()
+        cloth.fix_particle(max_x_index+cloth.particle_start)
+        cloth.fix_particle(max_y_index+cloth.particle_start)
 
     simulation_entity_id = config['simulator_config']['simulation_entity_id']
     entities = [entities[i] for i in simulation_entity_id]

@@ -7,8 +7,8 @@ import numpy as np
 @ti.func
 def force_func_clothes_two(pos, vel, t, i):
     # 风力参数设置
-    wind_center = ti.Vector([0, 0, 1.0], dt=gs.ti_float)  # 风力中心位置
-    wind_radius = 5.0   # 风力影响半径
+    wind_center = ti.Vector([-1.0, 0, 1.0], dt=gs.ti_float)  # 风力中心位置
+    wind_radius = 4.0   # 风力影响半径
     
     # 计算距离
     dist = (pos - wind_center).norm()
@@ -22,69 +22,16 @@ def force_func_clothes_two(pos, vel, t, i):
         falloff = 1.0 - (dist / wind_radius)
         falloff = falloff * falloff  # 二次衰减
         
-        # 1. 主要水平风力（向右）
-        wind_x_strength = 0.01
-        wind_x = ti.Vector([1.0, 0.0, 0.0], dt=gs.ti_float)
-        s_x = ti.sin(2 * ti.math.pi * t * 1)  # 0.3 Hz 缓慢摆动
-        force_x = wind_x * wind_x_strength * s_x * falloff
+        # 1. 主要水平风力 - 每200个时间单位切换方向
+        wind_x_strength = 0.05  # 恒定风力强度
+        # 计算风向切换：每200个时间单位切换一次
+        direction_switch = ti.floor(t / 10.0)  # 每200个时间单位增加1
+        # 根据切换次数决定风向：偶数次向右，奇数次向左
+        wind_direction = 1.0 if (direction_switch % 2) == 0 else -1.0
+        wind_x = ti.Vector([wind_direction, 0.0, 0.5], dt=gs.ti_float)
+        force_x = wind_x * wind_x_strength * falloff
 
-        # wind_x = ti.Vector([-1.0, 0.0, 0.0], dt=gs.ti_float)
-        # s_x = ti.sin(2 * ti.math.pi * t * 0.04 + ti.math.pi)  # 0.3 Hz 缓慢摆动
-        # force_x_neg = wind_x * wind_x_strength * s_x * falloff
-        
-        # 2. 垂直上升风力（向上）
-        wind_z_strength = 0.0
-        wind_z = ti.Vector([0.0, 0.0, 1.0], dt=gs.ti_float)
-        s_z = ti.sin(2 * ti.math.pi * t * 0.04)  # 0.8 Hz 快速摆动
-        force_z = wind_z * wind_z_strength * s_z * falloff
-
-        # 3. 前后风力（向前）
-        wind_y_strength = 0.01
-        wind_y = ti.Vector([0.0, 1.0, 0.0], dt=gs.ti_float)
-        s_y = ti.sin(2 * ti.math.pi * t * 0.04)  # 0.8 Hz 快速摆动
-        force_y = wind_y * wind_y_strength * s_y * falloff
-
-        
-        
-        # 4. 涡流效果（旋转风力）
-        vortex_strength = 0.0
-        # 计算相对于中心的向量
-        relative_pos = pos - wind_center
-        # 创建垂直涡流（绕Z轴旋转）
-        vortex_force = ti.Vector([-relative_pos[1], relative_pos[0], 0.0], dt=gs.ti_float)
-        vortex_force = vortex_force.normalized() * vortex_strength * falloff
-        
         # 组合所有风力
-        acceleration = force_x  + force_y + vortex_force 
-    
-    return acceleration
-
-# 风力函数定义 - 参考Genesis/test_clothes_two.py
-@ti.func
-def force_smoke(pos, vel, t, i):
-    # 风力参数设置
-    wind_center = ti.Vector([0, 0, 1.0], dt=gs.ti_float)  # 风力中心位置
-    wind_radius = 50.0   # 风力影响半径
-    
-    # 计算距离
-    dist = (pos - wind_center).norm()
-    
-    # 创建风力加速度
-    acceleration = ti.Vector.zero(gs.ti_float, 3)
-    
-    # 如果在风力影响范围内
-    if dist < wind_radius:
-        # 计算距离衰减因子
-        falloff = 1.0 - (dist / wind_radius)
-        falloff = falloff * falloff  # 二次衰减
-        
-        # 1. 主要水平风力（向右）
-        wind_x_strength = 1.0
-        wind_x = ti.Vector([1.0, 0.0, 0.0], dt=gs.ti_float)
-        s_x = ti.sin(2 * ti.math.pi * t * 1)  # 0.3 Hz 缓慢摆动
-        force_x = wind_x * wind_x_strength * s_x * falloff
-
-
         acceleration = force_x 
     
     return acceleration
@@ -263,18 +210,18 @@ def config_scene_3d(config, scene_3d):
         # scene.add_force_field(force_field = force_field_vortex)
         wind_force_center = (
             min_bound[0],
-            (list(max_bound)[1] + list(max_bound)[1]) / 2,
-            10,
+            (list(max_bound)[1] + list(min_bound)[1]) / 2,
+            max_bound[2],
         )
         wind_force_radius = (list(max_bound)[0] - list(min_bound)[0]) * 10.
         wind_force_direction = (
             1,
             0,
-            0
+            -1
         )
         force_field = gs.force_fields.Wind(
             direction = wind_force_direction,
-            strength = 20.0,
+            strength = 6.0,
             radius = wind_force_radius,
             center = wind_force_center,
         )
@@ -421,26 +368,23 @@ def config_scene_3d(config, scene_3d):
                 lower_bound = lower_bound,
                 upper_bound = upper_bound,
                 particle_size = float(sim_config['entities'][0]['particle_size']),
-                gravity = (0.0, 0.0, 0.001),  # 向上的重力使烟雾上升
+                gravity = (0.0, 0.0, 0.0),  
             ),
         )
         
         # 添加布料实体
         cloth = scene.add_entity(
             material = gs.materials.PBD.Cloth(
-                    rho = 5,
-                    stretch_compliance=1e-6,      # 降低拉伸柔顺性，使布料更硬
-                    bending_compliance=1e-6,      # 降低弯曲柔顺性，使布料更硬
-                    # stretch_relaxation=0.1,     # 降低松弛度，进一步变硬
-                    # bending_relaxation=0.1,     # 降低松弛度，进一步变硬
-                    # air_resistance=1e-2,        # 可选：空气阻力不变
+                    rho = 5,                           # 极限密度，使布料非常重和硬
+                    # stretch_compliance=1e-3,           # 极限拉伸柔顺性，几乎不允许拉伸变形
+                    bending_compliance=1e-5,           # 极限弯曲柔顺性，几乎不允许弯曲变形
+                    # stretch_relaxation=0.005,          # 极限拉伸松弛度，几乎不松弛
+                    # bending_relaxation=0.005,          # 极限弯曲松弛度，几乎不松弛
+                    # air_resistance=1e-1,               # 高空气阻力，大幅减少风力影响
+                    # damping=0.99,                      # 高阻尼，快速消耗运动能量
             ),
             morph = gs.morphs.Mesh(
                 file = scene_3d.mesh_path,
-                # file = "3d_result/cloth/mesh.obj",
-                # euler = (90, 180, -40),
-                # scale = 0.75,
-                pos = (0, 0, 0),
             )
         )     
 
