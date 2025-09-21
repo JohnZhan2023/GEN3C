@@ -8,13 +8,13 @@ optimize_bg_dynamics: True
 
 
 gen3c_config:
-  center_depth: 0.8
+  center_depth: 1.0
   center_depth_y: 0.00
   x_radius: 1.0
   y_radius: 0.05
   z_radius: -0.3
-  radius: 40
-  trajectory: "spin_right"
+  radius: 60
+  trajectory: "spin_left"
   tilt_angle: 0
   arc_scale: 0.3
 

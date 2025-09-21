@@ -556,16 +556,17 @@ def main():
         args.points = config["segment_config"]["points"]
         args.scene_name = config["scene_name"]
         if "negative_points" in config["segment_config"]:
-            args.negative_points = config["segment_config"]["negative_points"]
+            negative_points = config["segment_config"]["negative_points"]
+            print(f"negative_points: {negative_points}")
         else:
-            args.negative_points = None
+            negative_points = None
     
     # 初始化SAM2
     sam2_predictor = build_sam2_video_predictor(args.model_cfg, args.checkpoint)
     
     # 生成前景masks
     print("正在分割前景...")
-    foreground_masks_dict = generate_masks(args.video_path, sam2_predictor, args=args, points=args.points, negative_points=args.negative_points)
+    foreground_masks_dict = generate_masks(args.video_path, sam2_predictor, args=args, points=args.points, negative_points=negative_points)
     print(args.video_path)
     save_results(args.video_path, foreground_masks_dict, args.output_dir, sky=False)
     

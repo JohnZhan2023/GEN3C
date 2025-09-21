@@ -1,7 +1,7 @@
 scene_name: cloth
 work_dir: "3d_result/cloth"
 data_path: "examples/imgs/cloth"
-prompt: "Thick white smoke slowly rises from the manhole cover, forming a dense semi-spherical cloud with rolling billows, the cover remains fully visible, background stays static."
+prompt: "A perfectly smooth, wrinkle-free cloth sways gracefully in the wind. Its surface is sleek and shows no creases."
 seed: 23
 sub-gaussian: 0
 
@@ -24,6 +24,7 @@ gen3c_config:
 segment_config:
   video_path: "3d_result/cloth/merged_video.mp4"
   points: [[940, 352]]
+  negative_points: [[709, 100]]
 
 
 simulator_config:
@@ -38,14 +39,14 @@ simulator_config:
   substeps: 5
   grid_density: 32
   T: 392
-  camera_list: [83, 121, 159]
-  camera_pos: [0.0, -1.5, 0.1]
+  camera_list: [121]
+  camera_pos: [4.0, 2, 0.1]
 
   simulation_entity_id: [0]
   
   # 场景配置
-  min_bound: [-1.000, -3.0, -1.2]
-  max_bound: [1.0, 8.0, 8.0]
+  min_bound: [0.000, -3.0, -1.2]
+  max_bound: [4.0, 8.0, 8.0]
   bottom_threshold: -100.0
   lift_height: 0.0
   
@@ -82,7 +83,7 @@ simulator_config:
         vis_mode: "visual"
 
 video_config:
-  sdedit_strengths: [0.55, 0.65, 0.75]
+  sdedit_strengths: [0.60, 0.70, 0.80, 0.90]
   output_folder: "3d_result/cloth/go_with_flow"
 
 

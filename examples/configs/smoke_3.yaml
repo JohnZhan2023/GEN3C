@@ -37,7 +37,7 @@ simulator_config:
   substeps: 5
   grid_density: 32
   T: 392
-  camera_list: [83, 159]
+  camera_list: [83, 121, 159]
   camera_pos: [0.0, -1.5, 0.1]
 
   simulation_entity_id: [0]
@@ -54,11 +54,10 @@ simulator_config:
     - type: "smoke"
       particle_size: 0.005
       material:
-        type: "MPM"
-        rho: 5.0              # 进一步降低密度，使其更容易受到扰动
-        E: 1.0               # 大幅降低杨氏模量，减少粒子间的约束
-        nu: 0.49             # 接近0.5的泊松比，使其更容易体积膨胀
-        mu: 0.01             # 大幅降低粘度，减少粒子间的粘性约束
+        type: "PBD"
+        rho: 100.0           # PBD密度参数
+        density_relaxation: 3.0  # 密度松弛参数，控制密度约束强度
+        viscosity_relaxation: 0.1 # 粘度松弛参数，控制粘性约束强度
       transform:
         position: [0.0, 0.0, 0.0]
         rotation: [0.0, 0.0, 0.0]

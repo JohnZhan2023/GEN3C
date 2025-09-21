@@ -218,15 +218,7 @@ class GaussianModel:
             gs_representation = True
         else:
             gs_representation = False
-            # set bg not to be optimized
-            # self._shs_bg.requires_grad_(False)
-            # self._scaling_bg.requires_grad_(False)
-            # self._rotation_bg.requires_grad_(False)
-            # self._opacity_bg.requires_grad_(False)
-            # self._t0_bg.requires_grad_(False)
-            # self._duration_bg.requires_grad_(False)
-            # for t_idx in range(self.num_frames):
-            #     getattr(self, f"t_xyz_bg_{t_idx:03d}").requires_grad_(False)
+
         self.work_dir = work_dir
         # 加载优化后的背景高斯
 

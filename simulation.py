@@ -63,9 +63,17 @@ def main(config_path, round_num):
 
 
     entities = scene.entities
-    # if config['scene_name'] == "cloth":
-    #     # 固定布料的一些点
-    #     entities[0].fix_particle(entities[0].find_closest_particle((0, 0, 20.0)))
+    if config['scene_name'] == "cloth":
+        cloth = entities[0]
+        close_ratio = 0.1
+        cloth_1_particles = cloth.init_particles
+        cloth_1_particles_z = cloth_1_particles[:, 2]
+        z_threshold = cloth_1_particles_z.max() + (cloth_1_particles_z.min() - cloth_1_particles_z.max()) * (1 - close_ratio)
+        for i in range(cloth_1_particles.shape[0]):
+            if cloth_1_particles[i, 2] < z_threshold:
+                cloth.solver.fix_particle(i+cloth.particle_start)
+        # cloth.fix_particle(cloth.find_closest_particle((1, 0, -1.0)))
+
     simulation_entity_id = config['simulator_config']['simulation_entity_id']
     entities = [entities[i] for i in simulation_entity_id]
 
