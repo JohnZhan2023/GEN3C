@@ -7,7 +7,7 @@ sub-gaussian: 0
 
 optimize_bg_dynamics: False
 
-
+rate: -0.9
 
 gen3c_config:
   center_depth: 1.5
@@ -39,7 +39,7 @@ simulator_config:
   substeps: 5
   grid_density: 32
   T: 392
-  camera_list: [121]
+  camera_list: [83, 159]
   camera_pos: [4.0, 2, 0.1]
 
   simulation_entity_id: [0]
@@ -83,7 +83,7 @@ simulator_config:
         vis_mode: "visual"
 
 video_config:
-  sdedit_strengths: [0.71, 0.72, 0.73]
+  sdedit_strengths: [0.45, 0.55, 0.65]
   output_folder: "3d_result/cloth/go_with_flow"
 
 
@@ -91,22 +91,23 @@ video_config:
 optimization_config:
   num_inference_steps: 1001
   num_inference_steps_bg: 201
+  num_inference_steps_semi_round: 201
   # camera_list: [83, 106, 121, 135, 159]
   camera_list: [83, 121, 159]
   video_with_flow: 3d_result/cloth/go_with_flow
 
 
-  sdedit_strength: [0.65, 0.71, 0.65]  # 添加一个值使长度匹配
+  sdedit_strength: [0.55, 0.71, 0.65]  # 添加一个值使长度匹配
   # sdedit_strength: [0.70, 0.55, 0.75, 0.65, 0.65]  # 添加一个值使长度匹配
-  bg_sdedit_strength: [0.65, 0.71, 0.65]  # 添加一个值使长度匹配
+  bg_sdedit_strength: [0.55, 0.71, 0.65]  # 添加一个值使长度匹配
   # camera_list: [83, 99, 113, 121, 129, 145, 159]
   sam_prompt: [[[426, 352]], [[640, 352]], [[854, 352]]]
 
 
-  front_l1_loss_weight: 20
-  front_ssim_loss_weight: 20
-  other_l1_loss_weight: 5
-  other_ssim_loss_weight: 5
+  front_l1_loss_weight: 2
+  front_ssim_loss_weight: 2
+  other_l1_loss_weight: 0.5
+  other_ssim_loss_weight: 0.5
   sim_loss_weight: 10000
 
 

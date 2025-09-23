@@ -262,7 +262,7 @@ def create_splats_with_optimizers(
     
     if physical_params is not None:
         # 对于物理参数初始化的点，使用固定的scale
-        scales = torch.log(torch.ones((N, 3)) * 0.004)  # [N, 3] - 2DGS需要3个scale
+        scales = torch.log(torch.ones((N, 3)) * 0.001)  # [N, 3] - 2DGS需要3个scale
     else:
         # 对于SfM初始化的点，使用knn计算scale
         dist2_avg = (knn(points, 4)[:, 1:] ** 2).mean(dim=-1)  # [N,]
@@ -274,7 +274,7 @@ def create_splats_with_optimizers(
 
     if sub_gaussian == 0 and physical_params is not None:
         means_lr = 0.0
-        scales_lr = 0.0
+        scales_lr = 0.001
         print(f"Learning rates - means: {means_lr}, scales: {scales_lr}, opacities: {opacities_lr}, quats: {quats_lr}")
 
     params = []

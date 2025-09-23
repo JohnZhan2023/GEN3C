@@ -1,11 +1,11 @@
 scene_name: snow_man  
 work_dir: "3d_result/snow_man"
 data_path: "examples/imgs/snow_man"
-prompt: "A snowman collapses downwards, while the background remains static."
-seed: 49
+prompt: "The white snow man collapses. The background is static."
+seed: 99
 sub-gaussian: 0
-optimize_bg_dynamics: True
-
+optimize_bg_dynamics: False
+rate: 0.1
 
 gen3c_config:
   center_depth: 0.8
@@ -31,7 +31,7 @@ simulator_config:
     depth_trunc: 20.0
     fill_holes: True
   # 全局场景配置
-  dt: 8e-4
+  dt: 13e-4
   substeps: 5
   grid_density: 32
   T: 392
@@ -66,7 +66,7 @@ simulator_config:
         color: [0.2, 0.4, 0.8, 1.0]  # 蓝色，匹配test_snow_man.py
 
 video_config:
-  sdedit_strengths: [0.45, 0.55, 0.65]
+  sdedit_strengths: [0.67, 0.68, 0.69,0.70]
   output_folder: "3d_result/snow_man/go_with_flow"
 
 
@@ -80,13 +80,12 @@ optimization_config:
   video_with_flow: 3d_result/snow_man/go_with_flow
 
 
-  sdedit_strength: [0.55,  0.65,  0.55]  # 添加一个值使长度匹配
+  sdedit_strength: [0.67,  0.79,  0.45]  # 添加一个值使长度匹配
   # sdedit_strength: [0.70, 0.55, 0.75, 0.65, 0.65]  # 添加一个值使长度匹配
-  bg_sdedit_strength: [0.55, 0.65, 0.55]  # 添加一个值使长度匹配
+  bg_sdedit_strength: [0.67, 0.79, 0.45]  # 添加一个值使长度匹配
   # camera_list: [83, 99, 113, 121, 129, 145, 159]
   sam_prompt: [[[426, 352]], [[640, 352]], [[854, 352]]]
 
-  max_z: 0.5
 
   front_l1_loss_weight: 20
   front_ssim_loss_weight: 20

@@ -4,8 +4,9 @@ data_path: "examples/imgs/jar"
 prompt: "Pour the jam out of the jar on the bread."
 seed: 49
 sub-gaussian: 0
-optimize_bg_dynamics: True
+optimize_bg_dynamics: False
 
+rate: 0
 
 gen3c_config:
   center_depth: 1.0
@@ -21,7 +22,7 @@ gen3c_config:
 
 segment_config:
   video_path: "3d_result/jar/merged_video.mp4"
-  points: [[940, 352]]
+  points: [[1100, 50]]
 
 
 simulator_config:
@@ -31,18 +32,20 @@ simulator_config:
     depth_trunc: 20.0
     fill_holes: True
   # 全局场景配置
-  dt: 8e-4
-  substeps: 5
-  grid_density: 32
-  T: 392
-  camera_list: [83, 159]
-  camera_pos: [0.0, -1.5, 0.0]
+  dt: 0.001
+  substeps: 50
+  grid_density: 256
+  T: 980
+  vis_frequency: 20 
+  camera_list: [83, 121, 159]
+  camera_pos: [0.0, 0, 4.0]
 
-  simulation_entity_id: [0]
+
+  simulation_entity_id: [1]
   
   # 场景配置
-  min_bound: [-1.000, -3.0, -1.2]
-  max_bound: [1.0, 8.0, 8.0]
+  min_bound: [-0.2, 0.0, 0.2]
+  max_bound: [1.0, 1.0, 1.0]
   bottom_threshold: -100.0
   lift_height: 0.0
   
@@ -51,7 +54,7 @@ simulator_config:
 
     # MPM.Snow配置
     - type: "jar"
-      particle_size: 0.005
+      particle_size: 0.01
       material:
         type: "MPM"
         E: 8e5              # 弹性模量

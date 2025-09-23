@@ -234,9 +234,51 @@ class Scene_3d:
     def save_physical_params(self, sid, jam):
         # 获取粒子位置并确保维度正确
         if isinstance(jam.material, gs.materials.Rigid):
-
             current_mesh_pos = jam.get_pos().cpu().numpy()
             np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), current_mesh_pos)
+        # elif isinstance(jam.material, gs.materials.PBD.Cloth):
+        #     # 获取原始mesh信息
+        #     mesh_pos = jam.solver.particles.pos.to_numpy()
+        #     mesh_vel = jam.solver.particles.vel.to_numpy()
+        #     if len(mesh_pos.shape) == 3:
+        #         mesh_pos = mesh_pos[0]
+        #         mesh_vel = mesh_vel[0]
+            
+        #     # 获取面片信息
+        #     faces = jam.mesh.faces.tolist()
+            
+        #     # 对每个三角形进行采样
+        #     sampled_positions = []
+        #     sampled_velocities = []
+            
+        #     for face in faces:
+        #         v1, v2, v3 = mesh_pos[face]
+        #         vel1, vel2, vel3 = mesh_vel[face]
+                
+        #         # 在三角形内部生成10个随机采样点
+        #         for _ in range(10):
+        #             # 生成重心坐标
+        #             r1, r2 = np.random.random(2)
+        #             if r1 + r2 > 1:
+        #                 r1, r2 = 1 - r1, 1 - r2
+        #             r3 = 1 - r1 - r2
+                    
+        #             # 计算采样点的位置和速度
+        #             pos = r1 * v1 + r2 * v2 + r3 * v3
+        #             vel = r1 * vel1 + r2 * vel2 + r3 * vel3
+                    
+        #             sampled_positions.append(pos)
+        #             sampled_velocities.append(vel)
+            
+        #     # 合并原始点和采样点
+        #     all_positions = np.concatenate([mesh_pos, np.array(sampled_positions)])
+        #     all_velocities = np.concatenate([mesh_vel, np.array(sampled_velocities)])
+            
+        #     # 保存格式保持一致
+        #     all_positions = all_positions[None, ...]
+        #     all_velocities = all_velocities[None, ...]
+        #     particles = np.concatenate([all_positions, all_velocities], axis=0)
+        #     np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), particles)
         else:
             particles_xyzs = jam.solver.particles.pos.to_numpy()
             particles_vels = jam.solver.particles.vel.to_numpy()

@@ -82,7 +82,13 @@ class GaussianModel:
         """
         self.num_frames = T
         self.work_dir = work_dir
-        background_gs_dir = os.path.join(work_dir, "background/background.pt")
+        if self.config['scene_name'] in ["jar"]:
+            emitter_representation = True
+            background_gs_dir = os.path.join(work_dir, "3d/ckpts/ckpt_9999.pt")
+
+        else:
+            emitter_representation = False
+            background_gs_dir = os.path.join(work_dir, "background/background.pt")
         background_gs = torch.load(background_gs_dir)['splats']
         
 
@@ -91,42 +97,47 @@ class GaussianModel:
         # 合并背景和前景的位置
         bg_xyz = background_gs['means'].cuda()
         fg_xyz = foreground_gs['means'].cuda()
-        # 取z的众数，并将所有前景高斯的z设置为该众数
+        # 直接去掉z_quarter以上的点
+        rate = self.config['rate']
         z_values = fg_xyz[:, 2]
-        # 选取z从小到大排序后1/4位置的值
         sorted_z, _ = torch.sort(z_values)
-        idx = int(len(sorted_z) * 0.25)
+        if rate < 0:
+            rate = 1 + rate
+        idx = int(len(sorted_z) * rate)
         z_quarter = sorted_z[idx].item()
-        fg_xyz[:, 2] = z_quarter
-
-        # 从config中读取max_z，如果没有则默认用z_quarter
-        max_z = self.config["optimization_config"].get("max_z", z_quarter)
-        fg_xyz[:, 2] = torch.clamp(fg_xyz[:, 2], max=max_z)
+        if rate>0:
+            mask = z_values <= z_quarter
+        else:
+            mask = z_values >= z_quarter
+        fg_xyz = fg_xyz[mask]
 
         combined_xyz = torch.cat([bg_xyz, fg_xyz], dim=0)
-
         
         # 记录原始背景高斯球的数量（不包括前景）
         self._original_bg_count = bg_xyz.shape[0]
         # 球谐系数
         bg_shs = background_gs['sh0'].cuda()
         fg_shs = foreground_gs['sh0'].cuda()
+        fg_shs = fg_shs[mask]
         # set the fg_shs to be the sky blue
         combined_shs = torch.cat([bg_shs, fg_shs], dim=0)
         
         # 缩放
         bg_scales = background_gs['scales'].cuda()
         fg_scales = foreground_gs['scales'].cuda()
+        fg_scales = fg_scales[mask]
         combined_scales = torch.cat([bg_scales, fg_scales], dim=0)
         
         # 旋转
         bg_rotations = background_gs['quats'].cuda()
         fg_rotations = foreground_gs['quats'].cuda()
+        fg_rotations = fg_rotations[mask]
         combined_rotations = torch.cat([bg_rotations, fg_rotations], dim=0)
         
         # 不透明度：背景正常，前景设为透明
         bg_opacities = background_gs['opacities'].cuda().unsqueeze(1)
-        fg_opacities = torch.ones_like(foreground_gs['opacities'].cuda().unsqueeze(1)) * (1)  # 透明
+        fg_opacities = foreground_gs['opacities'].cuda().unsqueeze(1)
+        fg_opacities = fg_opacities[mask]
         combined_opacities = torch.cat([bg_opacities, fg_opacities], dim=0)
         
         # 时间参数：背景正常，前景设为不可见时间
@@ -214,52 +225,75 @@ class GaussianModel:
         self._original_bg_count = background_gs['means'].shape[0]
 
     def load_from_work_dir(self, work_dir):
-        if self.config['scene_name'] == "venice":
+        if self.config['scene_name'] in "venice":
             gs_representation = True
         else:
             gs_representation = False
+
+        if self.config['scene_name'] in ["jar"]:
+            emitter_representation = True
+        else:
+            emitter_representation = False
 
         self.work_dir = work_dir
         # 加载优化后的背景高斯
 
         # set the foreground gs using the first frame
-        if not gs_representation:
+        if not gs_representation and not emitter_representation:
             gs_dir = os.path.join(work_dir, "3d", "ckpts")
             first_frame_gs = torch.load(os.path.join(gs_dir, "ckpt_9999_rank0.pt"))['splats']
+        elif emitter_representation:
+            first_frame_gs = {}
         else:
             gs_dir = os.path.join(work_dir, "foreground", "foreground.pt")
             first_frame_gs = torch.load(gs_dir)['splats']
 
-        scales = first_frame_gs['scales'].cuda()
-        rotation = first_frame_gs['quats'].cuda()
-        rotation = F.normalize(rotation, dim=-1)
+
 
         # 加载所有帧的physical params作为anchor points
         physical_params_dir = os.path.join(work_dir, "physical_params", f"round_1")
         physical_params_files = [f for f in os.listdir(physical_params_dir) if f.endswith('.npy')]
         physical_params_files.sort()
-        self.num_frames = len(physical_params_files)
+        self.num_frames = 49
 
 
         physic_initial_points = load_physical_params(physical_params_dir, 0)[0]
-        if not gs_representation:
+        if emitter_representation:
+            means = physic_initial_points.cuda().clone()
+            scaling = torch.logit(torch.ones(physic_initial_points.shape[0], 3)*self.config["simulator_config"]['entities'][0]['particle_size'])
+            # 果酱红色 (0.8, 0.1, 0.1) 作为SH0的颜色
+            sh0 = torch.ones(physic_initial_points.shape[0], 1, 3)
+            sh0[..., 0] = 0.8  # R
+            sh0[..., 1] = 0.1  # G
+            sh0[..., 2] = 0.1  # B
+            quats = torch.randn(physic_initial_points.shape[0], 4)
+            opacities = torch.logit(torch.ones(physic_initial_points.shape[0]))
+            first_frame_gs = {
+                'means': means,
+                'scales': scaling,
+                'sh0': sh0,
+                'quats': quats,
+                'opacities': opacities,
+            }
+        if not gs_representation and not emitter_representation:
             means = first_frame_gs['anchor_points'].cuda().clone()
         else:
             means = first_frame_gs['means'].cuda().clone()
         for frame_id in range(self.num_frames):
-            genesis_points = load_physical_params(physical_params_dir, frame_id*8)[0]
+
+            genesis_points = load_physical_params(physical_params_dir, frame_id*self.config['simulator_config']['vis_frequency'])[0]
             t_xyz = means + genesis_points.cuda() - physic_initial_points.cuda()
             setattr(self, f"t_xyz_{frame_id:03d}", t_xyz)
             setattr(self, f"anchor_points_{frame_id:03d}", t_xyz.clone().detach())
 
             if frame_id == 0:
-                setattr(self, f"scaling_{frame_id:03d}", scales)
+                setattr(self, f"scaling_{frame_id:03d}", first_frame_gs['scales'].cuda())
                 setattr(self, f"sh0_{frame_id:03d}", first_frame_gs['sh0'].cuda())
-                setattr(self, f"t_rotation_{frame_id:03d}", rotation)
+                setattr(self, f"t_rotation_{frame_id:03d}", first_frame_gs['quats'].cuda())
                 num_gaussians = first_frame_gs['opacities'].shape[0]
                 setattr(self, f"opacity_{frame_id:03d}", first_frame_gs['opacities'].clone().cuda().unsqueeze(1))
-                setattr(self, f"t0_{frame_id:03d}", torch.nn.Parameter(torch.ones(num_gaussians, dtype=torch.float32, device=scales.device)*24, requires_grad=True))
-                setattr(self, f"duration_{frame_id:03d}", torch.nn.Parameter(torch.full((num_gaussians,), 24.0, dtype=torch.float32, device=scales.device), requires_grad=True))
+                setattr(self, f"t0_{frame_id:03d}", torch.nn.Parameter(torch.ones(num_gaussians, dtype=torch.float32, device="cuda")*24, requires_grad=True))
+                setattr(self, f"duration_{frame_id:03d}", torch.nn.Parameter(torch.full((num_gaussians,), 24.0, dtype=torch.float32, device="cuda"), requires_grad=True))
 
 
         return True
@@ -358,6 +392,7 @@ class GaussianModel:
                 opacity = getattr(self, f"opacity_{t_idx:03d}")
                 t0 = getattr(self, f"t0_{t_idx:03d}")
                 duration = getattr(self, f"duration_{t_idx:03d}")
+                scaling = getattr(self, f"scaling_{t_idx:03d}")
                 
                 optimize_params.extend([
                     {
@@ -374,11 +409,17 @@ class GaussianModel:
                         "params": duration,
                         "lr": 1.0,
                         "name": f"duration_{t_idx:03d}",
+                    },
+                    {
+                        "params": scaling,
+                        "lr": 0,
+                        "name": f"scaling_{t_idx:03d}",
                     }
                 ])
                 opacity.requires_grad_(True)
                 t0.requires_grad_(True)
                 duration.requires_grad_(True)
+                scaling.requires_grad_(True)
 
 
         self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))

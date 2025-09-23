@@ -192,6 +192,7 @@ def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=No
         bg_scales = gaussians.get_scaling_bg()
         bg_opacities = gaussians.get_opacity_bg()
         bg_colors = gaussians.get_features_bg()
+
         
         background_data = {
             'means': bg_means,
@@ -200,6 +201,7 @@ def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=No
             'opacities': bg_opacities,
             'colors': bg_colors
         }
+
         
         # 黑色背景
         background_color = [0, 0, 0]

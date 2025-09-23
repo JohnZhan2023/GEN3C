@@ -42,8 +42,10 @@ def main(config_path, round_num):
         phys_dir = os.path.join(config['work_dir'], 'physical_params', f"round_{round_num-1}")
         particles_vel = load_physical_params(phys_dir, 384)[1]
     scene_3d = Scene_3d(work_dir=config['work_dir'], bottom_threshold=config['simulator_config']['bottom_threshold'], round_num=round_num, config=config)
-
-    vis_frequency = 8
+    if 'vis_frequency' in config['simulator_config']:
+        vis_frequency = config['simulator_config']['vis_frequency']
+    else:
+        vis_frequency = 8
 
     scene = config_scene_3d(config, scene_3d)
     if 'camera_pos' in config['simulator_config']:
@@ -96,31 +98,31 @@ def main(config_path, round_num):
     cam.start_recording()
     camera_list = config['simulator_config']['camera_list']
     scene_3d.load_camera_params(camera_list)
+    
 
 
 
     T = config['simulator_config']['T']
 
     for i in range(T):
-
-
+        # 更新实体
+        if config['scene_name'] == "venice":
+            direction = np.array([-1.7, 0.2, -0.05])
+            entity = entities[0]
+            current_pos = entity.get_pos().cpu().numpy()
+            entity.set_pos(current_pos + direction * 0.002)
+        elif config['scene_name'] == "jar" and hasattr(scene, 'emitter'):
+            # 每帧发射液体
+            scene.emitter.emit(**scene.emitter_config)
         
         if i % vis_frequency == 0:
             render_out = cam.render()
             for entity in entities:
                 scene_3d.update(i, entity)
-        entity_update(entities, config, i)
+        
         scene.step()
 
     cam.stop_recording(save_to_filename = scene_3d.simulation_dir + f'/object_{round_num}.mp4', fps = 24)
-
-def entity_update(entities, config, i):
-    if config['scene_name'] == "venice":
-        direction = np.array([-1.7, 0.2, -0.05])
-        entity = entities[0]
-        current_pos = entity.get_pos().cpu().numpy()
-        entity.set_pos(current_pos + direction * 0.002)
-    pass
 
 if __name__ == "__main__":
     import argparse

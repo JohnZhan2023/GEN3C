@@ -265,16 +265,15 @@ def run(args):
     scene_3d = Scene_3d(work_dir, config=args.config)
 
     scene_3d.load_camera_params(args.camera_list)
-
+    if args.config["scene_name"] in ["None", "venice", "snow_man", "cloth"]:
+        gaussians.load_normal_background(work_dir, T, add_foreground=True)
+    else:
+        gaussians.load_normal_background(work_dir, T)
 
     #=========================== 优化背景高斯点 ===========================
     if OPTIMIZE_BG_DYNAMICS:
         print("Optimizing background dynamics...")
-        # gaussians.training_bg_setup(T)
-        if args.config["scene_name"] in ["None", "venice", "snow_man"]:
-            gaussians.load_normal_background(work_dir, T, add_foreground=True)
-        else:
-            gaussians.load_normal_background(work_dir, T)
+        # gaussians.training_bg_setup(T
         gaussians.training_bg_setup(T)
         
         render_step = args.num_inference_steps_bg // 4
@@ -361,10 +360,6 @@ def run(args):
 
     #=========================== 优化背景高斯点 ===========================
 
-
-    if not OPTIMIZE_BG_DYNAMICS:
-        gaussians.load_normal_background(work_dir, T)
-
     if args.round_num > 1:
         gaussians.load_from_work_dir_further(work_dir, args.round_num)
     else:
@@ -443,8 +438,8 @@ def run(args):
                 if gaussians.config["scene_name"] == "venice":
                     render_image, render_alpha = render_2d_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
 
-                elif not "smoke" in gaussians.config["scene_name"]:
-                    render_image, render_alpha = render_mixed_gs(cam, foreground_data)  # [1, H, W, 3]
+                # elif not "smoke" in gaussians.config["scene_name"]:
+                #     render_image, render_alpha = render_mixed_gs(cam, foreground_data)  # [1, H, W, 3]
 
                 else:
                     render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
@@ -460,12 +455,10 @@ def run(args):
                     obj_mask_np = obj_masks_list.get(tid)
                     mask_np = obj_mask_np | mask_np
                 mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
-                if not "smoke" in gaussians.config["scene_name"]:
-                    # mask loss
-                    alpha_with_mask = render_alpha * (1-mask_tensor)
-                    opacity_outside = alpha_with_mask.mean() * 10.0 # 恢复原始权重
-                else:
-                    opacity_outside = 0.0
+    
+                alpha_with_mask = render_alpha * (1-mask_tensor)
+                opacity_outside = alpha_with_mask.mean() * 0.0 # 恢复原始权重
+
 
                 no_loss_mask = 1 - mask_tensor
  

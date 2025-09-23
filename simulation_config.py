@@ -486,5 +486,119 @@ def config_scene_3d(config, scene_3d):
             pos = (0, 0, 0),
             euler = (0, float(sim_config.get('tilt_angle', 0.0)), 0)
         ))
+        wind_force_center = (
+            min_bound[0],
+            (list(max_bound)[1] + list(min_bound)[1]) / 2,
+            max_bound[2],
+        )
+        wind_force_radius = (list(max_bound)[0] - list(min_bound)[0]) * 10.
+        wind_force_direction = (
+            0,
+            1,
+            -1
+        )
+        force_field = gs.force_fields.Wind(
+            direction = wind_force_direction,
+            strength = 2.0,
+            radius = wind_force_radius,
+            center = wind_force_center,
+        )
+        force_field.activate()
+        scene.add_force_field(
+            force_field = force_field
+        )
+        return scene
+    if config["scene_name"] == "jar":
+        sim_config = config['simulator_config']
+        
+        # 从YAML加载边界并转换为元组
+        min_bound = tuple(float(x) for x in sim_config['min_bound'])
+        max_bound = tuple(float(x) for x in sim_config['max_bound'])
+        
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt = float(sim_config['dt']),
+                substeps = int(sim_config['substeps']),
+                gravity = (0, 0, 0),
+            ),
+            vis_options = gs.options.VisOptions(
+                show_world_frame = True,
+                world_frame_size = 1.0,
+                show_link_frame  = False,
+                show_cameras     = False,
+                plane_reflection = True,
+                ambient_light    = (0.1, 0.1, 0.1),
+            ),
+            renderer=gs.renderers.Rasterizer(),
+            mpm_options=gs.options.MPMOptions(
+                lower_bound = min_bound,
+                upper_bound = max_bound,
+                particle_size = float(sim_config['entities'][0]['particle_size']),
+                grid_density = sim_config['grid_density'],  # 降低网格密度
+                gravity = (0, 0, -9.8),
+            ),
+            # rigid_options=gs.options.RigidOptions(
+            #     enable_collision=True,
+            #     enable_self_collision=False,
+            #     contact_resolve_time=0.1,  # 增加接触解决时间，让碰撞更柔和
+            # ),
+        )
 
+        # 创建罐子实体并获取其网格信息
+        jar_morph = gs.morphs.Mesh(
+            file = scene_3d.mesh_path,
+        )
+        jar = scene.add_entity(
+            material = gs.materials.Rigid(
+                friction = 0.5,  # 摩擦系数
+                coup_friction = 0.1,  # 耦合摩擦系数
+                coup_softness = 0.002,  # 耦合柔软度
+                gravity_compensation = 1.0
+            ),
+            morph = jar_morph
+        )
+
+        # 获取罐子的最低点
+        jar_geom = jar.geoms[0]  # 获取第一个几何体
+        jar_vertices = jar_geom.init_verts  # 获取初始顶点信息
+        # 计算y+z的值，找到最小的点
+        yz_sum = -jar_vertices[:, 0] + jar_vertices[:, 2]  # -x-z
+        lowest_point_idx = yz_sum.argmin()  # 获取y+z最小的点的索引
+        emit_pos = jar_vertices[lowest_point_idx]  # 获取发射点坐标
+        
+        # 添加液体发射器
+        emitter = scene.add_emitter(
+            material=gs.materials.MPM.Liquid(
+                E = 1e5,
+                nu = 0.2,
+                rho = 1000.0,
+            ),
+            max_particles=10000,  # 减少最大粒子数
+            surface=gs.surfaces.Rough(
+                color=(0.8, 0.1, 0.1, 1.0),  # 果酱红色
+            ),
+        )
+        
+        # 设置发射器参数
+        emitter_config = {
+            'pos': emit_pos,  # 使用罐子的最低点
+            'direction': np.array([0.0, 0.0, -1.0]),  # 向下发射
+            'speed':2,
+            'droplet_shape':"rectangle",
+            'droplet_size': [0.04, 0.04],
+            'droplet_length': 0.03,
+            'p_size': float(sim_config['entities'][0]['particle_size'])
+        }
+        
+        # 将发射器配置添加到scene对象中，供外部使用
+        scene.emitter = emitter
+        scene.emitter_config = emitter_config
+        
+        # 添加软软的平面（添加柔软材料让粒子不反弹）
+        # plane = scene.add_entity(
+        #     morph = gs.morphs.Plane(
+        #         pos = (0, 0, 0.2)
+        #     )
+        # )
         return scene
