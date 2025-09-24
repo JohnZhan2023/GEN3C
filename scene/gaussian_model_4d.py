@@ -255,19 +255,24 @@ class GaussianModel:
         physical_params_files = [f for f in os.listdir(physical_params_dir) if f.endswith('.npy')]
         physical_params_files.sort()
         self.num_frames = 49
-
-
         physic_initial_points = load_physical_params(physical_params_dir, 0)[0]
+
         if emitter_representation:
             means = physic_initial_points.cuda().clone()
+            print("emitter initial points shape: ", physic_initial_points.shape)
+            # 球形缩放 - 所有三个维度相同大小
             scaling = torch.logit(torch.ones(physic_initial_points.shape[0], 3)*self.config["simulator_config"]['entities'][0]['particle_size'])
-            # 果酱红色 (0.8, 0.1, 0.1) 作为SH0的颜色
-            sh0 = torch.ones(physic_initial_points.shape[0], 1, 3)
-            sh0[..., 0] = 0.8  # R
-            sh0[..., 1] = 0.1  # G
-            sh0[..., 2] = 0.1  # B
-            quats = torch.randn(physic_initial_points.shape[0], 4)
-            opacities = torch.logit(torch.ones(physic_initial_points.shape[0]))
+            # 纯红色 (1.0, 0.0, 0.0)
+            sh0 = torch.zeros(physic_initial_points.shape[0], 1, 3)
+            preset_sh0 = self.config["simulator_config"]['entities'][0]['sh0']
+            sh0[..., 0] = preset_sh0[0]  # R - 纯红色
+            sh0[..., 1] = preset_sh0[1]  # G
+            sh0[..., 2] = preset_sh0[2]  # B
+            # 球形四元数 - 使用单位四元数确保球形
+            quats = torch.zeros(physic_initial_points.shape[0], 4)
+            quats[..., 0] = 1.0  # w分量为1，其他为0表示无旋转
+            # 完全不透明
+            opacities = torch.logit(torch.ones(physic_initial_points.shape[0]) * 0.99)  # 接近1但不等于1避免数值问题
             first_frame_gs = {
                 'means': means,
                 'scales': scaling,
@@ -282,7 +287,13 @@ class GaussianModel:
         for frame_id in range(self.num_frames):
 
             genesis_points = load_physical_params(physical_params_dir, frame_id*self.config['simulator_config']['vis_frequency'])[0]
-            t_xyz = means + genesis_points.cuda() - physic_initial_points.cuda()
+            if not emitter_representation:
+                t_xyz = means + genesis_points.cuda() - physic_initial_points.cuda()
+            else:
+                t_xyz = genesis_points.cuda()
+                # set the mask to let the extremely large gaussians not be visible
+                mask = t_xyz.norm(dim=-1) < 100
+                setattr(self, f"mask_{frame_id:03d}", mask)
             setattr(self, f"t_xyz_{frame_id:03d}", t_xyz)
             setattr(self, f"anchor_points_{frame_id:03d}", t_xyz.clone().detach())
 
@@ -293,8 +304,7 @@ class GaussianModel:
                 num_gaussians = first_frame_gs['opacities'].shape[0]
                 setattr(self, f"opacity_{frame_id:03d}", first_frame_gs['opacities'].clone().cuda().unsqueeze(1))
                 setattr(self, f"t0_{frame_id:03d}", torch.nn.Parameter(torch.ones(num_gaussians, dtype=torch.float32, device="cuda")*24, requires_grad=True))
-                setattr(self, f"duration_{frame_id:03d}", torch.nn.Parameter(torch.full((num_gaussians,), 24.0, dtype=torch.float32, device="cuda"), requires_grad=True))
-
+                setattr(self, f"duration_{frame_id:03d}", torch.nn.Parameter(torch.full((num_gaussians,), 49.0, dtype=torch.float32, device="cuda"), requires_grad=True))
 
         return True
 
@@ -336,7 +346,7 @@ class GaussianModel:
             if frame_id == 0:
                 num_gaussians = xyzs.shape[0]
                 setattr(self, f"opacity_{frame_id:03d}", torch.nn.Parameter(opacities.clone(), requires_grad=True))
-                setattr(self, f"t_rotation_{frame_id:03d}", torch.nn.Parameter(rotation.clone(), requires_grad=False))
+                setattr(self, f"t_rotation_{frame_id:03d}", torch.nn.Parameter(rotation.clone(), requires_grad=True))
                 setattr(self, f"sh0_{frame_id:03d}", torch.nn.Parameter(shs.clone(), requires_grad=True))
                 setattr(self, f"scaling_{frame_id:03d}", torch.nn.Parameter(scales.clone(), requires_grad=True))
                 setattr(self, f"t0_{frame_id:03d}", torch.nn.Parameter(offset_t0.clone(), requires_grad=True))
@@ -464,6 +474,9 @@ class GaussianModel:
             tool_rotation = self.tool_gs['quats']
             rotation = torch.cat([rotation, tool_rotation], dim=0)
             return rotation
+        if hasattr(self, f"mask_{t:03d}"):
+            mask = getattr(self, f"mask_{t:03d}")
+            rotation = rotation[mask]
         return rotation
     
     def get_xyz(self, t=0):
@@ -474,6 +487,9 @@ class GaussianModel:
         """
 
         xyz = getattr(self, f"t_xyz_{t:03d}")  # [N, 3]
+        if hasattr(self, f"mask_{t:03d}"):
+            mask = getattr(self, f"mask_{t:03d}")
+            xyz = xyz[mask]
         return xyz
 
     def get_anchor_points(self, t=0):
@@ -489,6 +505,9 @@ class GaussianModel:
         if hasattr(self, 'tool_gs'):
             tool_sh0 = self.tool_gs['sh0']
             features = torch.cat([features, tool_sh0], dim=0)
+        if hasattr(self, f"mask_{t:03d}"):
+            mask = getattr(self, f"mask_{t:03d}")
+            features = features[mask]
         return features
     
     def get_opacity(self, t=0):
@@ -510,6 +529,9 @@ class GaussianModel:
         t_current = torch.tensor(t, dtype=torch.float32, device=opacity.device)
         temporal_opacity = torch.exp(-0.5 * ((t_current - t0) / duration) ** 2)
         obj_opacity = spatial_opacity * temporal_opacity
+        if hasattr(self, f"mask_{t:03d}"):
+            mask = getattr(self, f"mask_{t:03d}")
+            obj_opacity = obj_opacity[mask]
 
         return obj_opacity
     
@@ -527,6 +549,10 @@ class GaussianModel:
         if hasattr(self, 'tool_gs'):
             tool_scaling = self.tool_gs['scales']
             scaling = torch.cat([scaling, tool_scaling], dim=0)
+
+        if hasattr(self, f"mask_{t:03d}"):
+            mask = getattr(self, f"mask_{t:03d}")
+            scaling = scaling[mask]
         return scaling
 
     def get_xyz_bg(self, t=0):

@@ -168,13 +168,63 @@ def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=No
             'opacities': fg_opacities,
             'colors': fg_colors
         }
+        # print(f"foreground_data: {foreground_data['means'].shape}, {foreground_data['quats'].shape}, {foreground_data['scales'].shape}, {foreground_data['opacities'].shape}, {foreground_data['colors'].shape}")
         if tid > 0:
+            prev_means = gaussians.get_xyz(tid - 1)
+            prev_quats = gaussians.get_rotation(tid - 1)
+            prev_scales = gaussians.get_scaling(tid - 1)
+            prev_opacities = gaussians.get_opacity(tid - 1)
+            prev_colors = gaussians.get_features(tid - 1)
+            if prev_means.shape[0] != foreground_data['means'].shape[0]:
+                source = scene_3d.config["simulator_config"]["entities"][0]["emit_source"]
+                # 计算需要补充的粒子数量
+                current_count = foreground_data['means'].shape[0]
+                prev_count = prev_means.shape[0]
+                diff_count = current_count - prev_count
+                
+                if diff_count > 0:
+                    # 当前帧粒子更多，需要扩展上一帧的数据
+                    device = prev_means.device
+                    
+                    # 用source位置补充means
+                    source_tensor = torch.tensor(source, device=device, dtype=prev_means.dtype).repeat(diff_count, 1)
+                    prev_means = torch.cat([prev_means, source_tensor], dim=0)
+                    
+                    # 补充其他属性为0或默认值
+                    # 四元数：单位四元数 [1, 0, 0, 0]
+                    zero_quats = torch.zeros(diff_count, 4, device=device, dtype=prev_quats.dtype)
+                    zero_quats[:, 0] = 1.0  # w分量为1
+                    prev_quats = torch.cat([prev_quats, zero_quats], dim=0)
+                    
+                    # 缩放：很小的值
+                    zero_scales = torch.ones(diff_count, 3, device=device, dtype=prev_scales.dtype) * 0.001
+                    prev_scales = torch.cat([prev_scales, zero_scales], dim=0)
+                    
+                    # 不透明度：0
+                    zero_opacities = torch.zeros(diff_count, device=device, dtype=prev_opacities.dtype)
+                    prev_opacities = torch.cat([prev_opacities, zero_opacities], dim=0)
+                    
+                    # 颜色：黑色或透明
+                    zero_colors = torch.zeros(diff_count, prev_colors.shape[1], prev_colors.shape[2], device=device, dtype=prev_colors.dtype)
+                    prev_colors = torch.cat([prev_colors, zero_colors], dim=0)
+                
+                
+                elif diff_count < 0:
+                    # 当前帧粒子更少，截断上一帧的数据
+                    prev_means = prev_means[:current_count]
+                    prev_quats = prev_quats[:current_count]
+                    prev_scales = prev_scales[:current_count]
+                    prev_opacities = prev_opacities[:current_count]
+                    prev_colors = prev_colors[:current_count]
+                    
+                    print(f"截断了 {-diff_count} 个粒子")
+
             prev_gs = {
-                "means": gaussians.get_xyz(tid - 1),
-                "quats": gaussians.get_rotation(tid - 1),
-                "scales": gaussians.get_scaling(tid - 1),
-                "opacities": gaussians.get_opacity(tid - 1),
-                "colors": gaussians.get_features(tid - 1)
+                "means": prev_means,
+                "quats": prev_quats,
+                "scales": prev_scales,
+                "opacities": prev_opacities,
+                "colors": prev_colors
             }
             render_image_flow, flow = render_optical_flow_2(cam, foreground_data, prev_gs)
             # 保存光流数据
@@ -210,7 +260,7 @@ def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=No
         if gaussians.config["scene_name"] == "venice":
             render_image, render_alpha = render_2d_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
         else:
-            render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+            render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data=background_data, background_color=background_color)  # [1, H, W, 3]
         render_image = render_image[..., :3]
         # merge with the sky pic
         # render_image = render_alpha * render_image + (1 - render_alpha) * sky_pic

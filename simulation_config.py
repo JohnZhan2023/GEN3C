@@ -558,23 +558,20 @@ def config_scene_3d(config, scene_3d):
             ),
             morph = jar_morph
         )
-
-        # 获取罐子的最低点
-        jar_geom = jar.geoms[0]  # 获取第一个几何体
-        jar_vertices = jar_geom.init_verts  # 获取初始顶点信息
-        # 计算y+z的值，找到最小的点
-        yz_sum = -jar_vertices[:, 0] + jar_vertices[:, 2]  # -x-z
-        lowest_point_idx = yz_sum.argmin()  # 获取y+z最小的点的索引
-        emit_pos = jar_vertices[lowest_point_idx]  # 获取发射点坐标
+        # emit_pos = np.array([-0.19, 0.204, 0.66])  # 获取发射点坐标
+        emit_pos = config["simulator_config"]["entities"][0]["emit_source"]
+        emit_pos = np.array(emit_pos)
         
         # 添加液体发射器
         emitter = scene.add_emitter(
             material=gs.materials.MPM.Liquid(
-                E = 1e5,
-                nu = 0.2,
-                rho = 1000.0,
+                E = 3e6,           # 降低弹性模量，让材料更软更粘稠
+                nu = 0.3,          # 增大泊松比，增强粘性效果
+                rho = 2500.0,      # 增大密度，让液体更重更稠
+                viscous = True,
+                mu = 1200.0,       # 大幅增加粘度 - 超粘稠果酱/蜂蜜级别
             ),
-            max_particles=10000,  # 减少最大粒子数
+            max_particles=100000,  # 减少最大粒子数
             surface=gs.surfaces.Rough(
                 color=(0.8, 0.1, 0.1, 1.0),  # 果酱红色
             ),
@@ -583,10 +580,10 @@ def config_scene_3d(config, scene_3d):
         # 设置发射器参数
         emitter_config = {
             'pos': emit_pos,  # 使用罐子的最低点
-            'direction': np.array([0.0, 0.0, -1.0]),  # 向下发射
-            'speed':2,
+            'direction': np.array([-0.5, 0.0, -1.0]),  # 向下发射
+            'speed':0.8,
             'droplet_shape':"rectangle",
-            'droplet_size': [0.04, 0.04],
+            'droplet_size': [0.05, 0.05],
             'droplet_length': 0.03,
             'p_size': float(sim_config['entities'][0]['particle_size'])
         }
@@ -595,10 +592,22 @@ def config_scene_3d(config, scene_3d):
         scene.emitter = emitter
         scene.emitter_config = emitter_config
         
-        # 添加软软的平面（添加柔软材料让粒子不反弹）
-        # plane = scene.add_entity(
-        #     morph = gs.morphs.Plane(
-        #         pos = (0, 0, 0.2)
-        #     )
-        # )
+        # 添加超高摩擦力平面 - 最大化液体粘附效果
+        plane = scene.add_entity(
+            morph = gs.morphs.Plane(
+                pos = (0, 0, 0.2),
+                euler = (-4, 0, 0),
+            ),
+            # 高摩擦力配置 - 保持平面薄度的同时提供强摩擦
+            material = gs.materials.Rigid(
+                friction = 1.2,            # 高摩擦系数
+                coup_friction = 0.3,       # 适中的耦合摩擦系数  
+                coup_softness = 0.005,     # 很小的柔软度，保持平面薄度
+            ),
+            # 可选：添加粗糙表面进一步增加摩擦
+            # surface = gs.surfaces.Rough(
+            #     color=(0.4, 0.3, 0.2, 1.0),  # 棕色表面
+            #     roughness = 0.7,              # 高粗糙度
+            # ),
+        )
         return scene
