@@ -28,18 +28,17 @@ segment_config:
 
 
 simulator_config:
-
+  vis_frequency: 8
   mesh_config:
     voxel_length: 0.01
     sdf_trunc_factor: 2.0
     depth_trunc: 20.0
     fill_holes: True
   # 全局场景配置
-  dt: 4e-4
-  substeps: 5
-  grid_density: 32
+  dt: 0.1
+  substeps: 10
   T: 392
-  camera_list: [83, 159]
+  camera_list: [83, 121, 159]
   camera_pos: [4.0, 2, 0.1]
 
   simulation_entity_id: [0]
@@ -67,7 +66,7 @@ simulator_config:
   # 实体配置列表
   entities:
     - type: "cloth"
-      particle_size: 0.005
+      particle_size: 0.001
       material:
         type: "PBD"
         stretch_stiffness: 0.8    # 拉伸刚度

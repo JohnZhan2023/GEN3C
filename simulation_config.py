@@ -361,8 +361,8 @@ def config_scene_3d(config, scene_3d):
         scene = gs.Scene(
             show_viewer = False,
             sim_options=gs.options.SimOptions(
-                dt       = 0.1,
-                substeps = 10,
+                dt       = config['simulator_config']['dt'],
+                substeps = config['simulator_config']['substeps'],
             ),
             pbd_options=gs.options.PBDOptions(
                 lower_bound = lower_bound,
@@ -376,12 +376,7 @@ def config_scene_3d(config, scene_3d):
         cloth = scene.add_entity(
             material = gs.materials.PBD.Cloth(
                     rho = 5,                           # 极限密度，使布料非常重和硬
-                    # stretch_compliance=1e-3,           # 极限拉伸柔顺性，几乎不允许拉伸变形
                     bending_compliance=1e-5,           # 极限弯曲柔顺性，几乎不允许弯曲变形
-                    # stretch_relaxation=0.005,          # 极限拉伸松弛度，几乎不松弛
-                    # bending_relaxation=0.005,          # 极限弯曲松弛度，几乎不松弛
-                    # air_resistance=1e-1,               # 高空气阻力，大幅减少风力影响
-                    # damping=0.99,                      # 高阻尼，快速消耗运动能量
             ),
             morph = gs.morphs.Mesh(
                 file = scene_3d.mesh_path,

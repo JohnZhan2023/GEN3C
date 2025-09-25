@@ -194,24 +194,17 @@ def run(args):
                 sam2_predictor, 
                 args=args
             )
-            
-            # original_mask = masks_dict[0].copy()
-            # save_mask_comparison(original_mask, masks_dict[0], "comparison.png")
             obj_masks_dicts.append(masks_dict)
     masks_dicts = []
     for i, camera_id in enumerate(args.camera_list):
         if i not in camera_indices:
             continue
         video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength[i]:.3f}/without_mask")
-        # video_dir = f"{args.work_dir}/render_output"
         points = args.sam_prompt[i]
-        # masks_dict = generate_masks(video_dir + f"/render_video_{camera_id}.mp4", sam2_predictor, points=points)
         masks_dict = generate_masks(video_dir + "/output.mp4", sam2_predictor, points=points)
-        # original_mask = masks_dict[0].copy()
-        # save_mask_comparison(original_mask, masks_dict[0], "comparison.png")
         masks_dicts.append(masks_dict)
     # save the first mask of each masks_dicts
-    for i, masks_dict in enumerate(masks_dicts):
+    for i, masks_dict in enumerate(masks_dicts[-1:]):
         for tid in range(len(masks_dict)):
             mask = masks_dict[tid]
             mask = mask.astype(np.uint8)
@@ -437,9 +430,6 @@ def run(args):
                 # 使用混合渲染：前景3DGS + 背景2DGS
                 if gaussians.config["scene_name"] == "venice":
                     render_image, render_alpha = render_2d_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
-
-                # elif not "smoke" in gaussians.config["scene_name"]:
-                #     render_image, render_alpha = render_mixed_gs(cam, foreground_data)  # [1, H, W, 3]
 
                 else:
                     render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]

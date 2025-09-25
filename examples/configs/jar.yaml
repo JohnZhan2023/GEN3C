@@ -38,15 +38,15 @@ simulator_config:
   grid_density: 256
   T: 392
   vis_frequency: 8 
-  camera_list: [83, 121, 159]
+  camera_list: [121]
   camera_pos: [0.0, -1.5, 0.6]
 
 
   simulation_entity_id: [1]
   
   # 场景配置
-  min_bound: [-0.6, -0.4, 0.0]
-  max_bound: [0.4, 0.8, 0.8]
+  min_bound: [-0.8, -0.4, 0.0]
+  max_bound: [0.0, 0.8, 0.8]
   bottom_threshold: -100.0
   lift_height: 0.0
   
@@ -86,11 +86,11 @@ optimization_config:
   video_with_flow: 3d_result/jar/go_with_flow
 
 
-  sdedit_strength: [0.55,  0.65,  0.55]  # 添加一个值使长度匹配
+  sdedit_strength: [0.55,  0.75,  0.55]  # 添加一个值使长度匹配
   # sdedit_strength: [0.70, 0.55, 0.75, 0.65, 0.65]  # 添加一个值使长度匹配
-  bg_sdedit_strength: [0.55, 0.65, 0.55]  # 添加一个值使长度匹配
+  bg_sdedit_strength: [0.55, 0.75, 0.55]  # 添加一个值使长度匹配
   # camera_list: [83, 99, 113, 121, 129, 145, 159]
-  sam_prompt: [[[426, 352]], [[640, 352]], [[854, 352]]]
+  sam_prompt: [[[426, 352]], [[747, 88]], [[854, 352]]]
 
   max_z: 0.5
 
@@ -98,7 +98,7 @@ optimization_config:
   front_ssim_loss_weight: 20
   other_l1_loss_weight: 5
   other_ssim_loss_weight: 5
-  sim_loss_weight: 5000
+  sim_loss_weight: 0
 
 
 

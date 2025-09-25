@@ -54,7 +54,6 @@ class GaussianModel:
         self.xyz_gradient_accum = torch.empty(0)
         self.denom = torch.empty(0)
         self.optimizer = None
-        self.percent_dense = 0
         self.spatial_lr_scale = 0
         self.init_scale = init_scale  # 添加init_scale参数
         self.subgaussian_size_min = subgaussian_size_min
@@ -258,21 +257,42 @@ class GaussianModel:
         physic_initial_points = load_physical_params(physical_params_dir, 0)[0]
 
         if emitter_representation:
-            means = physic_initial_points.cuda().clone()
-            print("emitter initial points shape: ", physic_initial_points.shape)
-            # 球形缩放 - 所有三个维度相同大小
-            scaling = torch.logit(torch.ones(physic_initial_points.shape[0], 3)*self.config["simulator_config"]['entities'][0]['particle_size'])
-            # 纯红色 (1.0, 0.0, 0.0)
-            sh0 = torch.zeros(physic_initial_points.shape[0], 1, 3)
+            # 对于jar场景，每个物理粒子对应10个高斯球
+            gaussians_per_particle = 10
+            num_particles = physic_initial_points.shape[0]
+            total_gaussians = num_particles * gaussians_per_particle
+            
+            print(f"emitter initial points shape: {physic_initial_points.shape}")
+            print(f"Creating {gaussians_per_particle} gaussians per particle, total: {total_gaussians}")
+            
+            # 复制每个物理粒子10次
+            means = physic_initial_points.cuda().repeat_interleave(gaussians_per_particle, dim=0)
+            
+            # 为每个高斯球添加小的随机偏移，使它们不完全重叠
+            # 使用固定种子确保每次运行结果一致
+            torch.manual_seed(42)
+            offset_scale = self.config["simulator_config"]['entities'][0]['particle_size'] * 0.1
+            random_offsets = torch.randn_like(means) * offset_scale
+            means = means + random_offsets
+            
+            # 球形缩放 - 所有三个维度相同大小，复制到所有高斯球
+            base_scaling = torch.logit(torch.ones(num_particles, 3) * self.config["simulator_config"]['entities'][0]['particle_size']/3.0)
+            scaling = base_scaling.repeat_interleave(gaussians_per_particle, dim=0)
+            
+            # 颜色设置，复制到所有高斯球
+            sh0 = torch.zeros(total_gaussians, 1, 3)
             preset_sh0 = self.config["simulator_config"]['entities'][0]['sh0']
-            sh0[..., 0] = preset_sh0[0]  # R - 纯红色
+            sh0[..., 0] = preset_sh0[0]  # R
             sh0[..., 1] = preset_sh0[1]  # G
             sh0[..., 2] = preset_sh0[2]  # B
-            # 球形四元数 - 使用单位四元数确保球形
-            quats = torch.zeros(physic_initial_points.shape[0], 4)
+            
+            # 球形四元数，复制到所有高斯球
+            quats = torch.zeros(total_gaussians, 4)
             quats[..., 0] = 1.0  # w分量为1，其他为0表示无旋转
-            # 完全不透明
-            opacities = torch.logit(torch.ones(physic_initial_points.shape[0]) * 0.99)  # 接近1但不等于1避免数值问题
+            
+            # 完全不透明，复制到所有高斯球
+            opacities = torch.logit(torch.ones(total_gaussians) * 0.99)
+            
             first_frame_gs = {
                 'means': means,
                 'scales': scaling,
@@ -289,13 +309,26 @@ class GaussianModel:
             genesis_points = load_physical_params(physical_params_dir, frame_id*self.config['simulator_config']['vis_frequency'])[0]
             if not emitter_representation:
                 t_xyz = means + genesis_points.cuda() - physic_initial_points.cuda()
+                anchor_points = genesis_points.clone().detach().cuda()
             else:
-                t_xyz = genesis_points.cuda()
+                # 复制每个物理粒子的位置10次
+                t_xyz = genesis_points.cuda().repeat_interleave(gaussians_per_particle, dim=0)
+                
+                # 为每个高斯球添加相同的随机偏移（与初始化时保持一致）
+                torch.manual_seed(42)  # 使用固定种子确保每帧的偏移保持一致
+                offset_scale = self.config["simulator_config"]['entities'][0]['particle_size'] * 0.1
+                random_offsets = torch.randn_like(t_xyz) * offset_scale
+                t_xyz = t_xyz + random_offsets
+                
+                # anchor points也要复制10份，但不加偏移
+                anchor_points = genesis_points.clone().detach().cuda().repeat_interleave(gaussians_per_particle, dim=0)
+
+                
                 # set the mask to let the extremely large gaussians not be visible
                 mask = t_xyz.norm(dim=-1) < 100
                 setattr(self, f"mask_{frame_id:03d}", mask)
             setattr(self, f"t_xyz_{frame_id:03d}", t_xyz)
-            setattr(self, f"anchor_points_{frame_id:03d}", t_xyz.clone().detach())
+            setattr(self, f"anchor_points_{frame_id:03d}", anchor_points)
 
             if frame_id == 0:
                 setattr(self, f"scaling_{frame_id:03d}", first_frame_gs['scales'].cuda())
@@ -373,8 +406,6 @@ class GaussianModel:
         # set bg xyz not to be optimized
         for t_idx in range(frames_num):
             getattr(self, f"t_xyz_bg_{t_idx:03d}").requires_grad_(False)
-
-        self.percent_dense = 0.01
         
         optimize_params = []
         
@@ -438,16 +469,12 @@ class GaussianModel:
     def training_bg_setup(self, frames_num):
         """为背景高斯点设置优化参数"""
         optimize_params = []
-        if self.config["scene_name"] in ["venice"]:
-            bg_xyz_lr = 1e-5
-        else:
-            bg_xyz_lr = 0
         
         # 为每一帧的xyz添加优化参数
         for t_idx in range(frames_num):
             xyz = getattr(self, f"t_xyz_bg_{t_idx:03d}")
             optimize_params.append(
-                {"params": xyz, "lr": 1e-5, "name": f"xyz_bg_{t_idx:03d}"}
+                {"params": xyz, "lr": 0, "name": f"xyz_bg_{t_idx:03d}"}
             )
         
         # 添加共享的参数
@@ -495,6 +522,9 @@ class GaussianModel:
     def get_anchor_points(self, t=0):
         """获取指定帧的anchor points"""
         anchor_points = getattr(self, f"anchor_points_{t:03d}")
+        if hasattr(self, f"mask_{t:03d}"):
+            mask = getattr(self, f"mask_{t:03d}")
+            anchor_points = anchor_points[mask]
         return anchor_points
 
     def get_features(self, t=0):
