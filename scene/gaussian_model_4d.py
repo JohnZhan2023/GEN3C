@@ -258,7 +258,7 @@ class GaussianModel:
 
         if emitter_representation:
             # 对于jar场景，每个物理粒子对应10个高斯球
-            gaussians_per_particle = 10
+            gaussians_per_particle = 30
             num_particles = physic_initial_points.shape[0]
             total_gaussians = num_particles * gaussians_per_particle
             
@@ -276,7 +276,7 @@ class GaussianModel:
             means = means + random_offsets
             
             # 球形缩放 - 所有三个维度相同大小，复制到所有高斯球
-            base_scaling = torch.logit(torch.ones(num_particles, 3) * self.config["simulator_config"]['entities'][0]['particle_size']/3.0)
+            base_scaling = torch.logit(torch.ones(num_particles, 3) * self.config["simulator_config"]['entities'][0]['particle_size']/2.0)
             scaling = base_scaling.repeat_interleave(gaussians_per_particle, dim=0)
             
             # 颜色设置，复制到所有高斯球
@@ -316,16 +316,16 @@ class GaussianModel:
                 
                 # 为每个高斯球添加相同的随机偏移（与初始化时保持一致）
                 torch.manual_seed(42)  # 使用固定种子确保每帧的偏移保持一致
-                offset_scale = self.config["simulator_config"]['entities'][0]['particle_size'] * 0.1
-                random_offsets = torch.randn_like(t_xyz) * offset_scale
-                t_xyz = t_xyz + random_offsets
+                self.meta_ball_size = self.config["simulator_config"]['entities'][0]['particle_size']
+                random_offsets = torch.randn_like(t_xyz)
+                t_xyz = random_offsets
                 
                 # anchor points也要复制10份，但不加偏移
                 anchor_points = genesis_points.clone().detach().cuda().repeat_interleave(gaussians_per_particle, dim=0)
 
                 
                 # set the mask to let the extremely large gaussians not be visible
-                mask = t_xyz.norm(dim=-1) < 100
+                mask = anchor_points.norm(dim=-1) < 100
                 setattr(self, f"mask_{frame_id:03d}", mask)
             setattr(self, f"t_xyz_{frame_id:03d}", t_xyz)
             setattr(self, f"anchor_points_{frame_id:03d}", anchor_points)
@@ -414,7 +414,7 @@ class GaussianModel:
             xyz = getattr(self, f"t_xyz_{t_idx:03d}")
             optimize_params.append({
                 "params": xyz,
-                "lr": 3e-5,
+                "lr": 3e-1,
                 "name": f"xyz_{t_idx:03d}",
             })
             xyz.requires_grad_(True)
@@ -425,7 +425,7 @@ class GaussianModel:
                 # 球谐系数参数 - 所有点都可以优化
                 optimize_params.append({
                     "params": sh0,
-                    "lr": 2e-3,
+                    "lr": 2e-2,
                     "name": f"sh0_{t_idx:03d}",
                 })
                 sh0.requires_grad_(True)
@@ -438,7 +438,7 @@ class GaussianModel:
                 optimize_params.extend([
                     {
                         "params": opacity,
-                        "lr": 2e-3,
+                        "lr": 2e-2,
                         "name": f"opacity_{t_idx:03d}",
                     },
                     {
@@ -453,7 +453,7 @@ class GaussianModel:
                     },
                     {
                         "params": scaling,
-                        "lr": 0,
+                        "lr": 1e-2,
                         "name": f"scaling_{t_idx:03d}",
                     }
                 ])
@@ -514,6 +514,9 @@ class GaussianModel:
         """
 
         xyz = getattr(self, f"t_xyz_{t:03d}")  # [N, 3]
+        if hasattr(self, 'meta_ball_size'):
+            anchor_points = getattr(self, f"anchor_points_{t:03d}")
+            xyz = anchor_points + torch.tanh(xyz) * self.meta_ball_size
         if hasattr(self, f"mask_{t:03d}"):
             mask = getattr(self, f"mask_{t:03d}")
             xyz = xyz[mask]
@@ -579,10 +582,15 @@ class GaussianModel:
         if hasattr(self, 'tool_gs'):
             tool_scaling = self.tool_gs['scales']
             scaling = torch.cat([scaling, tool_scaling], dim=0)
+        
+        if hasattr(self, 'meta_ball_size'):
+            # 截断scaling的值，使其不超过meta_ball_size
+            scaling = torch.clamp(scaling, max=self.meta_ball_size)
 
         if hasattr(self, f"mask_{t:03d}"):
             mask = getattr(self, f"mask_{t:03d}")
             scaling = scaling[mask]
+
         return scaling
 
     def get_xyz_bg(self, t=0):

@@ -2,6 +2,7 @@
 import genesis as gs
 import taichi as ti
 import numpy as np
+import math
 
 # 风力函数定义 - 参考Genesis/test_clothes_two.py
 @ti.func
@@ -372,6 +373,44 @@ def config_scene_3d(config, scene_3d):
             ),
         )
         
+        # --- 1. 从Blender获取的原始值 ---
+        blender_loc = (1.3548, 0.86266, 0.031777)
+        blender_rot_deg = (90.0, 180.22, -39.926) # 角度
+        blender_scale = (0.428, 0.428, 0.428)
+        # Blender的旋转顺序是 'XYZ'
+
+        # --- 2. 单位和坐标系转换 ---
+
+        # 将角度转换为弧度
+        blender_rot_rad = (
+            blender_rot_deg[0],
+            blender_rot_deg[1],
+            blender_rot_deg[2]
+        )
+
+        # 假设Genesis是Y-Up坐标系，进行轴向转换
+        # Blender (x, y, z) -> Genesis (x, z, -y)
+        genesis_pos = (
+            blender_loc[0],       # X -> X
+            blender_loc[2],       # Z -> Y
+            -blender_loc[1]       # Y -> -Z
+        )
+
+        # 旋转也要做同样的轴向转换
+        # Blender (rx, ry, rz) -> Genesis (rx, rz, -ry)
+        # 请确保Genesis的欧拉旋转顺序也是 'XYZ'
+        genesis_euler = (
+            blender_rot_rad[0],   # rX -> rX
+            blender_rot_rad[2],   # rZ -> rY
+            -blender_rot_rad[1]   # rY -> -rZ
+        )
+
+        # 缩放同理
+        genesis_scale = (
+            blender_scale[0],     # sX -> sX
+            blender_scale[2],     # sZ -> sY
+            blender_scale[1]      # sY -> sZ  (通常缩放的Z轴不需要取反)
+        )
         # 添加布料实体
         cloth = scene.add_entity(
             material = gs.materials.PBD.Cloth(
@@ -379,7 +418,12 @@ def config_scene_3d(config, scene_3d):
                     bending_compliance=1e-5,           # 极限弯曲柔顺性，几乎不允许弯曲变形
             ),
             morph = gs.morphs.Mesh(
-                file = scene_3d.mesh_path,
+                # file = scene_3d.mesh_path,
+                file = "3d_result/cloth/mesh.obj",
+                pos = genesis_pos,
+                euler = genesis_euler,
+                scale = genesis_scale,
+
             )
         )     
 
@@ -540,19 +584,6 @@ def config_scene_3d(config, scene_3d):
             # ),
         )
 
-        # 创建罐子实体并获取其网格信息
-        jar_morph = gs.morphs.Mesh(
-            file = scene_3d.mesh_path,
-        )
-        jar = scene.add_entity(
-            material = gs.materials.Rigid(
-                friction = 0.5,  # 摩擦系数
-                coup_friction = 0.1,  # 耦合摩擦系数
-                coup_softness = 0.002,  # 耦合柔软度
-                gravity_compensation = 1.0
-            ),
-            morph = jar_morph
-        )
         # emit_pos = np.array([-0.19, 0.204, 0.66])  # 获取发射点坐标
         emit_pos = config["simulator_config"]["entities"][0]["emit_source"]
         emit_pos = np.array(emit_pos)
@@ -575,8 +606,8 @@ def config_scene_3d(config, scene_3d):
         # 设置发射器参数
         emitter_config = {
             'pos': emit_pos,  # 使用罐子的最低点
-            'direction': np.array([-0.5, 0.0, -1.0]),  # 向下发射
-            'speed':0.8,
+            'direction': np.array([-0.5, -0.5, -1.0]),  # 向下发射
+            'speed':0.5,
             'droplet_shape':"rectangle",
             'droplet_size': [0.05, 0.05],
             'droplet_length': 0.03,
@@ -586,23 +617,18 @@ def config_scene_3d(config, scene_3d):
         # 将发射器配置添加到scene对象中，供外部使用
         scene.emitter = emitter
         scene.emitter_config = emitter_config
-        
-        # 添加超高摩擦力平面 - 最大化液体粘附效果
+     
+        # 创建平面实体
         plane = scene.add_entity(
             morph = gs.morphs.Plane(
-                pos = (0, 0, 0.2),
-                euler = (-4, 0, 0),
+                euler = (-5, -5, 0),
+                pos = (0, 0, 0.21),
             ),
-            # 高摩擦力配置 - 保持平面薄度的同时提供强摩擦
             material = gs.materials.Rigid(
                 friction = 1.2,            # 高摩擦系数
                 coup_friction = 0.3,       # 适中的耦合摩擦系数  
                 coup_softness = 0.005,     # 很小的柔软度，保持平面薄度
             ),
-            # 可选：添加粗糙表面进一步增加摩擦
-            # surface = gs.surfaces.Rough(
-            #     color=(0.4, 0.3, 0.2, 1.0),  # 棕色表面
-            #     roughness = 0.7,              # 高粗糙度
-            # ),
         )
+   
         return scene

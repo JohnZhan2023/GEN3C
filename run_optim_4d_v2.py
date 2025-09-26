@@ -204,12 +204,11 @@ def run(args):
         masks_dict = generate_masks(video_dir + "/output.mp4", sam2_predictor, points=points)
         masks_dicts.append(masks_dict)
     # save the first mask of each masks_dicts
-    for i, masks_dict in enumerate(masks_dicts[-1:]):
-        for tid in range(len(masks_dict)):
-            mask = masks_dict[tid]
-            mask = mask.astype(np.uint8)
-            mask = Image.fromarray(mask)
-            mask.save(f"tmp/mask_{i}_{tid}.png")
+    for i, masks_dict in enumerate(masks_dicts):
+        mask = masks_dict[48]
+        mask = mask.astype(np.uint8)
+        mask = Image.fromarray(mask)
+        mask.save(f"tmp/mask_{i}.png")
 
 
     gaussians = GaussianModel(sh_degree=0, sub_gaussian = args.sub_gaussian, init_scale = args.init_scale, dt=args.dt, config=args.config)
@@ -430,13 +429,13 @@ def run(args):
                 # 使用混合渲染：前景3DGS + 背景2DGS
                 if gaussians.config["scene_name"] == "venice":
                     render_image, render_alpha = render_2d_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
-
                 else:
-                    render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+                    render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data=background_data, background_color=background_color)  # [1, H, W, 3]
                 # render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color = background_color)  # [1, H, W, 3]
-
+                
                 render_image = render_image[..., :3]
                 render_image = render_image.squeeze(0).permute(2, 0, 1)  # [3, H, W] for loss computation
+
                 gt_image = frames_this_traj[tid].cuda()
                 
                 render_alpha = render_alpha.squeeze() # [H, W]
@@ -449,17 +448,16 @@ def run(args):
                 alpha_with_mask = render_alpha * (1-mask_tensor)
                 opacity_outside = alpha_with_mask.mean() * 0.0 # 恢复原始权重
 
-
-                no_loss_mask = 1 - mask_tensor
- 
+                # render_image = render_image * (mask_tensor)
+                # gt_image = gt_image * (mask_tensor)
 
                 # 主视角（camera_id=2）使用L1和SSIM
                 if i == front_view_id:  # 主视角
-                    l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=no_loss_mask) * args.front_l1_loss_weight
+                    l1_loss_val = F.l1_loss(render_image, gt_image) * args.front_l1_loss_weight
                     ssim_loss_val = (1 - ssim(render_image.unsqueeze(0), gt_image.unsqueeze(0))) * args.front_ssim_loss_weight  # SSIM loss
                     visual_loss = l1_loss_val + ssim_loss_val
                 else:  # 其他视角
-                    l1_loss_val = l1_loss(render_image, gt_image, no_loss_mask=no_loss_mask) * args.other_l1_loss_weight
+                    l1_loss_val = F.l1_loss(render_image, gt_image) * args.other_l1_loss_weight
                     ssim_loss_val = (1 - ssim(render_image.unsqueeze(0), gt_image.unsqueeze(0))) * args.other_ssim_loss_weight  # SSIM loss
                     visual_loss = l1_loss_val + ssim_loss_val
         
