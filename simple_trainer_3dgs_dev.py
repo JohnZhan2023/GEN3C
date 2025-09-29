@@ -197,6 +197,9 @@ class Config:
     use_fused_bilagrid: bool = False
     # Whether use sub-gaussian
     sub_gaussian: int = 0
+    # Whether enable move
+    enable_move: bool = False
+    
 
     def adjust_steps(self, factor: float):
         self.eval_steps = [int(i * factor) for i in self.eval_steps]
@@ -213,6 +216,8 @@ def load_physical_params(work_dir: str, round: int) -> torch.Tensor:
     if os.path.exists(os.path.join(work_dir, f"physical_params/round_{round}/0000_normals.npy")):
         normals = np.load(os.path.join(work_dir, f"physical_params/round_{round}/0000_normals.npy"))
         params = np.concatenate([params, normals], axis=0)
+    if len(params.shape) == 2:
+        params = params[None, ...]
     return torch.from_numpy(params).float()
 
 def create_splats_with_optimizers(
@@ -220,7 +225,7 @@ def create_splats_with_optimizers(
     init_type: str = "sfm",
     init_num_pts: int = 100_000,
     init_extent: float = 3.0,
-    init_opacity: float = 0.1,
+    init_opacity: float = 10,
     init_scale: float = 1.0,
     means_lr: float = 1.6e-4,
     scales_lr: float = 5e-3,
@@ -240,7 +245,9 @@ def create_splats_with_optimizers(
     bottom_threshold: float = 0.0,
     physical_params: Optional[torch.Tensor] = None,
     sub_gaussian: int = 0,
-    subgaussian_size: float = 0.02
+    subgaussian_size: float = 0.02,
+    enable_move: bool = False,
+
 ) -> Tuple[torch.nn.ParameterDict, Dict[str, torch.optim.Optimizer]]:
     if physical_params is not None:
         # 保存anchor points用于后续渲染
@@ -263,7 +270,10 @@ def create_splats_with_optimizers(
     N = points.shape[0]
     # 对于每个高斯点设置固定的scale
     fixed_scale = subgaussian_size if sub_gaussian > 0 else init_scale # 设置一个较小的固定scale值
-    scales = torch.log(torch.ones((N, 1)) * fixed_scale)  # [N, 3]
+    scales = torch.log(torch.ones((N, 1)) * fixed_scale * 0.8)  # [N, 3]
+    # dist2_avg = (knn(points, 4)[:, 1:] ** 2).mean(dim=-1)  # [N,]
+    # dist_avg = torch.sqrt(dist2_avg)
+    # scales = torch.log(dist_avg * 0.01 * 2).unsqueeze(-1)  # [N, 3]
     quats = torch.rand((N, 4))  # [N, 4]
     opacities = torch.logit(torch.full((N,), init_opacity))  # [N,]
     opacities = torch.nn.Parameter(opacities)  # 转换为Parameter以便优化
@@ -288,6 +298,14 @@ def create_splats_with_optimizers(
     colors[:, 0, :] = rgb_to_sh(rgbs)
     params.append(("sh0", torch.nn.Parameter(colors[:, :1, :]), sh0_lr))
     params.append(("shN", torch.nn.Parameter(colors[:, 1:, :]), shN_lr))
+
+    if enable_move:
+        translation = torch.nn.Parameter(torch.zeros((3)))
+        rotation = torch.nn.Parameter(torch.zeros((3)))
+        scale = torch.nn.Parameter(torch.ones((1)))
+        params.append(("translation", translation, 1e-3))
+        params.append(("rotation", rotation, 1e-3))
+        params.append(("scale", scale, 1e-3))
 
 
     splats = torch.nn.ParameterDict({n: v for n, v, _ in params}).to(device)
@@ -383,6 +401,7 @@ class Runner:
             bottom_threshold=cfg.bottom_threshold,
             physical_params=physical_params,
             sub_gaussian=cfg.sub_gaussian,
+            enable_move=cfg.enable_move,
         )
         print("Model initialized. Number of GS:", len(self.splats["means"]))
 
@@ -511,14 +530,51 @@ class Runner:
             means = corresponding_anchors + torch.tanh(offsets) * self.cfg.init_scale
         else:
             means = anchor_points
-        
-        # quats = F.normalize(self.splats["quats"], dim=-1)  # [N, 4]
-        # rasterization does normalization internally
-        quats = self.splats["quats"]  # [N, 4]
-        scales = self.splats["scales"]  # [N, 1]
-        scales = torch.exp(scales)  # [N, 1]
-        # truncate the scales to be in the range of [self.cfg.subgaussian_size, self.cfg.init_scale]
-        scales = scales.repeat(1, 3)  # [N, 3]
+
+        if self.cfg.enable_move:
+            # 应用平移变换
+            translation = self.splats["translation"]  # [N, 3]
+            means = means + translation
+            
+            # 应用旋转变换 - 对整个场景的统一变换
+            rotation = self.splats["rotation"]  # [3] (欧拉角)
+            # 将欧拉角转换为旋转矩阵
+            # 使用ZYX顺序的欧拉角
+            cos_rx, sin_rx = torch.cos(rotation[0]), torch.sin(rotation[0])
+            cos_ry, sin_ry = torch.cos(rotation[1]), torch.sin(rotation[1])
+            cos_rz, sin_rz = torch.cos(rotation[2]), torch.sin(rotation[2])
+            
+            # 构建旋转矩阵 - 单个3x3矩阵用于整个场景
+            R = torch.zeros((3, 3), device=means.device)
+            R[0, 0] = cos_ry * cos_rz
+            R[0, 1] = -cos_ry * sin_rz
+            R[0, 2] = sin_ry
+            R[1, 0] = cos_rx * sin_rz + sin_rx * sin_ry * cos_rz
+            R[1, 1] = cos_rx * cos_rz - sin_rx * sin_ry * sin_rz
+            R[1, 2] = -sin_rx * cos_ry
+            R[2, 0] = sin_rx * sin_rz - cos_rx * sin_ry * cos_rz
+            R[2, 1] = sin_rx * cos_rz + cos_rx * sin_ry * sin_rz
+            R[2, 2] = cos_rx * cos_ry
+            
+            # 应用旋转变换到位置 - 对整个场景统一变换
+            means = torch.mm(means, R.T)  # [N, 3] @ [3, 3] = [N, 3]
+            
+            # 应用缩放变换到quats和scales
+            scale_factor = self.splats["scale"]  # [N, 1]
+            # 更新quats (这里保持原有的quats，因为旋转已经通过位置变换处理)
+            quats = self.splats["quats"]  # [N, 4]
+            # 更新scales
+            base_scales = torch.exp(self.splats["scales"])  # [N, 1]
+            scales = base_scales * scale_factor  # [N, 1]
+            scales = scales.repeat(1, 3)  # [N, 3]
+        else:
+            # quats = F.normalize(self.splats["quats"], dim=-1)  # [N, 4]
+            # rasterization does normalization internally
+            quats = self.splats["quats"]  # [N, 4]
+            scales = self.splats["scales"]  # [N, 1]
+            scales = torch.exp(scales)  # [N, 1]
+            # truncate the scales to be in the range of [self.cfg.subgaussian_size, self.cfg.init_scale]
+            scales = scales.repeat(1, 3)  # [N, 3]
         opacities = torch.sigmoid(self.splats["opacities"])  # [N,]
 
         image_ids = kwargs.pop("image_ids", None)
@@ -705,30 +761,6 @@ class Runner:
                 bkgd = torch.rand(1, 3, device=device)
                 colors = colors + bkgd * (1.0 - alphas)
 
-            # Apply mask if available
-            # if masks is not None:
-            #     pixels = pixels * masks[..., None]
-            #     colors = colors * masks[..., None]
-
-            # 每100步保存一次图像和打印统计信息
-            # if step % 100 == 0:
-            #     # 打印前景高斯点的统计信息
-            #     N = len(self.splats["anchor_points"])  # 前景点的数量
-            #     fg_opacities = torch.sigmoid(self.splats["opacities"][:N])  # 只取前景点的opacity
-            #     fg_sh0 = self.splats["sh0"][:N]  # 只取前景点的sh0
-                
-            #     # opacity统计
-            #     print(f"\nStep {step} 前景点统计信息:")
-            #     print(f"Opacity - mean: {fg_opacities.mean():.4f}, "
-            #           f"min: {fg_opacities.min():.4f}, "
-            #           f"max: {fg_opacities.max():.4f}")
-                
-            #     # sh0统计
-            #     print(f"SH0 - mean: {fg_sh0.mean():.4f}, "
-            #           f"min: {fg_sh0.min():.4f}, "
-            #           f"max: {fg_sh0.max():.4f}, "
-            #           f"std: {fg_sh0.std():.4f}")
-
             # loss
             l1loss = F.l1_loss(colors, pixels)
             ssimloss = 1.0 - fused_ssim(
@@ -787,11 +819,6 @@ class Runner:
                     + cfg.scale_reg * torch.abs(torch.exp(self.splats["scales"])).mean()
                 )
             
-            # # Add scale minimum penalty - penalize when scale is smaller than subgaussian_size_max
-            # scales = torch.exp(self.splats["scales"])  # [N, 1]
-            # scale_min_penalty = F.relu(cfg.subgaussian_size_max - scales).mean()
-            # loss = loss + scale_min_penalty * 0 # 0.1是权重系数，可以根据需要调整
-
             loss.backward()
 
             desc = f"loss={loss.item():.3f}| " f"sh degree={sh_degree_to_use}| "
@@ -827,6 +854,75 @@ class Runner:
 
             # save checkpoint before updating the model
             if step in [i - 1 for i in cfg.save_steps] or step == max_steps - 1:
+                # 重新计算实际渲染位置，与rasterize_splats保持一致
+                anchor_points = self.splats["anchor_points"]  # [N, 3]
+                offsets = self.splats["means"]  # [N*10, 3] - 这是offsets
+                
+                # 计算实际渲染位置
+                N = len(anchor_points)
+                # 每个offset对应的anchor index
+                anchor_indices = torch.arange(N, device=offsets.device).repeat_interleave(self.cfg.sub_gaussian)
+                # 获取对应的anchor points
+                corresponding_anchors = anchor_points[anchor_indices]  # [N*10, 3]
+                # 计算实际位置: anchor + tanh(offset) * init_scale
+                if self.cfg.sub_gaussian > 0:
+                    means = corresponding_anchors + torch.tanh(offsets) * self.cfg.init_scale
+                else:
+                    means = anchor_points
+                
+                # 应用enable_move变换
+                if self.cfg.enable_move:
+                    # 应用平移变换
+                    translation = self.splats["translation"]  # [3]
+                    means = means + translation
+                    
+                    # 应用旋转变换 - 对整个场景的统一变换
+                    rotation = self.splats["rotation"]  # [3] (欧拉角)
+                    # 将欧拉角转换为旋转矩阵
+                    cos_rx, sin_rx = torch.cos(rotation[0]), torch.sin(rotation[0])
+                    cos_ry, sin_ry = torch.cos(rotation[1]), torch.sin(rotation[1])
+                    cos_rz, sin_rz = torch.cos(rotation[2]), torch.sin(rotation[2])
+                    
+                    # 构建旋转矩阵 - 单个3x3矩阵用于整个场景
+                    R = torch.zeros((3, 3), device=means.device)
+                    R[0, 0] = cos_ry * cos_rz
+                    R[0, 1] = -cos_ry * sin_rz
+                    R[0, 2] = sin_ry
+                    R[1, 0] = cos_rx * sin_rz + sin_rx * sin_ry * cos_rz
+                    R[1, 1] = cos_rx * cos_rz - sin_rx * sin_ry * sin_rz
+                    R[1, 2] = -sin_rx * cos_ry
+                    R[2, 0] = sin_rx * sin_rz - cos_rx * sin_ry * cos_rz
+                    R[2, 1] = sin_rx * cos_rz + cos_rx * sin_ry * sin_rz
+                    R[2, 2] = cos_rx * cos_ry
+                    
+                    # 应用旋转变换到位置 - 对整个场景统一变换
+                    means = torch.mm(means, R.T)  # [N, 3] @ [3, 3] = [N, 3]
+                
+                # 应用缩放变换
+                if self.cfg.enable_move:
+                    scale_factor = self.splats["scale"]  # [1]
+                    base_scales = torch.exp(self.splats["scales"])  # [N, 1]
+                    scales = base_scales * scale_factor  # [N, 1]
+                    scales = torch.log(scales).repeat(1, 3)
+                else:
+                    scales = self.splats["scales"].clone()
+                
+                quats = self.splats["quats"].clone()
+                opacities = self.splats["opacities"].clone()
+                sh0 = self.splats["sh0"]
+                shN = self.splats["shN"]
+                
+                splats_to_save = {
+                    "anchor_points": means,  # 保存变换后的位置作为新的anchor_points
+                    "means": means,  # 保存零偏移
+                    "scales": scales,
+                    "quats": quats,
+                    "opacities": opacities,
+                    "sh0": sh0,
+                    "shN": shN,
+                }
+
+
                 mem = torch.cuda.max_memory_allocated() / 1024**3
                 stats = {
                     "mem": mem,
@@ -839,7 +935,7 @@ class Runner:
                     "w",
                 ) as f:
                     json.dump(stats, f)
-                data = {"step": step, "splats": self.splats.state_dict()}
+                data = {"step": step, "splats": splats_to_save}
                 if cfg.pose_opt:
                     if world_size > 1:
                         data["pose_adjust"] = self.pose_adjust.module.state_dict()
@@ -877,6 +973,7 @@ class Runner:
                 scales = self.splats["scales"]
                 quats = self.splats["quats"]
                 opacities = self.splats["opacities"]
+                
                 export_splats(
                     means=means,
                     scales=scales,
@@ -1268,6 +1365,7 @@ def update_config_from_yaml(cfg: Config, yaml_config: Dict) -> Config:
     cfg.bottom_threshold = yaml_config["simulator_config"]["lift_height"]
     cfg.sub_gaussian = yaml_config["sub-gaussian"]
     cfg.init_scale = yaml_config["simulator_config"]["entities"][0]["particle_size"]
+    cfg.enable_move = yaml_config["enable_move"]
     return cfg
 
 if __name__ == "__main__":

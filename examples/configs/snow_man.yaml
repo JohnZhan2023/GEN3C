@@ -34,6 +34,7 @@ simulator_config:
   dt: 13e-4
   substeps: 5
   grid_density: 32
+  vis_frequency: 8
   T: 392
   camera_list: [83, 159]
   camera_pos: [0.0, -1.5, 0.0]

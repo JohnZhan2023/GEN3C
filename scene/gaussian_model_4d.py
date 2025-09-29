@@ -35,6 +35,8 @@ def load_physical_params(phys_dir: str, frame_id: int) -> torch.Tensor:
     params = np.load(params_path)
     if params.shape[0] == 3:
         params = params[None, ...]
+    elif len(params.shape) == 2:
+        params = params[None, ...]
     return torch.from_numpy(params).float()
 
 def analyze_tensor_stats(name, tensor):
@@ -309,7 +311,9 @@ class GaussianModel:
             genesis_points = load_physical_params(physical_params_dir, frame_id*self.config['simulator_config']['vis_frequency'])[0]
             if not emitter_representation:
                 t_xyz = means + genesis_points.cuda() - physic_initial_points.cuda()
-                anchor_points = genesis_points.clone().detach().cuda()
+
+                anchor_points = t_xyz.clone().detach().cuda()
+                anchor_points.requires_grad_(False)
             else:
                 # 复制每个物理粒子的位置10次
                 t_xyz = genesis_points.cuda().repeat_interleave(gaussians_per_particle, dim=0)
@@ -327,15 +331,15 @@ class GaussianModel:
                 # set the mask to let the extremely large gaussians not be visible
                 mask = anchor_points.norm(dim=-1) < 100
                 setattr(self, f"mask_{frame_id:03d}", mask)
-            setattr(self, f"t_xyz_{frame_id:03d}", t_xyz)
+            setattr(self, f"t_xyz_{frame_id:03d}", nn.Parameter(t_xyz.clone().detach(), requires_grad=True))
             setattr(self, f"anchor_points_{frame_id:03d}", anchor_points)
 
             if frame_id == 0:
-                setattr(self, f"scaling_{frame_id:03d}", first_frame_gs['scales'].cuda())
-                setattr(self, f"sh0_{frame_id:03d}", first_frame_gs['sh0'].cuda())
-                setattr(self, f"t_rotation_{frame_id:03d}", first_frame_gs['quats'].cuda())
+                setattr(self, f"scaling_{frame_id:03d}", nn.Parameter(first_frame_gs['scales'].cuda(), requires_grad=True))
+                setattr(self, f"sh0_{frame_id:03d}", nn.Parameter(first_frame_gs['sh0'].cuda(), requires_grad=True))
+                setattr(self, f"t_rotation_{frame_id:03d}", nn.Parameter(first_frame_gs['quats'].cuda(), requires_grad=True))
                 num_gaussians = first_frame_gs['opacities'].shape[0]
-                setattr(self, f"opacity_{frame_id:03d}", first_frame_gs['opacities'].clone().cuda().unsqueeze(1))
+                setattr(self, f"opacity_{frame_id:03d}", nn.Parameter(first_frame_gs['opacities'].clone().cuda().unsqueeze(1), requires_grad=True))
                 setattr(self, f"t0_{frame_id:03d}", torch.nn.Parameter(torch.ones(num_gaussians, dtype=torch.float32, device="cuda")*24, requires_grad=True))
                 setattr(self, f"duration_{frame_id:03d}", torch.nn.Parameter(torch.full((num_gaussians,), 49.0, dtype=torch.float32, device="cuda"), requires_grad=True))
 
@@ -374,7 +378,7 @@ class GaussianModel:
         for frame_id in range(self.num_frames):
             genesis_points = load_physical_params(physical_params_dir, frame_id*8)[0]
             t_xyz = xyzs + genesis_points.cuda() - physic_initial_points.cuda()
-            setattr(self, f"t_xyz_{frame_id:03d}", t_xyz)
+            setattr(self, f"t_xyz_{frame_id:03d}", nn.Parameter(t_xyz.clone().detach(), requires_grad=True))
             setattr(self, f"anchor_points_{frame_id:03d}", t_xyz.clone().detach())
             if frame_id == 0:
                 num_gaussians = xyzs.shape[0]
@@ -412,15 +416,32 @@ class GaussianModel:
         # 根据physical_bone_mask设置前景高斯点的优化策略
         for t_idx in range(frames_num):
             xyz = getattr(self, f"t_xyz_{t_idx:03d}")
+            
+            # 调试：检查是否为leaf tensor
+            if not xyz.is_leaf:
+                print(f"ERROR: t_xyz_{t_idx:03d} is not a leaf tensor!")
+                print(f"  - is_leaf: {xyz.is_leaf}")
+                print(f"  - requires_grad: {xyz.requires_grad}")
+                print(f"  - grad_fn: {xyz.grad_fn}")
+                raise ValueError(f"t_xyz_{t_idx:03d} is not a leaf tensor")
+            
             optimize_params.append({
                 "params": xyz,
-                "lr": 3e-1,
+                "lr": 3e-5,
                 "name": f"xyz_{t_idx:03d}",
             })
             xyz.requires_grad_(True)
 
             if t_idx == 0:  # 只在第一帧设置其他参数
                 sh0 = getattr(self, f"sh0_{t_idx:03d}")
+                
+                # 调试：检查sh0是否为leaf tensor
+                if not sh0.is_leaf:
+                    print(f"ERROR: sh0_{t_idx:03d} is not a leaf tensor!")
+                    print(f"  - is_leaf: {sh0.is_leaf}")
+                    print(f"  - requires_grad: {sh0.requires_grad}")
+                    print(f"  - grad_fn: {sh0.grad_fn}")
+                    raise ValueError(f"sh0_{t_idx:03d} is not a leaf tensor")
                 
                 # 球谐系数参数 - 所有点都可以优化
                 optimize_params.append({
@@ -434,6 +455,22 @@ class GaussianModel:
                 t0 = getattr(self, f"t0_{t_idx:03d}")
                 duration = getattr(self, f"duration_{t_idx:03d}")
                 scaling = getattr(self, f"scaling_{t_idx:03d}")
+                
+                # 调试：检查所有参数是否为leaf tensor
+                params_to_check = [
+                    (opacity, f"opacity_{t_idx:03d}"),
+                    (t0, f"t0_{t_idx:03d}"),
+                    (duration, f"duration_{t_idx:03d}"),
+                    (scaling, f"scaling_{t_idx:03d}")
+                ]
+                
+                for param, name in params_to_check:
+                    if not param.is_leaf:
+                        print(f"ERROR: {name} is not a leaf tensor!")
+                        print(f"  - is_leaf: {param.is_leaf}")
+                        print(f"  - requires_grad: {param.requires_grad}")
+                        print(f"  - grad_fn: {param.grad_fn}")
+                        raise ValueError(f"{name} is not a leaf tensor")
                 
                 optimize_params.extend([
                     {
@@ -453,7 +490,7 @@ class GaussianModel:
                     },
                     {
                         "params": scaling,
-                        "lr": 1e-2,
+                        "lr": 0,
                         "name": f"scaling_{t_idx:03d}",
                     }
                 ])

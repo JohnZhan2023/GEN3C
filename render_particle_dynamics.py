@@ -108,7 +108,7 @@ def run(args):
 
     else:
         print("=========== initial gs ==========")
-        gaussians.load_normal_background(work_dir)
+        gaussians.load_normal_background(work_dir, add_foreground=True)
         gaussians.load_from_work_dir(work_dir)
     # 设置输出目录
     output_dir = args.work_dir

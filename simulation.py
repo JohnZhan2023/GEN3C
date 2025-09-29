@@ -75,12 +75,19 @@ def main(config_path, round_num):
             if cloth_1_particles[i, 2] < z_threshold:
                 cloth.solver.fix_particle(i+cloth.particle_start)
         # cloth.fix_particle(cloth.find_closest_particle((1, 0, -1.0)))
-        cloth_1_particles_x = cloth_1_particles[:, 0]
-        cloth_1_particles_y = cloth_1_particles[:, 1]
-        max_x_index = cloth_1_particles_x.argmax()
-        max_y_index = cloth_1_particles_y.argmax()
-        cloth.fix_particle(max_x_index+cloth.particle_start)
-        cloth.fix_particle(max_y_index+cloth.particle_start)
+        # 固定x最大的0.05比例的粒子
+        # cloth_1_particles_x = cloth_1_particles[:, 0]
+        # x_sorted_indices = cloth_1_particles_x.argsort()[::-1]  # 从大到小排序
+        # num_x_fix = int(len(cloth_1_particles_x) * 0.05)  # 取0.05比例
+        # for i in range(num_x_fix):
+        #     cloth.fix_particle(x_sorted_indices[i] + cloth.particle_start)
+        
+        # # 固定y最大的0.05比例的粒子
+        # cloth_1_particles_y = cloth_1_particles[:, 1]
+        # y_sorted_indices = cloth_1_particles_y.argsort()[::-1]  # 从大到小排序
+        # num_y_fix = int(len(cloth_1_particles_y) * 0.05)  # 取0.05比例
+        # for i in range(num_y_fix):
+        #     cloth.fix_particle(y_sorted_indices[i] + cloth.particle_start)
 
     simulation_entity_id = config['simulator_config']['simulation_entity_id']
     entities = [entities[i] for i in simulation_entity_id]

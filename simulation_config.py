@@ -373,61 +373,23 @@ def config_scene_3d(config, scene_3d):
             ),
         )
         
-        # --- 1. 从Blender获取的原始值 ---
-        blender_loc = (1.3548, 0.86266, 0.031777)
-        blender_rot_deg = (90.0, 180.22, -39.926) # 角度
-        blender_scale = (0.428, 0.428, 0.428)
-        # Blender的旋转顺序是 'XYZ'
-
-        # --- 2. 单位和坐标系转换 ---
-
-        # 将角度转换为弧度
-        blender_rot_rad = (
-            blender_rot_deg[0],
-            blender_rot_deg[1],
-            blender_rot_deg[2]
-        )
-
-        # 假设Genesis是Y-Up坐标系，进行轴向转换
-        # Blender (x, y, z) -> Genesis (x, z, -y)
-        genesis_pos = (
-            blender_loc[0],       # X -> X
-            blender_loc[2],       # Z -> Y
-            -blender_loc[1]       # Y -> -Z
-        )
-
-        # 旋转也要做同样的轴向转换
-        # Blender (rx, ry, rz) -> Genesis (rx, rz, -ry)
-        # 请确保Genesis的欧拉旋转顺序也是 'XYZ'
-        genesis_euler = (
-            blender_rot_rad[0],   # rX -> rX
-            blender_rot_rad[2],   # rZ -> rY
-            -blender_rot_rad[1]   # rY -> -rZ
-        )
-
-        # 缩放同理
-        genesis_scale = (
-            blender_scale[0],     # sX -> sX
-            blender_scale[2],     # sZ -> sY
-            blender_scale[1]      # sY -> sZ  (通常缩放的Z轴不需要取反)
-        )
         # 添加布料实体
         cloth = scene.add_entity(
             material = gs.materials.PBD.Cloth(
                     rho = 5,                           # 极限密度，使布料非常重和硬
                     bending_compliance=1e-5,           # 极限弯曲柔顺性，几乎不允许弯曲变形
+
             ),
             morph = gs.morphs.Mesh(
                 # file = scene_3d.mesh_path,
                 file = "3d_result/cloth/mesh.obj",
-                pos = genesis_pos,
-                euler = genesis_euler,
-                scale = genesis_scale,
-
+                scale = (0.428, 0.428, 0.428),
+                euler = (-90, 0, -30),
+                pos = (0.4, 0.4, 0),
             )
         )     
 
-        # 添加风力场到场景
+        # # 添加风力场到场景
         force_field_vortex = gs.force_fields.Custom(force_func_clothes_two)
         force_field_vortex.activate()
         scene.add_force_field(force_field = force_field_vortex)

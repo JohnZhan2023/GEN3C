@@ -6,6 +6,12 @@ seed: 23
 sub-gaussian: 0
 
 
+optimize_bg_dynamics: False
+enable_move: False
+
+rate: -0.95
+
+
 
 gen3c_config:
   center_depth: 1.0
@@ -25,11 +31,18 @@ segment_config:
 
 simulator_config:
   # 全局场景配置
-  dt: 6e-4
+
+  mesh_config:
+    voxel_length: 0.01
+    sdf_trunc_factor: 2.0
+    depth_trunc: 20.0
+    fill_holes: True
+  vis_frequency: 8
+  dt: 8e-4
   substeps: 10
   grid_density: 32
   T: 392
-  camera_list: [83, 106, 121, 135, 159]
+  camera_list: [121]
   camera_pos: [-2.0, 0.0, 1.0]
 
   simulation_entity_id: [0]
@@ -69,19 +82,26 @@ simulator_config:
         - [ 0.0000e+00,  0.0000e+00,  0.0000e+00,  1.0000e+00]
 
 video_config:
-  sdedit_strengths: [0.35, 0.45, 0.55, 0.65]
+  sdedit_strengths: [0.65, 0.75, 0.85]
   output_folder: "3d_result/jam_2/go_with_flow"
 
 
 
 optimization_config:
   num_inference_steps: 1001
-  sdedit_strength: [0.75, 0.75, 0.75, 0.75, 0.75]
-  num_inference_steps_bg: [0.75, 0.75, 0.75, 0.75, 0.75]
-  camera_list: [83, 106, 121, 135, 159]
+  num_inference_steps_bg: 201
+  num_inference_steps_semi_round: 201
+  sdedit_strength: [0.75, 0.75, 0.75]
+  num_inference_steps_bg: [0.75,  0.75,  0.75]
+  camera_list: [83, 121, 159]
   video_with_flow: 3d_result/jam_2/go_with_flow
-  sam_prompt: [[[426, 352]], [[526, 352]],[[640, 352]], [[676, 352]], [[854, 352]]]
+  sam_prompt: [[[426, 352]], [[640, 352]], [[854, 352]]]
 
+  front_l1_loss_weight: 2
+  front_ssim_loss_weight: 2
+  other_l1_loss_weight: 0.5
+  other_ssim_loss_weight: 0.5
+  sim_loss_weight: 1000
 
 
 

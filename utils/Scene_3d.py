@@ -236,7 +236,9 @@ class Scene_3d:
         if isinstance(jam.material, gs.materials.Rigid):
             current_mesh_pos = jam.get_pos().cpu().numpy()
             np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), current_mesh_pos)
-
+        elif isinstance(jam.material, gs.materials.PBD.Cloth):
+            current_mesh_pos = jam.solver.particles.pos.to_numpy()
+            np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), current_mesh_pos)
         else:
             particles_xyzs = jam.solver.particles.pos.to_numpy()
             particles_vels = jam.solver.particles.vel.to_numpy()
@@ -249,21 +251,7 @@ class Scene_3d:
             np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), particles)
 
     def update(self, sid, jam):
-        # import ipdb; ipdb.set_trace()
-        # if isinstance(jam.material, gs.materials.Rigid):
-        #     # 对于刚体，尝试从vgeoms获取顶点位置
-        #     current_mesh_pos = jam.vgeoms[0].vmesh.verts.to_numpy()  # 获取第一个可视化几何体的顶点位置
-        #     current_mesh_pos = torch.from_numpy(current_mesh_pos).to(self.device)
-        #     current_mesh_normals = jam.vgeoms[0].vmesh.vertex_normals.to_numpy()
-        #     current_mesh_normals = torch.from_numpy(current_mesh_normals).to(self.device)
-        # else:
-        #     # 对于其他类型（如MPM），使用原来的方式
-        #     current_mesh_pos = jam.solver.vverts_render.pos.to_numpy()
-        #     current_mesh_pos = torch.from_numpy(current_mesh_pos).to(self.device)
-        #     current_mesh_normals = None
-        
         self.save_physical_params(sid, jam)
-        # self.update_gs_pos
 
     def interpolate_camera_params(self, inter_num=9):
         """插值相机参数"""

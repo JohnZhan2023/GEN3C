@@ -6,6 +6,7 @@ seed: 23
 sub-gaussian: 0
 
 optimize_bg_dynamics: False
+enable_move: True
 
 rate: -0.9
 
@@ -30,7 +31,7 @@ segment_config:
 simulator_config:
   vis_frequency: 8
   mesh_config:
-    voxel_length: 0.01
+    voxel_length: 0.005
     sdf_trunc_factor: 2.0
     depth_trunc: 20.0
     fill_holes: True
@@ -38,14 +39,14 @@ simulator_config:
   dt: 0.1
   substeps: 10
   T: 392
-  camera_list: [83, 121, 159]
-  camera_pos: [4.0, 2, 0.1]
+  camera_list: [159]
+  camera_pos: [2.0, 0, 0.0]
 
   simulation_entity_id: [0]
   
   # 场景配置
   min_bound: [0.000, -3.0, -1.2]
-  max_bound: [4.0, 8.0, 8.0]
+  max_bound: [3.0, 2.0, 2.0]
   bottom_threshold: -100.0
   lift_height: 0.0
   
@@ -66,7 +67,7 @@ simulator_config:
   # 实体配置列表
   entities:
     - type: "cloth"
-      particle_size: 0.001
+      particle_size: 0.005
       material:
         type: "PBD"
         stretch_stiffness: 0.8    # 拉伸刚度
@@ -82,7 +83,7 @@ simulator_config:
         vis_mode: "visual"
 
 video_config:
-  sdedit_strengths: [0.45, 0.55, 0.65]
+  sdedit_strengths: [0.45]
   output_folder: "3d_result/cloth/go_with_flow"
 
 
@@ -96,9 +97,9 @@ optimization_config:
   video_with_flow: 3d_result/cloth/go_with_flow
 
 
-  sdedit_strength: [0.55, 0.71, 0.65]  # 添加一个值使长度匹配
+  sdedit_strength: [0.65, 0.75, 0.65]  # 添加一个值使长度匹配
   # sdedit_strength: [0.70, 0.55, 0.75, 0.65, 0.65]  # 添加一个值使长度匹配
-  bg_sdedit_strength: [0.55, 0.71, 0.65]  # 添加一个值使长度匹配
+  bg_sdedit_strength: [0.65, 0.75, 0.65]  # 添加一个值使长度匹配
   # camera_list: [83, 99, 113, 121, 129, 145, 159]
   sam_prompt: [[[426, 352]], [[640, 352]], [[854, 352]]]
 
@@ -107,7 +108,7 @@ optimization_config:
   front_ssim_loss_weight: 2
   other_l1_loss_weight: 0.5
   other_ssim_loss_weight: 0.5
-  sim_loss_weight: 10000
+  sim_loss_weight: 1000
 
 
 
