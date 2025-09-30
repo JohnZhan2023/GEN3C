@@ -257,7 +257,7 @@ def run(args):
     scene_3d = Scene_3d(work_dir, config=args.config)
 
     scene_3d.load_camera_params(args.camera_list)
-    if args.config["scene_name"] in ["None", "venice", "snow_man", "cloth"]:
+    if args.config["scene_name"] in ["None", "venice", "snow_man", "cloth", "jam_2"]:
         gaussians.load_normal_background(work_dir, T, add_foreground=True)
     else:
         gaussians.load_normal_background(work_dir, T)
@@ -493,8 +493,8 @@ def run(args):
                 'Sim': f'{avg_sim_loss:.4f}',
                 'Total': f'{avg_total_loss:.4f}'
             })
-    # if not args.round_num > 1:
-    #     gaussians.save_generative_simulation(args.round_num)
+
+    gaussians.save_generative_simulation(args.round_num)
 
 def render_bg_dynamics(scene_3d, gaussians, output_dir, iter_idx, fix_camera=1):
     T = 49
@@ -702,9 +702,9 @@ if __name__ == "__main__":
             args.optimize_iterations = config["optimization_config"]["num_inference_steps_semi_round"]
         args.camera_list = config["optimization_config"]["camera_list"]
         if OPTIMIZE_BG_DYNAMICS:
-            args.sdedit_strength = config["optimization_config"]["bg_sdedit_strength"]
+            args.sdedit_strength = config["optimization_config"]["round_config"][args.round_num]["bg_sdedit_strength"]
         else:
-            args.sdedit_strength = config["optimization_config"]["sdedit_strength"]
+            args.sdedit_strength = config["optimization_config"]["round_config"][args.round_num]["sdedit_strength"]
         args.sub_gaussian = config["sub-gaussian"]
         args.init_scale = config["simulator_config"]["entities"][0]["particle_size"]
         args.sam_prompt = config["optimization_config"]["sam_prompt"]

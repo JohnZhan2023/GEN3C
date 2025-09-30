@@ -21,13 +21,13 @@ def load_physical_params(phys_dir: str, frame_id: int) -> torch.Tensor:
     params = np.load(params_path)
     return torch.from_numpy(params).float()
 
-def load_custom_particles(config):
+def load_custom_particles(config, round_num):
     f"""
     Load custom particles from a pt file
     find the pt file starting with generative_simulation and sort
     return a list [dict,dict,dict,...]
     """
-    pt_files = glob.glob(os.path.join(config['work_dir'], 'generative_simulation*.pt'))
+    pt_files = glob.glob(os.path.join(config['work_dir'], "generative_simulation", f'round_{round_num-1}.pt'))
     if len(pt_files) == 0:
         return None
     pt_files.sort()
@@ -37,7 +37,7 @@ def load_custom_particles(config):
 def main(config_path, round_num):
     config = load_config(config_path)
     gs.init(backend=gs.cuda)
-    generative_simulation = load_custom_particles(config)
+    generative_simulation = load_custom_particles(config, round_num)
     if round_num > 1:
         phys_dir = os.path.join(config['work_dir'], 'physical_params', f"round_{round_num-1}")
         particles_vel = load_physical_params(phys_dir, 384)[1]
@@ -74,21 +74,6 @@ def main(config_path, round_num):
         for i in range(cloth_1_particles.shape[0]):
             if cloth_1_particles[i, 2] < z_threshold:
                 cloth.solver.fix_particle(i+cloth.particle_start)
-        # cloth.fix_particle(cloth.find_closest_particle((1, 0, -1.0)))
-        # 固定x最大的0.05比例的粒子
-        # cloth_1_particles_x = cloth_1_particles[:, 0]
-        # x_sorted_indices = cloth_1_particles_x.argsort()[::-1]  # 从大到小排序
-        # num_x_fix = int(len(cloth_1_particles_x) * 0.05)  # 取0.05比例
-        # for i in range(num_x_fix):
-        #     cloth.fix_particle(x_sorted_indices[i] + cloth.particle_start)
-        
-        # # 固定y最大的0.05比例的粒子
-        # cloth_1_particles_y = cloth_1_particles[:, 1]
-        # y_sorted_indices = cloth_1_particles_y.argsort()[::-1]  # 从大到小排序
-        # num_y_fix = int(len(cloth_1_particles_y) * 0.05)  # 取0.05比例
-        # for i in range(num_y_fix):
-        #     cloth.fix_particle(y_sorted_indices[i] + cloth.particle_start)
-
     simulation_entity_id = config['simulator_config']['simulation_entity_id']
     entities = [entities[i] for i in simulation_entity_id]
 
@@ -98,9 +83,10 @@ def main(config_path, round_num):
         for i, generative_simulation_i in enumerate(generative_simulation):
             entities[i].activate()  # 激活实体
             # 设置位置和速度
-            entities[i].set_position(generative_simulation_i['xyz'])
+            entities[i].set_position(generative_simulation_i['xyz'] + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
             # entities[i].set_velocity(generative_simulation_i['velocity'])
-            entities[i].set_velocity(particles_vel)
+            # entities[i].set_velocity(particles_vel)
+        scene.step()
  
     cam.start_recording()
     camera_list = config['simulator_config']['camera_list']

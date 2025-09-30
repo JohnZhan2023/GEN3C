@@ -104,6 +104,7 @@ def run(args):
     gaussians = GaussianModel(sh_degree=0, init_scale=args.init_scale, sub_gaussian=args.sub_gaussian, simulation_id=args.simulation_id, config=args.config)
     if args.round_num > 1:
         print(f"=========== load gs from {args.round_num - 1} rount ==========")
+        gaussians.load_normal_background(work_dir, add_foreground=True)
         gaussians.load_from_work_dir_further(work_dir, args.round_num)
 
     else:

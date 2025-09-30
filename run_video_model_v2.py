@@ -163,8 +163,8 @@ def main_cut_and_drag(args):
         else:
             image = os.path.join(args.input_folder, f"3d/images/{camera_id:06d}.jpg")
         if args.round_num > 1:
-            id = args.camera_list.index(camera_id)
-            image = os.path.join(args.input_folder, f"go_with_flow/round_{args.round_num}/render_video_{camera_id}_flow/sdedit_{args.pre_sdedit_strengths[id]:.3f}/without_mask/output/0048.png")
+            id = args.whole_camera_list.index(camera_id)
+            image = os.path.join(args.input_folder, f"go_with_flow/round_{args.round_num-1}/render_video_{camera_id}_flow/sdedit_{args.pre_sdedit_strengths[id]:.3f}/without_mask/output/0048.png")
         print("load image from: ",image)
 
         guidance_scale = 6
@@ -223,10 +223,14 @@ def main():
         args.input_folder = config["work_dir"]
         output_folder = config["video_config"]["output_folder"]
         args.sdedit_strengths = config["video_config"]["sdedit_strengths"]
-        args.pre_sdedit_strengths = config["optimization_config"]["sdedit_strength"]
+        if args.round_num > 1:
+            args.pre_sdedit_strengths = config["optimization_config"]["round_config"][args.round_num-2]["sdedit_strength"]
+        else:
+            args.pre_sdedit_strengths = args.sdedit_strengths
         camera_list = config["simulator_config"]["camera_list"]
         args.camera_list = camera_list
-        args.prompt = config["prompt"]
+        args.whole_camera_list = config["optimization_config"]["camera_list"]
+        args.prompt = config["optimization_config"]["round_config"][args.round_num]["prompt"]
         args.scene_name = config["scene_name"]
         for camera_id in camera_list:
             input_flow_list.append(os.path.join(args.input_folder, 'render_output', f'round_{args.round_num}', f'render_video_{camera_id}_flow'))

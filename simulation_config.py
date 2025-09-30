@@ -37,6 +37,24 @@ def force_func_clothes_two(pos, vel, t, i):
     
     return acceleration
 
+@ti.func
+def anti_gravity(pos, vel, t, i):
+
+    # 创建风力加速度
+    acceleration = ti.Vector.zero(gs.ti_float, 3)
+    
+        
+    # 1. 主要水平风力 - 每200个时间单位切换方向
+    wind_x_strength = 9.8  # 恒定风力强度
+
+    wind_x = ti.Vector([0.0, 0.0, 1.0], dt=gs.ti_float)
+    force_x = wind_x  * wind_x_strength * t / 0.21
+
+    # 组合所有风力
+    acceleration = force_x 
+    
+    return acceleration
+
 def config_scene_3d(config, scene_3d):
     if config["scene_name"] == "jam_2":
         sim_config = config['simulator_config']
@@ -56,31 +74,69 @@ def config_scene_3d(config, scene_3d):
         # 从YAML加载边界并转换为元组
         min_bound = tuple(float(x) for x in sim_config['min_bound'])
         max_bound = tuple(float(x) for x in sim_config['max_bound'])
-
-        scene = gs.Scene(
-            show_viewer = False,
-            sim_options=gs.options.SimOptions(
-                dt = float(sim_config['dt']),
-                substeps = int(sim_config['substeps']),
-            ),
-            vis_options = gs.options.VisOptions(
-                show_world_frame = True,
-                world_frame_size = 1.0,
-                show_link_frame  = False,
-                show_cameras     = False,
-                plane_reflection = True,
-                ambient_light    = (0.1, 0.1, 0.1),
-                visualize_mpm_boundary = True,
-            ),
-            renderer=gs.renderers.Rasterizer(),
-            mpm_options = gs.options.MPMOptions(
-                lower_bound = min_bound,
-                upper_bound = max_bound,
-                grid_density = int(sim_config['grid_density']),
-                particle_size = float(entity_config['particle_size']),
-                gravity = (0, 0, -4.8),
+        if scene_3d.round_num == 1:
+            scene = gs.Scene(
+                show_viewer = False,
+                sim_options=gs.options.SimOptions(
+                    dt = float(sim_config['dt']),
+                    substeps = int(sim_config['substeps']),
+                ),
+                vis_options = gs.options.VisOptions(
+                    show_world_frame = True,
+                    world_frame_size = 1.0,
+                    show_link_frame  = False,
+                    show_cameras     = False,
+                    plane_reflection = True,
+                    ambient_light    = (0.1, 0.1, 0.1),
+                    visualize_mpm_boundary = True,
+                ),
+                renderer=gs.renderers.Rasterizer(),
+                mpm_options = gs.options.MPMOptions(
+                    lower_bound = min_bound,
+                    upper_bound = max_bound,
+                    grid_density = int(sim_config['grid_density']),
+                    particle_size = float(entity_config['particle_size']),
+                    gravity = (0, 0, -9.8),
+                )
             )
-        )
+            force_field = gs.force_fields.Custom(anti_gravity)
+            force_field.activate()
+            scene.add_force_field(force_field = force_field)
+        elif scene_3d.round_num == 2:
+            scene = gs.Scene(
+                show_viewer = False,
+                sim_options=gs.options.SimOptions(
+                    dt = float(sim_config['dt']),
+                    substeps = int(sim_config['substeps']),
+                ),
+                vis_options = gs.options.VisOptions(
+                    show_world_frame = True,
+                    world_frame_size = 1.0,
+                    show_link_frame  = False,
+                    show_cameras     = False,
+                    plane_reflection = True,
+                    ambient_light    = (0.1, 0.1, 0.1),
+                    visualize_mpm_boundary = True,
+                ),
+                renderer=gs.renderers.Rasterizer(),
+                mpm_options = gs.options.MPMOptions(
+                    lower_bound = min_bound,
+                    upper_bound = max_bound,
+                    grid_density = int(sim_config['grid_density']),
+                    particle_size = float(entity_config['particle_size']),
+                    gravity = (0, 0, 0),
+                )
+            )
+        
+            force_field = gs.force_fields.Wind(
+                direction = (0, 1, 0),
+                strength = 3.0,
+                radius = 0.8,
+                center = (0, 0, 1),
+            )
+            force_field.activate()
+            scene.add_force_field(force_field = force_field)
+
         jam = scene.add_entity(
             material = gs.materials.MPM.Liquid(
                 E = E,

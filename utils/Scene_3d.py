@@ -51,10 +51,11 @@ class Scene_3d:
         self.scene_info_path = os.path.join(work_dir, "scene_info.json")  # 添加场景信息路径
         self.mesh_path = os.path.join(self.mesh_dir, "mesh_postprocessed.obj")
         self.config = config
+        self.round_num = round_num
         if round_num == 1:
             self.physical_params_dir = os.path.join(work_dir, "physical_params", "round_1")
         else:
-            self.physical_params_dir = os.path.join(work_dir, "physical_params", f"round_{round_num-1}")
+            self.physical_params_dir = os.path.join(work_dir, "physical_params", f"round_{round_num}")
         self.bottom_threshold = bottom_threshold
         # ensure the directory exists
         os.makedirs(self.mesh_dir, exist_ok=True)

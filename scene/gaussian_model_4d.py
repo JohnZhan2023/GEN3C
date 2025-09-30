@@ -347,9 +347,6 @@ class GaussianModel:
 
     def load_from_work_dir_further(self, work_dir, round_num = 1):
         self.work_dir = work_dir
-        # 加载优化后的背景高斯
-        self.load_optimized_background(work_dir)
-
         # set the foreground gs using the first frame
         print("load generative simulation from ", os.path.join(work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
         first_frame_gs = torch.load(os.path.join(work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
@@ -367,7 +364,7 @@ class GaussianModel:
         offset_t0 = t0 - 49
     
         # 加载所有帧的physical params作为anchor points
-        physical_params_dir = os.path.join(work_dir, "physical_params", f"round_{round_num-1}")
+        physical_params_dir = os.path.join(work_dir, "physical_params", f"round_{round_num}")
         physical_params_files = [f for f in os.listdir(physical_params_dir) if f.endswith('.npy')]
         physical_params_files.sort()
         self.num_frames = len(physical_params_files)
@@ -682,7 +679,8 @@ class GaussianModel:
         save the xyz and calculate the velocity
         """
         T = self.num_frames
-        xyz = getattr(self, f"t_xyz_{T-1:03d}").clone().detach()
+        # xyz = getattr(self, f"t_xyz_{T-1:03d}").clone().detach()
+        xyz = self.get_xyz(T-1)
         anchor_points = getattr(self, f"anchor_points_{T-1:03d}").clone().detach()
         velocity = self.get_velocity()
         # 获取原始的opacity参数（未经过sigmoid激活）
@@ -705,8 +703,8 @@ class GaussianModel:
                     'duration': duration,
                     'combined_opacity': combined_opacity,
                     },
-                    os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}{'_semi' if semi_round else ''}.pt"))
-        print("save generative simulation to ", os.path.join(self.work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
+                    os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
+        print("save generative simulation to ", os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
 
     def get_velocity(self):
         """
