@@ -2,7 +2,7 @@ scene_name: jam_2
 work_dir: "3d_result/jam_2"
 data_path: "examples/imgs/jam_2"
 # prompt: "Jam spreading on the table"
-prompt: "jam is pushed to the left on the table"
+prompt: "redjam is pushed to the left on the table"
 seed: 23
 sub-gaussian: 0
 
@@ -43,7 +43,7 @@ simulator_config:
   substeps: 10
   grid_density: 32
   T: 392
-  camera_list: [121]
+  camera_list: [83]
   camera_pos: [-2.0, 0.0, 1.0]
 
   simulation_entity_id: [0]
@@ -83,7 +83,7 @@ simulator_config:
         - [ 0.0000e+00,  0.0000e+00,  0.0000e+00,  1.0000e+00]
 
 video_config:
-  sdedit_strengths: [0.71, 0.72, 0.73, 0.78]
+  sdedit_strengths: [0.65]
   output_folder: "3d_result/jam_2/go_with_flow"
 
 
@@ -108,13 +108,14 @@ optimization_config:
       num_inference_steps_bg: [0.55,  0.75,  0.55]
       prompt: "Jam spreading on the table"
     - round: 2
-      sdedit_strength: [0.65, 0.70, 0.55]
-      num_inference_steps_bg: [0.55,  0.70,  0.55]
+      sdedit_strength: [0.65, 0.75, 0.55]
+      num_inference_steps_bg: [0.55,  0.75,  0.55]
       prompt: "jam is pushed to the left on the table"
 
     - round: 3
-      sdedit_strength: [0.55, 0.75, 0.55]
-      num_inference_steps_bg: [0.55,  0.75,  0.55]
+      sdedit_strength: [0.65, 0.65, 0.55]
+      num_inference_steps_bg: [0.65,  0.65,  0.55]
+      prompt: "red jam is pushed to the right on the table. less reflected light"
 
 
 

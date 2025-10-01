@@ -702,9 +702,9 @@ if __name__ == "__main__":
             args.optimize_iterations = config["optimization_config"]["num_inference_steps_semi_round"]
         args.camera_list = config["optimization_config"]["camera_list"]
         if OPTIMIZE_BG_DYNAMICS:
-            args.sdedit_strength = config["optimization_config"]["round_config"][args.round_num]["bg_sdedit_strength"]
+            args.sdedit_strength = config["optimization_config"]["round_config"][args.round_num-1]["bg_sdedit_strength"]
         else:
-            args.sdedit_strength = config["optimization_config"]["round_config"][args.round_num]["sdedit_strength"]
+            args.sdedit_strength = config["optimization_config"]["round_config"][args.round_num-1]["sdedit_strength"]
         args.sub_gaussian = config["sub-gaussian"]
         args.init_scale = config["simulator_config"]["entities"][0]["particle_size"]
         args.sam_prompt = config["optimization_config"]["sam_prompt"]

@@ -230,7 +230,8 @@ def main():
         camera_list = config["simulator_config"]["camera_list"]
         args.camera_list = camera_list
         args.whole_camera_list = config["optimization_config"]["camera_list"]
-        args.prompt = config["optimization_config"]["round_config"][args.round_num]["prompt"]
+        args.prompt = config["optimization_config"]["round_config"][args.round_num-1]["prompt"]
+        print("prompt: ", args.prompt)
         args.scene_name = config["scene_name"]
         for camera_id in camera_list:
             input_flow_list.append(os.path.join(args.input_folder, 'render_output', f'round_{args.round_num}', f'render_video_{camera_id}_flow'))

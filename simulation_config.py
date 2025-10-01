@@ -136,6 +136,40 @@ def config_scene_3d(config, scene_3d):
             )
             force_field.activate()
             scene.add_force_field(force_field = force_field)
+        elif scene_3d.round_num == 3:
+            scene = gs.Scene(
+                show_viewer = False,
+                sim_options=gs.options.SimOptions(
+                    dt = float(sim_config['dt']),
+                    substeps = int(sim_config['substeps']),
+                ),
+                vis_options = gs.options.VisOptions(
+                    show_world_frame = True,
+                    world_frame_size = 1.0,
+                    show_link_frame  = False,
+                    show_cameras     = False,
+                    plane_reflection = True,
+                    ambient_light    = (0.1, 0.1, 0.1),
+                    visualize_mpm_boundary = True,
+                ),
+                renderer=gs.renderers.Rasterizer(),
+                mpm_options = gs.options.MPMOptions(
+                    lower_bound = min_bound,
+                    upper_bound = max_bound,
+                    grid_density = int(sim_config['grid_density']),
+                    particle_size = float(entity_config['particle_size']),
+                    gravity = (0, 0, 0),
+                )
+            )
+        
+            force_field = gs.force_fields.Wind(
+                direction = (0, -1, 0),
+                strength = 7.0,
+                radius = 0.9,
+                center = (0, 0, 1),
+            )
+            force_field.activate()
+            scene.add_force_field(force_field = force_field)
 
         jam = scene.add_entity(
             material = gs.materials.MPM.Liquid(
