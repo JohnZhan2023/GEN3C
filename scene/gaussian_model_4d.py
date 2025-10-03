@@ -108,8 +108,11 @@ class GaussianModel:
         z_quarter = sorted_z[idx].item()
         if rate>0:
             mask = z_values <= z_quarter
+        elif rate == 0:
+            mask = z_values >= 10000.0
         else:
             mask = z_values >= z_quarter
+
         fg_xyz = fg_xyz[mask]
 
         combined_xyz = torch.cat([bg_xyz, fg_xyz], dim=0)
@@ -179,15 +182,16 @@ class GaussianModel:
             print(f"Background gaussians: {background_gs['means'].shape[0]}")
         self.bg_gs_num = bg_xyz.shape[0]
 
-    def load_optimized_background(self, work_dir, T=49):
+    def load_optimized_background(self, work_dir, T=49, round_num = 1):
         """加载优化后的背景高斯
         
         Args:
             work_dir: 工作目录
             T: 帧数
+            round_num: 轮数
         """
         self.num_frames = T
-        background_gs_dir = os.path.join(work_dir, "optimized_background/background.pt")
+        background_gs_dir = os.path.join(work_dir, "optimized_background", f"round_{round_num}", "background.pt")
             
         background_gs = torch.load(background_gs_dir)['splats']
         
@@ -306,6 +310,19 @@ class GaussianModel:
             means = first_frame_gs['anchor_points'].cuda().clone()
         else:
             means = first_frame_gs['means'].cuda().clone()
+        # 初始化刚体变换参数（如果场景是刚体）
+        self.is_rigid_body = self.config['scene_name'] in ["apple"]
+        if self.is_rigid_body:
+            # 初始化旋转参数（四元数形式）
+            for frame_id in range(self.num_frames):
+                setattr(self, f"rigid_rotation_{frame_id:03d}", nn.Parameter(
+                    torch.tensor([1.0, 0.0, 0.0, 0.0], device="cuda"), requires_grad=True
+                ))
+                # 初始化平移参数
+                setattr(self, f"rigid_translation_{frame_id:03d}", nn.Parameter(
+                    torch.zeros(3, device="cuda"), requires_grad=True
+                ))
+
         for frame_id in range(self.num_frames):
 
             genesis_points = load_physical_params(physical_params_dir, frame_id*self.config['simulator_config']['vis_frequency'])[0]
@@ -367,9 +384,22 @@ class GaussianModel:
         physical_params_dir = os.path.join(work_dir, "physical_params", f"round_{round_num}")
         physical_params_files = [f for f in os.listdir(physical_params_dir) if f.endswith('.npy')]
         physical_params_files.sort()
-        self.num_frames = len(physical_params_files)
+        self.num_frames = 49
 
         physic_initial_points = load_physical_params(physical_params_dir, 0)[0]
+
+        # 初始化刚体变换参数（如果场景是刚体）
+        self.is_rigid_body = self.config['scene_name'] in ["apple"]
+        if self.is_rigid_body:
+            # 初始化旋转参数（四元数形式）
+            for frame_id in range(self.num_frames):
+                setattr(self, f"rigid_rotation_{frame_id:03d}", nn.Parameter(
+                    torch.tensor([1.0, 0.0, 0.0, 0.0], device="cuda"), requires_grad=True
+                ))
+                # 初始化平移参数
+                setattr(self, f"rigid_translation_{frame_id:03d}", nn.Parameter(
+                    torch.zeros(3, device="cuda"), requires_grad=True
+                ))
 
         # 对每一帧设置anchor points和means
         for frame_id in range(self.num_frames):
@@ -414,20 +444,36 @@ class GaussianModel:
         for t_idx in range(frames_num):
             xyz = getattr(self, f"t_xyz_{t_idx:03d}")
             
-            # 调试：检查是否为leaf tensor
-            if not xyz.is_leaf:
-                print(f"ERROR: t_xyz_{t_idx:03d} is not a leaf tensor!")
-                print(f"  - is_leaf: {xyz.is_leaf}")
-                print(f"  - requires_grad: {xyz.requires_grad}")
-                print(f"  - grad_fn: {xyz.grad_fn}")
-                raise ValueError(f"t_xyz_{t_idx:03d} is not a leaf tensor")
-            
-            optimize_params.append({
-                "params": xyz,
-                "lr": 3e-5,
-                "name": f"xyz_{t_idx:03d}",
-            })
-            xyz.requires_grad_(True)
+            # 如果是刚体场景，不优化xyz坐标
+            if hasattr(self, 'is_rigid_body') and self.is_rigid_body:
+                xyz.requires_grad_(False)
+                
+                # 添加刚体变换参数的优化
+                rigid_rotation = getattr(self, f"rigid_rotation_{t_idx:03d}")
+                rigid_translation = getattr(self, f"rigid_translation_{t_idx:03d}")
+                
+                optimize_params.extend([
+                    {
+                        "params": rigid_rotation,
+                        "lr": 1e-3,
+                        "name": f"rigid_rotation_{t_idx:03d}",
+                    },
+                    {
+                        "params": rigid_translation,
+                        "lr": 1e-3,
+                        "name": f"rigid_translation_{t_idx:03d}",
+                    }
+                ])
+                rigid_rotation.requires_grad_(True)
+                rigid_translation.requires_grad_(True)
+            else:
+                
+                optimize_params.append({
+                    "params": xyz,
+                    "lr": 3e-5,
+                    "name": f"xyz_{t_idx:03d}",
+                })
+                xyz.requires_grad_(True)
 
             if t_idx == 0:  # 只在第一帧设置其他参数
                 sh0 = getattr(self, f"sh0_{t_idx:03d}")
@@ -551,10 +597,60 @@ class GaussianModel:
         if hasattr(self, 'meta_ball_size'):
             anchor_points = getattr(self, f"anchor_points_{t:03d}")
             xyz = anchor_points + torch.tanh(xyz) * self.meta_ball_size
+        
+        # 如果是刚体场景，应用刚体变换
+        if hasattr(self, 'is_rigid_body') and self.is_rigid_body:
+            xyz = self.apply_rigid_transform(xyz, t)
+        
         if hasattr(self, f"mask_{t:03d}"):
             mask = getattr(self, f"mask_{t:03d}")
             xyz = xyz[mask]
         return xyz
+
+    def apply_rigid_transform(self, xyz, t):
+        """应用刚体变换到xyz坐标
+        
+        Args:
+            xyz: 原始xyz坐标 [N, 3]
+            t: 时间帧
+            
+        Returns:
+            torch.Tensor: 变换后的xyz坐标
+        """
+        # 获取旋转和平移参数
+        rotation_quat = getattr(self, f"rigid_rotation_{t:03d}")  # [4]
+        translation = getattr(self, f"rigid_translation_{t:03d}")  # [3]
+        
+        # 归一化四元数
+        rotation_quat = F.normalize(rotation_quat, dim=0)
+        
+        # 将四元数转换为旋转矩阵
+        rotation_matrix = self.quat_to_rotation_matrix(rotation_quat)  # [3, 3]
+        
+        # 应用变换：xyz_new = R * xyz + t
+        xyz_transformed = torch.matmul(xyz, rotation_matrix.T) + translation.unsqueeze(0)
+        
+        return xyz_transformed
+    
+    def quat_to_rotation_matrix(self, quat):
+        """将四元数转换为旋转矩阵
+        
+        Args:
+            quat: 四元数 [w, x, y, z]
+            
+        Returns:
+            torch.Tensor: 3x3旋转矩阵
+        """
+        w, x, y, z = quat[0], quat[1], quat[2], quat[3]
+        
+        # 构建旋转矩阵
+        rotation_matrix = torch.tensor([
+            [1 - 2*(y*y + z*z), 2*(x*y - w*z), 2*(x*z + w*y)],
+            [2*(x*y + w*z), 1 - 2*(x*x + z*z), 2*(y*z - w*x)],
+            [2*(x*z - w*y), 2*(y*z + w*x), 1 - 2*(x*x + y*y)]
+        ], device=quat.device, dtype=quat.dtype)
+        
+        return rotation_matrix
 
     def get_anchor_points(self, t=0):
         """获取指定帧的anchor points"""
@@ -692,18 +788,34 @@ class GaussianModel:
         duration = getattr(self, f"duration_{0:03d}")
         combined_opacity = self.get_opacity(T-1)
         os.makedirs(os.path.join(self.work_dir, "generative_simulation"), exist_ok=True)
-        
-        torch.save({'xyz': xyz, 
-                    'velocity': velocity,
-                    'opacities': raw_opacity,  # 保存未激活的opacity
-                    'scaling': raw_scaling,
-                    'rotation': raw_rotation,
-                    'shs': raw_shs,
-                    't0': t0,
-                    'duration': duration,
-                    'combined_opacity': combined_opacity,
-                    },
-                    os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
+        if not self.is_rigid_body:
+            torch.save({'xyz': xyz, 
+                        'velocity': velocity,
+                        'opacities': raw_opacity,  # 保存未激活的opacity
+                        'scaling': raw_scaling,
+                        'rotation': raw_rotation,
+                        'shs': raw_shs,
+                        't0': t0,
+                        'duration': duration,
+                        'combined_opacity': combined_opacity,
+                        },
+                        os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
+        else:
+            rigid_rotation = getattr(self, f"rigid_rotation_{48:03d}")
+            rigid_translation = getattr(self, f"rigid_translation_{48:03d}")
+            torch.save({'xyz': xyz, 
+                        'velocity': velocity,
+                        'opacities': raw_opacity,  # 保存未激活的opacity
+                        'scaling': raw_scaling,
+                        'rotation': raw_rotation,
+                        'shs': raw_shs,
+                        't0': t0,
+                        'duration': duration,
+                        'combined_opacity': combined_opacity,
+                        'rigid_rotation': rigid_rotation,
+                        'rigid_translation': rigid_translation,
+                        },
+                        os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
         print("save generative simulation to ", os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
 
     def get_velocity(self):
@@ -716,13 +828,13 @@ class GaussianModel:
         velocity = (xyz - prev_xyz) / self.dt
         return velocity
         
-    def save_optimized_background(self):
+    def save_optimized_background(self, round_num = 1):
         """
         保存优化后的背景高斯到指定目录
         保存路径为：work_dir/optimized_background/background.pt
         """
         # 创建保存目录
-        save_dir = os.path.join(self.work_dir, "optimized_background")
+        save_dir = os.path.join(self.work_dir, "optimized_background", f"round_{round_num}")
         os.makedirs(save_dir, exist_ok=True)
         
         # 保存数据：每帧的xyz + 共享的其他参数

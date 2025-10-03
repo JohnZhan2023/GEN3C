@@ -5,55 +5,97 @@ prompt: "A red apple"
 seed: 23
 sub-gaussian: 0
 
+optimize_bg_dynamics: True
+enable_move: True
+
+rate: 0
 
 
 gen3c_config:
-  center_depth: 0.5
+  center_depth: 1.0
   center_depth_y: 0.00
   x_radius: 1.0
   y_radius: 0.05
   z_radius: -0.3
-  radius: 1.0
-  trajectory: "spin_left"
-  tilt_angle: 50
-  arc_scale: 0.30
+  radius: 50
+  trajectory: "spin_right"
+  tilt_angle: 0
+  arc_scale: 0.0
 
 
 segment_config:
   video_path: "3d_result/apple/merged_video.mp4"
-  points: [[840, 452]]
+  points: [[640, 352]]
   # negative_points: [[680, 552]]
 
 
 simulator_config:
+  vis_frequency: 8
+  mesh_config:
+    voxel_length: 0.005
+    sdf_trunc_factor: 2.0
+    depth_trunc: 20.0
+    fill_holes: True
   min_bound: [-1.000, -3.0, -1.2]
   max_bound: [1.0, 3.0, 3.0]
-  dt: 6e-4
+  lift_height: 0
+  tilt_angle: 0
+  camera_pos: [-1.5, 0.0, -0.8]
+
+  dt: 15e-4
   substeps: 10
-  particle_size: 0.005
-  simulation_entity_id: []
+  simulation_entity_id: [0]
   T: 392
   bottom_threshold: -100.0
-  camera_list: [83, 99, 113, 121, 129, 145, 159]
-  material:
-    type: "PBD"
-    rho: 2000.0            # 密度
-    density_relaxation: 0.01    # 密度松弛参数
-    viscosity_relaxation: 0.4   # 粘度松弛参数
-  lift_height: -0.4
-  tilt_angle: 0
+  camera_list: [83, 159]
+
+  entities:
+    - type: "apple"
+      particle_size: 0.002
+      material:
+        type: "PBD"
+        rho: 2000.0            # 密度
+        density_relaxation: 0.01    # 密度松弛参数
+        viscosity_relaxation: 0.4   # 粘度松弛参数
+
+
 
 video_config:
-  sdedit_strengths: [0.75, 0.8]
+  sdedit_strengths: [ 0.35]
   output_folder: "3d_result/apple/go_with_flow_full"
 
 
 
 optimization_config:
-  num_inference_steps: 1001
-  sdedit_strength: 0.75
-  camera_list: [83, 99, 113, 121, 129, 145, 159]
-  video_with_flow: 3d_result/apple/go_with_flow_full
+  num_inference_steps: 201
+  num_inference_steps_bg: 201
+  num_inference_steps_semi_round: 201
+  camera_list: [83, 121, 159]
+  video_with_flow: 3d_result/apple/go_with_flow
+  sam_prompt: [[[426, 352]], [[640, 352]], [[854, 352]]]
+
+  front_l1_loss_weight: 2
+  front_ssim_loss_weight: 2
+  other_l1_loss_weight: 0.5
+  other_ssim_loss_weight: 0.5
+  sim_loss_weight: 100
+
+  round_config:
+    - round: 1
+      sdedit_strength: [0.45, 0.5, 0.45]
+      bg_sdedit_strength: [0.45,  0.5,  0.45]
+      prompt: "An apple falls on the desk"
+    - round: 2
+      sdedit_strength: [0.65, 0.35, 0.55]
+      bg_sdedit_strength: [0.55,  0.35,  0.55]
+      prompt: "An apple is rolling on the table."
+
+    - round: 3
+      sdedit_strength: [0.65, 0.65, 0.55]
+      bg_sdedit_strength: [0.65,  0.65,  0.55]
+      prompt: "red jam is pushed to the right on the table. less reflected light"
+
+
 
 
 

@@ -80,7 +80,7 @@ class Config:
     bottom_threshold: float = 0.0
 
     # Port for the viewer server
-    port: int = 8080
+    port: int = 8088
 
     # Batch size for training. Learning rates are scaled automatically
     batch_size: int = 1

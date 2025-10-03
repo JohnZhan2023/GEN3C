@@ -10,6 +10,8 @@ import time
 import glob
 import os
 import numpy as np
+# 引入 scipy
+from scipy.spatial.transform import Rotation as R
 
 def load_config(config_path):
     with open(config_path, 'r') as f:
@@ -81,11 +83,51 @@ def main(config_path, round_num):
     if generative_simulation is not None and round_num > 1:
         print(f"============ loading config from round{round_num-1} ============")
         for i, generative_simulation_i in enumerate(generative_simulation):
-            entities[i].activate()  # 激活实体
-            # 设置位置和速度
-            entities[i].set_position(generative_simulation_i['xyz'] + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
-            # entities[i].set_velocity(generative_simulation_i['velocity'])
-            # entities[i].set_velocity(particles_vel)
+            if config['scene_name'] not in ["apple"]:
+                entities[i].activate()  # 激活实体
+                # 设置位置和速度
+                entities[i].set_position(generative_simulation_i['xyz'] + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
+                # entities[i].set_velocity(generative_simulation_i['velocity'])
+                entities[i].set_velocity(particles_vel)
+            else:
+                # 1. 载入初始状态
+                result = np.load(os.path.join(phys_dir, "qpos.npy"))
+                qpos_initial = result[:7]
+                vel_6d = result[7:]
+
+                # 2. 从你的生成模型中获取额外的变换
+                p_add = generative_simulation_i['rigid_translation'].cpu().detach().numpy()
+                # 假设你的四元数格式是 [w, x, y, z]，而scipy需要 [x, y, z, w]
+                q_add_wxyz = generative_simulation_i['rigid_rotation'].cpu().detach().numpy()
+                q_add_xyzw = q_add_wxyz[[1, 2, 3, 0]]
+
+                # 3. 分解初始的 qpos
+                p_initial = qpos_initial[:3]
+                q_initial_wxyz = qpos_initial[3:]
+                q_initial_xyzw = q_initial_wxyz[[1, 2, 3, 0]]
+
+                # 4. 建立 Scipy Rotation 物件
+                initial_rot = R.from_quat(q_initial_xyzw)
+                add_rot = R.from_quat(q_add_xyzw)
+
+                # 5. 计算最终的变换
+                # 最终旋转 = 附加旋转 * 初始旋转
+                final_rot = add_rot * initial_rot
+
+                # 最终位置 = 初始位置 + (用初始旋转去转动附加的平移)
+                final_p = p_initial + initial_rot.apply(p_add)
+
+                # 6. 组合成新的 qpos
+                qpos_final = np.zeros(7)
+                qpos_final[:3] = final_p
+                # 将scipy的结果转回 [w, x, y, z] 格式
+                final_q_xyzw = final_rot.as_quat()
+                qpos_final[3:] = final_q_xyzw[[3, 0, 1, 2]]
+
+                # 7. 设定实体的最终状态
+                entities[i].set_qpos(qpos_final)
+                entities[i].set_dofs_velocity(vel_6d)
+                
         scene.step()
  
     cam.start_recording()

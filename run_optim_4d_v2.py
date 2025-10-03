@@ -200,6 +200,7 @@ def run(args):
         if i not in camera_indices:
             continue
         video_dir = os.path.join(video_path, f"render_video_{camera_id}_flow/sdedit_{args.sdedit_strength[i]:.3f}/without_mask")
+        print(f"video_dir: {video_dir}")
         points = args.sam_prompt[i]
         masks_dict = generate_masks(video_dir + "/output.mp4", sam2_predictor, points=points)
         masks_dicts.append(masks_dict)
@@ -268,7 +269,7 @@ def run(args):
         # gaussians.training_bg_setup(T
         gaussians.training_bg_setup(T)
         
-        render_step = args.num_inference_steps_bg // 4
+        render_step = args.num_inference_steps_bg // 2
         pbar = tqdm(range(args.num_inference_steps_bg))
         for iter_idx in pbar:
             # 用于记录当前迭代的平均loss

@@ -391,42 +391,76 @@ def config_scene_3d(config, scene_3d):
         # 从YAML加载边界并转换为元组
         min_bound = tuple(float(x) for x in sim_config['min_bound'])
         max_bound = tuple(float(x) for x in sim_config['max_bound'])
-        
-        scene = gs.Scene(
-            show_viewer = False,
-            sim_options=gs.options.SimOptions(
-                dt = float(sim_config['dt']),
-                substeps = int(sim_config['substeps']),
-                gravity = (0, 0, -9.8),
-            ),
-            vis_options = gs.options.VisOptions(
-                show_world_frame = True,
-                world_frame_size = 1.0,
-                show_link_frame  = False,
-                show_cameras     = False,
-                plane_reflection = True,
-                ambient_light    = (0.1, 0.1, 0.1),
-            ),
-            renderer=gs.renderers.Rasterizer(),
-            rigid_options=gs.options.RigidOptions(
-                enable_collision = True,
-                enable_self_collision = False,
-                contact_resolve_time = 0.02,  # 避免刚体接触求解器过于刚性
-                gravity = (0, 0, -9.8),
+        if scene_3d.round_num == 1:
+            
+            scene = gs.Scene(
+                show_viewer = False,
+                sim_options=gs.options.SimOptions(
+                    dt = float(sim_config['dt']),
+                    substeps = int(sim_config['substeps']),
+                    gravity = (-1.9, -1.9, 6),
+                ),
+                vis_options = gs.options.VisOptions(
+                    show_world_frame = True,
+                    world_frame_size = 1.0,
+                    show_link_frame  = False,
+                    show_cameras     = False,
+                    plane_reflection = True,
+                    ambient_light    = (0.1, 0.1, 0.1),
+                ),
+                renderer=gs.renderers.Rasterizer(),
+                rigid_options=gs.options.RigidOptions(
+                    enable_collision = True,
+                    enable_self_collision = False,
+                    contact_resolve_time = 0.02,  # 避免刚体接触求解器过于刚性
+                    gravity = (-1.9, -1.9, 6),
+                )
             )
-        )
+        elif scene_3d.round_num == 2:
+            scene = gs.Scene(
+                show_viewer = False,
+                sim_options=gs.options.SimOptions(
+                    dt = float(sim_config['dt']),
+                    substeps = int(sim_config['substeps']),
+                    gravity = (8, 4, 6),
+                ),
+                vis_options = gs.options.VisOptions(
+                    show_world_frame = True,
+                    world_frame_size = 1.0,
+                    show_link_frame  = False,
+                    show_cameras     = False,
+                    plane_reflection = True,
+                    ambient_light    = (0.1, 0.1, 0.1),
+                ),
+                renderer=gs.renderers.Rasterizer(),
+                rigid_options=gs.options.RigidOptions(
+                    enable_collision = True,
+                    enable_self_collision = False,
+                    contact_resolve_time = 0.02,  # 避免刚体接触求解器过于刚性
+                    gravity = (8, 4, 6),
+                )
+            )
+            # force_field = gs.force_fields.Wind(
+            #     direction = (0, -1, 0),
+            #     strength = 100.0,
+            #     radius = 10.0,
+            #     center = (0, 0, 0),
+            # )
+            # force_field.activate()
+            # scene.add_force_field(force_field = force_field)
 
         # 添加苹果实体（刚体）
         apple = scene.add_entity(
             material = gs.materials.Rigid(
-                friction = 0.5,  # 摩擦系数
-                coup_friction = 0.1,  # 耦合摩擦系数
-                coup_softness = 0.002,  # 耦合柔软度
+                coup_friction = 0.1,
+                coup_softness = 0.002,
+                friction = 0.5
             ),
             morph = gs.morphs.Mesh(
-                file=scene_3d.mesh_path, 
-                pos = (0, 0, -sim_config['lift_height']), 
-                euler = (180, 0, 0)
+                file="3d_result/apple/segment.obj", 
+                euler = (90, -30, 0),
+                scale = (0.231, 0.231, 0.231),
+                pos = (0, 0, -sim_config['lift_height']),
             ),
             surface = gs.surfaces.Default(
                 color = (0.2, 0.4, 0.8, 1.0),
@@ -436,9 +470,14 @@ def config_scene_3d(config, scene_3d):
 
         # 添加地面平面（刚体）
         plane = scene.add_entity(
+            material = gs.materials.Rigid(
+                friction = 0.4,  # 地面摩擦系数
+                coup_friction = 0.1,
+                coup_softness = 0.6,
+            ),
             morph = gs.morphs.Plane(
-                pos = (0, 0, 0),
-                euler = (0, sim_config['tilt_angle'], 0)
+                pos = (0, 0, 0.6),
+                euler = (180, sim_config['tilt_angle'], 0)
             )
         )
         

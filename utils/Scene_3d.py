@@ -235,8 +235,28 @@ class Scene_3d:
     def save_physical_params(self, sid, jam):
         # 获取粒子位置并确保维度正确
         if isinstance(jam.material, gs.materials.Rigid):
-            current_mesh_pos = jam.get_pos().cpu().numpy()
-            np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), current_mesh_pos)
+            verts_local = np.array(jam.vgeoms[0].get_trimesh().vertices)  # [Nv, 3]
+            rigid_idx = jam.idx
+            T = jam.solver._vgeoms_render_T[rigid_idx, 0]  # numpy(4,4) or torch(4,4)
+            Vh = np.concatenate([verts_local, np.ones((verts_local.shape[0], 1))], axis=1)  # [Nv,4]
+            verts_world = (Vh @ T.T)[:, :3]  # [Nv,3]
+            vel_world = jam.get_vel()
+            vel_world = np.array(vel_world.cpu())
+            current_mesh_pos = verts_world
+            N = verts_world.shape[0]
+            current_mesh_vel = vel_world[None,...].repeat(N, axis=0)
+            current_mesh = np.concatenate([current_mesh_pos[None,...], current_mesh_vel[None,...]], axis=0)
+
+            np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), current_mesh)
+            if sid == 384:
+                qpos = jam.get_qpos()
+                qpos = np.array(qpos.cpu())
+                vel = jam.get_dofs_velocity()
+                vel = np.array(vel.cpu())
+                result = np.concatenate([qpos, vel], axis=0)
+                np.save(os.path.join(self.physical_params_dir, f"qpos.npy"), result)
+
+
         elif isinstance(jam.material, gs.materials.PBD.Cloth):
             current_mesh_pos = jam.solver.particles.pos.to_numpy()
             np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), current_mesh_pos)
