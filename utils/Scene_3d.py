@@ -232,7 +232,9 @@ class Scene_3d:
     def get_camera_by_id(self, cam_id):
         return self.camera_list[cam_id]
 
-    def save_physical_params(self, sid, jam):
+    def update(self, sid, jam, n):
+        os.makedirs(os.path.join(self.physical_params_dir, f"entity_{n}"), exist_ok=True)
+
         # 获取粒子位置并确保维度正确
         if isinstance(jam.material, gs.materials.Rigid):
             verts_local = np.array(jam.vgeoms[0].get_trimesh().vertices)  # [Nv, 3]
@@ -246,20 +248,19 @@ class Scene_3d:
             N = verts_world.shape[0]
             current_mesh_vel = vel_world[None,...].repeat(N, axis=0)
             current_mesh = np.concatenate([current_mesh_pos[None,...], current_mesh_vel[None,...]], axis=0)
-
-            np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), current_mesh)
+            np.save(os.path.join(self.physical_params_dir, f"entity_{n}", f"{sid:04d}.npy"), current_mesh)
             if sid == 384:
                 qpos = jam.get_qpos()
                 qpos = np.array(qpos.cpu())
                 vel = jam.get_dofs_velocity()
                 vel = np.array(vel.cpu())
                 result = np.concatenate([qpos, vel], axis=0)
-                np.save(os.path.join(self.physical_params_dir, f"qpos.npy"), result)
+                np.save(os.path.join(self.physical_params_dir, f"entity_{n}", f"qpos.npy"), result)
 
 
         elif isinstance(jam.material, gs.materials.PBD.Cloth):
             current_mesh_pos = jam.solver.particles.pos.to_numpy()
-            np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), current_mesh_pos)
+            np.save(os.path.join(self.physical_params_dir, f"entity_{n}", f"{sid:04d}.npy"), current_mesh_pos)
         else:
             particles_xyzs = jam.solver.particles.pos.to_numpy()
             particles_vels = jam.solver.particles.vel.to_numpy()
@@ -269,10 +270,7 @@ class Scene_3d:
             particles_xyzs = particles_xyzs[None, ...]
             particles_vels = particles_vels[None, ...]
             particles = np.concatenate([particles_xyzs, particles_vels], axis=0)
-            np.save(os.path.join(self.physical_params_dir, f"{sid:04d}.npy"), particles)
-
-    def update(self, sid, jam):
-        self.save_physical_params(sid, jam)
+            np.save(os.path.join(self.physical_params_dir, f"entity_{n}", f"{sid:04d}.npy"), particles)
 
     def interpolate_camera_params(self, inter_num=9):
         """插值相机参数"""

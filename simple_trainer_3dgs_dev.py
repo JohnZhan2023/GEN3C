@@ -209,16 +209,30 @@ class Config:
         self.sh_degree_interval = int(self.sh_degree_interval * factor)
 
 
-def load_physical_params(work_dir: str, round: int) -> torch.Tensor:
-    """加载physical_params作为前景高斯点"""
-    params_path = os.path.join(work_dir, f"physical_params/round_{round}/0000.npy")
-    params = np.load(params_path)
-    if os.path.exists(os.path.join(work_dir, f"physical_params/round_{round}/0000_normals.npy")):
-        normals = np.load(os.path.join(work_dir, f"physical_params/round_{round}/0000_normals.npy"))
-        params = np.concatenate([params, normals], axis=0)
-    if len(params.shape) == 2:
-        params = params[None, ...]
-    return torch.from_numpy(params).float()
+def load_physical_params(work_dir: str, round: int) -> List[torch.Tensor]:
+    """加载多个entity的physical_params作为前景高斯点"""
+    entity_params = []
+    entity_idx = 0
+    
+    while True:
+        entity_dir = os.path.join(work_dir, f"physical_params/round_{round}/entity_{entity_idx}")
+        if not os.path.exists(entity_dir):
+            break
+            
+        params_path = os.path.join(entity_dir, "0000.npy")
+        if not os.path.exists(params_path):
+            break
+            
+        params = np.load(params_path)
+        if os.path.exists(os.path.join(entity_dir, "0000_normals.npy")):
+            normals = np.load(os.path.join(entity_dir, "0000_normals.npy"))
+            params = np.concatenate([params, normals], axis=0)
+        if len(params.shape) == 2:
+            params = params[None, ...]
+        entity_params.append(torch.from_numpy(params).float())
+        entity_idx += 1
+    
+    return entity_params
 
 def create_splats_with_optimizers(
     parser: Parser,
@@ -250,17 +264,54 @@ def create_splats_with_optimizers(
 
 ) -> Tuple[torch.nn.ParameterDict, Dict[str, torch.optim.Optimizer]]:
     if physical_params is not None:
-        # 保存anchor points用于后续渲染
-        anchor_points = physical_params[0, :, :3] + torch.tensor([0, 0, bottom_threshold])  # [N, 3]
-        # 初始化N*10个offset points
-        N = len(anchor_points)
-        if sub_gaussian > 0:
-            points = torch.randn((N * sub_gaussian, 3))  # 直接存储offset，初始化为0
-        else:
-            points = torch.randn((N, 3))  # 直接存储offset，初始化为0
+        # 处理多个entity的参数
+        all_anchor_points = []
+        all_points = []
+        all_rgbs = []
+        all_translations = []
+        all_rotations = []
+        all_scales = []
+        
+        for entity_idx, entity_param in enumerate(physical_params):
+            # 保存anchor points用于后续渲染
+            anchor_points = entity_param[0, :, :3] + torch.tensor([0, 0, bottom_threshold])  # [N, 3]
+            # 初始化N*10个offset points
+            N = len(anchor_points)
+            if sub_gaussian > 0:
+                points = torch.randn((N * sub_gaussian, 3))  # 直接存储offset，初始化为0
+            else:
+                points = torch.randn((N, 3))  # 直接存储offset，初始化为0
+            rgbs = torch.full((len(points), 3), 1.0)  # 初始化为白色 (1.0, 1.0, 1.0)
+            
+            all_anchor_points.append(anchor_points)
+            all_points.append(points)
+            all_rgbs.append(rgbs)
+            
+            if enable_move:
+                # 为每个entity创建独立的变换参数
+                all_translations.append(torch.zeros(3))  # 初始化平移为0
+                all_rotations.append(torch.zeros(3))    # 初始化旋转为0
+                all_scales.append(torch.ones(1))        # 初始化缩放为1
+        
+        # 记录每个entity的点数
+        points_per_entity = [len(points) for points in all_points]
+        
+        # 合并所有entity的参数
+        anchor_points = torch.cat(all_anchor_points, dim=0)
+        points = torch.cat(all_points, dim=0)
+        rgbs = torch.cat(all_rgbs, dim=0)
+        
         # 保存anchor_points作为模型参数
         anchor_points = torch.nn.Parameter(anchor_points, requires_grad=False)  # 不需要学习
-        rgbs = torch.full((len(points), 3), 1.0)  # 初始化为白色 (1.0, 1.0, 1.0)
+        
+        if enable_move:
+            # 将所有entity的变换参数转换为Parameter
+            translations = torch.nn.Parameter(torch.stack(all_translations))  # [num_entities, 3]
+            rotations = torch.nn.Parameter(torch.stack(all_rotations))       # [num_entities, 3]
+            scales = torch.nn.Parameter(torch.stack(all_scales))             # [num_entities, 1]
+            # 保存points_per_entity作为模型参数
+            points_per_entity = torch.tensor(points_per_entity, device=anchor_points.device)
+            points_per_entity = torch.nn.Parameter(points_per_entity, requires_grad=False)
     elif init_type == "sfm":
         points = torch.from_numpy(parser.points).float()
         rgbs = torch.full((len(points), 3), 1.0)  # 初始化为白色 (1.0, 1.0, 1.0)
@@ -292,6 +343,14 @@ def create_splats_with_optimizers(
         ("quats", torch.nn.Parameter(quats), quats_lr),
         ("opacities", torch.nn.Parameter(opacities), opacities_lr),  # opacity必须学习
     ]
+    
+    if enable_move:
+        params.extend([
+            ("points_per_entity", points_per_entity, 0.0),  # 每个entity的点数，不需要学习
+            ("translations", translations, 1e-3),
+            ("rotations", rotations, 1e-3),
+            ("scales", scales, 1e-3),
+        ])
 
     # color is SH coefficients.
     colors = torch.zeros((N, (sh_degree + 1) ** 2, 3))  # [N, K, 3]
@@ -532,41 +591,65 @@ class Runner:
             means = anchor_points
 
         if self.cfg.enable_move:
-            # 应用平移变换
-            translation = self.splats["translation"]  # [N, 3]
-            means = means + translation
+            # 获取每个entity的点数
+            points_per_entity = self.splats["points_per_entity"]
             
-            # 应用旋转变换 - 对整个场景的统一变换
-            rotation = self.splats["rotation"]  # [3] (欧拉角)
-            # 将欧拉角转换为旋转矩阵
-            # 使用ZYX顺序的欧拉角
-            cos_rx, sin_rx = torch.cos(rotation[0]), torch.sin(rotation[0])
-            cos_ry, sin_ry = torch.cos(rotation[1]), torch.sin(rotation[1])
-            cos_rz, sin_rz = torch.cos(rotation[2]), torch.sin(rotation[2])
+            # 为每个entity应用独立的变换
+            transformed_means = []
+            transformed_scales = []
+            transformed_quats = []
             
-            # 构建旋转矩阵 - 单个3x3矩阵用于整个场景
-            R = torch.zeros((3, 3), device=means.device)
-            R[0, 0] = cos_ry * cos_rz
-            R[0, 1] = -cos_ry * sin_rz
-            R[0, 2] = sin_ry
-            R[1, 0] = cos_rx * sin_rz + sin_rx * sin_ry * cos_rz
-            R[1, 1] = cos_rx * cos_rz - sin_rx * sin_ry * sin_rz
-            R[1, 2] = -sin_rx * cos_ry
-            R[2, 0] = sin_rx * sin_rz - cos_rx * sin_ry * cos_rz
-            R[2, 1] = sin_rx * cos_rz + cos_rx * sin_ry * sin_rz
-            R[2, 2] = cos_rx * cos_ry
+            # 计算每个entity的起始索引
+            start_indices = torch.cat([torch.tensor([0], device=points_per_entity.device), 
+                                    torch.cumsum(points_per_entity, dim=0)[:-1]])
             
-            # 应用旋转变换到位置 - 对整个场景统一变换
-            means = torch.mm(means, R.T)  # [N, 3] @ [3, 3] = [N, 3]
+            for i in range(len(self.splats["translations"])):
+                start_idx = start_indices[i]
+                end_idx = start_idx + points_per_entity[i]
+                
+                # 获取当前entity的点
+                entity_means = means[start_idx:end_idx]
+                entity_scales = torch.exp(self.splats["scales"][start_idx:end_idx])
+                entity_quats = self.splats["quats"][start_idx:end_idx]
+                
+                # 应用平移变换
+                translation = self.splats["translations"][i]  # [3]
+                entity_means = entity_means + translation
+                
+                # 应用旋转变换
+                rotation = self.splats["rotations"][i]  # [3] (欧拉角)
+                # 将欧拉角转换为旋转矩阵
+                cos_rx, sin_rx = torch.cos(rotation[0]), torch.sin(rotation[0])
+                cos_ry, sin_ry = torch.cos(rotation[1]), torch.sin(rotation[1])
+                cos_rz, sin_rz = torch.cos(rotation[2]), torch.sin(rotation[2])
+                
+                # 构建旋转矩阵
+                R = torch.zeros((3, 3), device=means.device)
+                R[0, 0] = cos_ry * cos_rz
+                R[0, 1] = -cos_ry * sin_rz
+                R[0, 2] = sin_ry
+                R[1, 0] = cos_rx * sin_rz + sin_rx * sin_ry * cos_rz
+                R[1, 1] = cos_rx * cos_rz - sin_rx * sin_ry * sin_rz
+                R[1, 2] = -sin_rx * cos_ry
+                R[2, 0] = sin_rx * sin_rz - cos_rx * sin_ry * cos_rz
+                R[2, 1] = sin_rx * cos_rz + cos_rx * sin_ry * sin_rz
+                R[2, 2] = cos_rx * cos_ry
+                
+                # 应用旋转变换
+                entity_means = torch.mm(entity_means, R.T)  # [N, 3] @ [3, 3] = [N, 3]
+                
+                # 应用缩放变换
+                scale_factor = self.splats["scales"][i]  # [1]
+                entity_scales = entity_scales * scale_factor  # [N, 1]
+                
+                transformed_means.append(entity_means)
+                transformed_scales.append(entity_scales.repeat(1, 3))  # [N, 3]
+                transformed_quats.append(entity_quats)
             
-            # 应用缩放变换到quats和scales
-            scale_factor = self.splats["scale"]  # [N, 1]
-            # 更新quats (这里保持原有的quats，因为旋转已经通过位置变换处理)
-            quats = self.splats["quats"]  # [N, 4]
-            # 更新scales
-            base_scales = torch.exp(self.splats["scales"])  # [N, 1]
-            scales = base_scales * scale_factor  # [N, 1]
-            scales = scales.repeat(1, 3)  # [N, 3]
+            # 合并所有transformed的结果
+            means = torch.cat(transformed_means, dim=0)
+            scales = torch.cat(transformed_scales, dim=0)
+            quats = torch.cat(transformed_quats, dim=0)
         else:
             # quats = F.normalize(self.splats["quats"], dim=-1)  # [N, 4]
             # rasterization does normalization internally
@@ -858,69 +941,112 @@ class Runner:
                 anchor_points = self.splats["anchor_points"]  # [N, 3]
                 offsets = self.splats["means"]  # [N*10, 3] - 这是offsets
                 
-                # 计算实际渲染位置
-                N = len(anchor_points)
-                # 每个offset对应的anchor index
-                anchor_indices = torch.arange(N, device=offsets.device).repeat_interleave(self.cfg.sub_gaussian)
-                # 获取对应的anchor points
-                corresponding_anchors = anchor_points[anchor_indices]  # [N*10, 3]
-                # 计算实际位置: anchor + tanh(offset) * init_scale
-                if self.cfg.sub_gaussian > 0:
-                    means = corresponding_anchors + torch.tanh(offsets) * self.cfg.init_scale
-                else:
-                    means = anchor_points
+                # 获取每个entity的点数
+                points_per_entity = self.splats["points_per_entity"]
                 
-                # 应用enable_move变换
-                if self.cfg.enable_move:
-                    # 应用平移变换
-                    translation = self.splats["translation"]  # [3]
-                    means = means + translation
+                # 为每个entity创建独立的splats字典
+                splats_per_entity = []
+                
+                # 计算每个entity的起始索引
+                start_indices = torch.cat([torch.tensor([0], device=points_per_entity.device), 
+                                        torch.cumsum(points_per_entity, dim=0)[:-1]])
+                
+                for entity_idx in range(len(self.splats["translations"])):
+                    start_idx = start_indices[entity_idx]
+                    end_idx = start_idx + points_per_entity[entity_idx]
                     
-                    # 应用旋转变换 - 对整个场景的统一变换
-                    rotation = self.splats["rotation"]  # [3] (欧拉角)
-                    # 将欧拉角转换为旋转矩阵
-                    cos_rx, sin_rx = torch.cos(rotation[0]), torch.sin(rotation[0])
-                    cos_ry, sin_ry = torch.cos(rotation[1]), torch.sin(rotation[1])
-                    cos_rz, sin_rz = torch.cos(rotation[2]), torch.sin(rotation[2])
+                    # 获取当前entity的anchor points和offsets
+                    entity_anchor_points = anchor_points[start_idx:end_idx]
+                    entity_offsets = offsets[start_idx:end_idx]
                     
-                    # 构建旋转矩阵 - 单个3x3矩阵用于整个场景
-                    R = torch.zeros((3, 3), device=means.device)
-                    R[0, 0] = cos_ry * cos_rz
-                    R[0, 1] = -cos_ry * sin_rz
-                    R[0, 2] = sin_ry
-                    R[1, 0] = cos_rx * sin_rz + sin_rx * sin_ry * cos_rz
-                    R[1, 1] = cos_rx * cos_rz - sin_rx * sin_ry * sin_rz
-                    R[1, 2] = -sin_rx * cos_ry
-                    R[2, 0] = sin_rx * sin_rz - cos_rx * sin_ry * cos_rz
-                    R[2, 1] = sin_rx * cos_rz + cos_rx * sin_ry * sin_rz
-                    R[2, 2] = cos_rx * cos_ry
+                    # 计算实际位置
+                    if self.cfg.sub_gaussian > 0:
+                        entity_means = entity_anchor_points + torch.tanh(entity_offsets) * self.cfg.init_scale
+                    else:
+                        entity_means = entity_anchor_points
                     
-                    # 应用旋转变换到位置 - 对整个场景统一变换
-                    means = torch.mm(means, R.T)  # [N, 3] @ [3, 3] = [N, 3]
+                    # 应用enable_move变换
+                    if self.cfg.enable_move:
+                        # 应用平移变换
+                        translation = self.splats["translations"][entity_idx]
+                        entity_means = entity_means + translation
+                        
+                        # 应用旋转变换
+                        rotation = self.splats["rotations"][entity_idx]
+                        cos_rx, sin_rx = torch.cos(rotation[0]), torch.sin(rotation[0])
+                        cos_ry, sin_ry = torch.cos(rotation[1]), torch.sin(rotation[1])
+                        cos_rz, sin_rz = torch.cos(rotation[2]), torch.sin(rotation[2])
+                        
+                        # 构建旋转矩阵
+                        R = torch.zeros((3, 3), device=entity_means.device)
+                        R[0, 0] = cos_ry * cos_rz
+                        R[0, 1] = -cos_ry * sin_rz
+                        R[0, 2] = sin_ry
+                        R[1, 0] = cos_rx * sin_rz + sin_rx * sin_ry * cos_rz
+                        R[1, 1] = cos_rx * cos_rz - sin_rx * sin_ry * sin_rz
+                        R[1, 2] = -sin_rx * cos_ry
+                        R[2, 0] = sin_rx * sin_rz - cos_rx * sin_ry * cos_rz
+                        R[2, 1] = sin_rx * cos_rz + cos_rx * sin_ry * sin_rz
+                        R[2, 2] = cos_rx * cos_ry
+                        
+                        # 应用旋转变换
+                        entity_means = torch.mm(entity_means, R.T)
+                        
+                        # 应用缩放变换
+                        scale_factor = self.splats["scales"][entity_idx]
+                        base_scales = torch.exp(self.splats["scales"][start_idx:end_idx])
+                        entity_scales = base_scales * scale_factor
+                        entity_scales = torch.log(entity_scales).repeat(1, 3)
+                    else:
+                        entity_scales = self.splats["scales"][start_idx:end_idx].clone()
+                    
+                    # 获取其他参数
+                    entity_quats = self.splats["quats"][start_idx:end_idx].clone()
+                    entity_opacities = self.splats["opacities"][start_idx:end_idx].clone()
+                    entity_sh0 = self.splats["sh0"][start_idx:end_idx]
+                    entity_shN = self.splats["shN"][start_idx:end_idx]
+                    
+                    # 创建当前entity的splats字典
+                    entity_splats = {
+                        "anchor_points": entity_means,  # 保存变换后的位置作为新的anchor_points
+                        "means": entity_means,  # 保存零偏移
+                        "scales": entity_scales,
+                        "quats": entity_quats,
+                        "opacities": entity_opacities,
+                        "sh0": entity_sh0,
+                        "shN": entity_shN,
+                    }
+                    
+                    if self.cfg.enable_move:
+                        entity_splats.update({
+                            "translation": self.splats["translations"][entity_idx].clone(),
+                            "rotation": self.splats["rotations"][entity_idx].clone(),
+                            "scale": self.splats["scales"][entity_idx].clone(),
+                        })
+                    
+                    splats_per_entity.append(entity_splats)
                 
-                # 应用缩放变换
-                if self.cfg.enable_move:
-                    scale_factor = self.splats["scale"]  # [1]
-                    base_scales = torch.exp(self.splats["scales"])  # [N, 1]
-                    scales = base_scales * scale_factor  # [N, 1]
-                    scales = torch.log(scales).repeat(1, 3)
-                else:
-                    scales = self.splats["scales"].clone()
-                
-                quats = self.splats["quats"].clone()
-                opacities = self.splats["opacities"].clone()
-                sh0 = self.splats["sh0"]
-                shN = self.splats["shN"]
-                
-                splats_to_save = {
-                    "anchor_points": means,  # 保存变换后的位置作为新的anchor_points
-                    "means": means,  # 保存零偏移
-                    "scales": scales,
-                    "quats": quats,
-                    "opacities": opacities,
-                    "sh0": sh0,
-                    "shN": shN,
-                }
+                # 保存每个entity的splats到不同的文件
+                for entity_idx, entity_splats in enumerate(splats_per_entity):
+                    data = {
+                        "step": step,
+                        "splats": entity_splats,
+                    }
+                    if cfg.pose_opt:
+                        if world_size > 1:
+                            data["pose_adjust"] = self.pose_adjust.module.state_dict()
+                        else:
+                            data["pose_adjust"] = self.pose_adjust.state_dict()
+                    if cfg.app_opt:
+                        if world_size > 1:
+                            data["app_module"] = self.app_module.module.state_dict()
+                        else:
+                            data["app_module"] = self.app_module.state_dict()
+                    
+                    torch.save(
+                        data,
+                        f"{self.ckpt_dir}/ckpt_{step}_rank{self.world_rank}_entity_{entity_idx}.pt"
+                    )
 
 
                 mem = torch.cuda.max_memory_allocated() / 1024**3

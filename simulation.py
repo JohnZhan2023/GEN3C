@@ -152,8 +152,8 @@ def main(config_path, round_num):
         
         if i % vis_frequency == 0:
             render_out = cam.render()
-            for entity in entities:
-                scene_3d.update(i, entity)
+            for n,entity in enumerate(entities):
+                scene_3d.update(i, entity, n)
         
         scene.step()
 

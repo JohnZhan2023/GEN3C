@@ -5,7 +5,7 @@ prompt: "A red apple"
 seed: 23
 sub-gaussian: 0
 
-optimize_bg_dynamics: True
+optimize_bg_dynamics: False
 enable_move: True
 
 rate: 0
@@ -42,7 +42,7 @@ simulator_config:
   tilt_angle: 0
   camera_pos: [-1.5, 0.0, -0.8]
 
-  dt: 15e-4
+  dt: 8e-4
   substeps: 10
   simulation_entity_id: [0]
   T: 392
@@ -61,8 +61,8 @@ simulator_config:
 
 
 video_config:
-  sdedit_strengths: [ 0.35]
-  output_folder: "3d_result/apple/go_with_flow_full"
+  sdedit_strengths: [0.45, 0.55]
+  output_folder: "3d_result/apple/go_with_flow"
 
 
 
@@ -72,7 +72,7 @@ optimization_config:
   num_inference_steps_semi_round: 201
   camera_list: [83, 121, 159]
   video_with_flow: 3d_result/apple/go_with_flow
-  sam_prompt: [[[426, 352]], [[640, 352]], [[854, 352]]]
+  sam_prompt: [[[640, 692]], [[640, 692]], [[640, 692]]]
 
   front_l1_loss_weight: 2
   front_ssim_loss_weight: 2
@@ -86,14 +86,14 @@ optimization_config:
       bg_sdedit_strength: [0.45,  0.5,  0.45]
       prompt: "An apple falls on the desk"
     - round: 2
-      sdedit_strength: [0.65, 0.35, 0.55]
-      bg_sdedit_strength: [0.55,  0.35,  0.55]
+      sdedit_strength: [0.45, 0.35, 0.45]
+      bg_sdedit_strength: [0.45,  0.35,  0.45]
       prompt: "An apple is rolling on the table."
 
     - round: 3
-      sdedit_strength: [0.65, 0.65, 0.55]
-      bg_sdedit_strength: [0.65,  0.65,  0.55]
-      prompt: "red jam is pushed to the right on the table. less reflected light"
+      sdedit_strength: [0.55, 0.75, 0.45]
+      bg_sdedit_strength: [0.55,  0.75,  0.45]
+      prompt: "An red apple is pushed forward on the table."
 
 
 

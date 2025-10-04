@@ -173,12 +173,12 @@ def run(args):
     
     # 加载天空图像
     scene_name = args.config["scene_name"]
-    background_mask = False
+    background_mask = OPTIMIZE_BG_DYNAMICS
     sam2_predictor = build_sam2_video_predictor("configs/sam2.1/sam2.1_hiera_l.yaml", "segment_anything/checkpoints/sam2.1_hiera_large.pt")
 
     obj_masks_dicts = []
+ 
     if args.config["scene_name"] == "venice":
-        background_mask = True
         for i, camera_id in enumerate(args.camera_list):
             if i not in camera_indices:
                 continue
@@ -195,6 +195,7 @@ def run(args):
                 args=args
             )
             obj_masks_dicts.append(masks_dict)
+
     masks_dicts = []
     for i, camera_id in enumerate(args.camera_list):
         if i not in camera_indices:
@@ -308,8 +309,6 @@ def run(args):
                     gt_image = frames_this_traj[tid].cuda()
                     mask_np = masks_list.get(tid)
                     mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
-                    if not background_mask:
-                        mask_tensor = 1 - mask_tensor
                     render_image = render_image * (mask_tensor)
                     gt_image = gt_image * (mask_tensor)
                     l1_loss_val = F.l1_loss(render_image, gt_image)* 20
@@ -702,10 +701,7 @@ if __name__ == "__main__":
         else:
             args.optimize_iterations = config["optimization_config"]["num_inference_steps_semi_round"]
         args.camera_list = config["optimization_config"]["camera_list"]
-        if OPTIMIZE_BG_DYNAMICS:
-            args.sdedit_strength = config["optimization_config"]["round_config"][args.round_num-1]["bg_sdedit_strength"]
-        else:
-            args.sdedit_strength = config["optimization_config"]["round_config"][args.round_num-1]["sdedit_strength"]
+        args.sdedit_strength = config["optimization_config"]["round_config"][args.round_num-1]["sdedit_strength"]
         args.sub_gaussian = config["sub-gaussian"]
         args.init_scale = config["simulator_config"]["entities"][0]["particle_size"]
         args.sam_prompt = config["optimization_config"]["sam_prompt"]

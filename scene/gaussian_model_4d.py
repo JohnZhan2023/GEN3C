@@ -195,39 +195,21 @@ class GaussianModel:
             
         background_gs = torch.load(background_gs_dir)['splats']
         
-        # 加载每一帧的xyz
+        # 使用最后一帧的xyz初始化所有帧的xyz
+        last_frame_xyz = background_gs[f'frame_{T-1:03d}']['means'].cuda()
         for frame_id in range(T):
-            if f'frame_{frame_id:03d}' in background_gs:
-                # 新格式：每帧有独立的数据
-                frame_data = background_gs[f'frame_{frame_id:03d}']
-                setattr(self, f"t_xyz_bg_{frame_id:03d}", frame_data['means'].cuda().requires_grad_(False))
-                if frame_id == 0:  # 只在第一帧加载共享参数
-                    self._shs_bg = frame_data['sh0'].cuda().requires_grad_(False)
-                    self._scaling_bg = frame_data['scales'].cuda().requires_grad_(False)
-                    self._rotation_bg = frame_data['quats'].cuda().requires_grad_(False)
-                    self._opacity_bg = frame_data['opacities'].cuda().requires_grad_(False)
-            else:
-                # 旧格式：所有帧共享同一个数据
-                setattr(self, f"t_xyz_bg_{frame_id:03d}", background_gs['means'].cuda().requires_grad_(False))
-                if frame_id == 0:  # 只在第一帧加载共享参数
-                    self._shs_bg = background_gs['sh0'].cuda().requires_grad_(False)
-                    self._scaling_bg = background_gs['scales'].cuda().requires_grad_(False)
-                    self._rotation_bg = background_gs['quats'].cuda().requires_grad_(False)
-                    self._opacity_bg = background_gs['opacities'].cuda().requires_grad_(False)
+            setattr(self, f"t_xyz_bg_{frame_id:03d}", last_frame_xyz.clone())
         
-        # 加载或初始化时间参数
-        if 't0' in background_gs and 'duration' in background_gs:
-            self._t0_bg = background_gs['t0'].cuda().requires_grad_(False)
-            self._duration_bg = background_gs['duration'].cuda().requires_grad_(False)
-        else:
-            # 如果没有时间参数，则初始化
-            num_bg_gaussians = background_gs['means'].shape[0] if 'means' in background_gs else background_gs['frame_000']['means'].shape[0]
-            device = background_gs['means'].device if 'means' in background_gs else background_gs['frame_000']['means'].device
-            self._t0_bg = torch.ones(num_bg_gaussians, dtype=torch.float32, device=device)*24
-            self._duration_bg = torch.full((num_bg_gaussians,), 49.0, dtype=torch.float32, device=device)
+        # 加载共享参数
+        self._shs_bg = background_gs['sh0'].cuda()
+        self._scaling_bg = background_gs['scales'].cuda()
+        self._rotation_bg = background_gs['quats'].cuda()
+        self._opacity_bg = background_gs['opacities'].cuda()
         
-        # 记录原始背景高斯球的数量
-        self._original_bg_count = background_gs['means'].shape[0]
+        # 加载时间参数
+        self._t0_bg = background_gs['t0'].cuda()
+        self._duration_bg = background_gs['duration']
+
 
     def load_from_work_dir(self, work_dir):
         if self.config['scene_name'] in "venice":

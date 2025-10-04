@@ -448,7 +448,30 @@ def config_scene_3d(config, scene_3d):
             # )
             # force_field.activate()
             # scene.add_force_field(force_field = force_field)
-
+        elif scene_3d.round_num == 3:
+            scene = gs.Scene(
+                show_viewer = False,
+                sim_options=gs.options.SimOptions(
+                    dt = float(sim_config['dt']),
+                    substeps = int(sim_config['substeps']),
+                    gravity = (-30, -8, 20),
+                ),
+                vis_options = gs.options.VisOptions(
+                    show_world_frame = True,
+                    world_frame_size = 1.0,
+                    show_link_frame  = False,
+                    show_cameras     = False,
+                    plane_reflection = True,
+                    ambient_light    = (0.1, 0.1, 0.1),
+                ),
+                renderer=gs.renderers.Rasterizer(),
+                rigid_options=gs.options.RigidOptions(
+                    enable_collision = True,
+                    enable_self_collision = False,
+                    contact_resolve_time = 0.02,  # 避免刚体接触求解器过于刚性
+                    gravity = (-30, -8, 20),
+                )
+            )
         # 添加苹果实体（刚体）
         apple = scene.add_entity(
             material = gs.materials.Rigid(
@@ -722,4 +745,51 @@ def config_scene_3d(config, scene_3d):
             ),
         )
    
+        return scene
+    if config["scene_name"] == "toast":
+        sim_config = config['simulator_config']
+        min_bound = tuple(float(x) for x in sim_config['min_bound'])
+        max_bound = tuple(float(x) for x in sim_config['max_bound'])
+        
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt = float(sim_config['dt']),
+                substeps = int(sim_config['substeps']),
+            ),
+            mpm_options=gs.options.MPMOptions(
+                lower_bound = min_bound,
+                upper_bound = max_bound,
+                particle_size = float(sim_config['entities'][0]['particle_size']),
+                grid_density = sim_config['grid_density'],  # 降低网格密度
+                gravity = (0, 0, -9.8),
+            ),
+        )
+        toast = scene.add_entity(
+            material = gs.materials.Rigid(
+                friction = 0.5,
+                coup_friction = 0.1,
+                coup_softness = 0.002,
+                gravity_compensation = 1
+            ),
+            morph = gs.morphs.Mesh(
+                file = "3d_result/toast/toast.obj",
+                scale = (0.841, 0.841, 0.841),
+                euler = (90, 0, 0),
+            )
+        )
+        jam = scene.add_entity(
+            material = gs.materials.MPM.Liquid(
+                E = 1e5,
+                nu = 0.49,
+                rho = 1000.0,
+                viscous = True,
+                mu = 100000.0,
+            ),
+            morph = gs.morphs.Mesh(
+                file = "3d_result/toast/fluid.obj",
+                scale = (0.853, 0.853, 0.853),
+                euler = (90, 0, 0),
+            )
+        )
         return scene
