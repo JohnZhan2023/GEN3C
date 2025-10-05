@@ -112,7 +112,9 @@ class Config:
     sh_degree_interval: int = 1000
     # Initial opacity of GS
     init_opa: float = 0.5  # 初始化为0.5，这样更容易学习
-    # Initial scale of GS
+    # Initial scale of GS for each entity
+    init_scales: Optional[List[float]] = None
+    # Default initial scale of GS (used if init_scales is not provided)
     init_scale: float = 0.005
     # Weight for SSIM loss
     ssim_lambda: float = 0.2
@@ -197,8 +199,10 @@ class Config:
     use_fused_bilagrid: bool = False
     # Whether use sub-gaussian
     sub_gaussian: int = 0
-    # Whether enable move
-    enable_move: bool = False
+    # List of enable_move flags for each entity
+    entity_enable_moves: Optional[List[bool]] = None
+    # Rate for adding foreground points to background
+    rate: float = 0.0
     
 
     def adjust_steps(self, factor: float):
@@ -234,6 +238,33 @@ def load_physical_params(work_dir: str, round: int) -> List[torch.Tensor]:
     
     return entity_params
 
+
+def build_rotation_matrix(rotation: torch.Tensor) -> torch.Tensor:
+    """
+    根据欧拉角构建旋转矩阵
+    Args:
+        rotation: [3] 欧拉角 (rx, ry, rz)
+    Returns:
+        R: [3, 3] 旋转矩阵
+    """
+    cos_rx, sin_rx = torch.cos(rotation[0]), torch.sin(rotation[0])
+    cos_ry, sin_ry = torch.cos(rotation[1]), torch.sin(rotation[1])
+    cos_rz, sin_rz = torch.cos(rotation[2]), torch.sin(rotation[2])
+    
+    R = torch.zeros((3, 3), device=rotation.device, dtype=rotation.dtype)
+    R[0, 0] = cos_ry * cos_rz
+    R[0, 1] = -cos_ry * sin_rz
+    R[0, 2] = sin_ry
+    R[1, 0] = cos_rx * sin_rz + sin_rx * sin_ry * cos_rz
+    R[1, 1] = cos_rx * cos_rz - sin_rx * sin_ry * sin_rz
+    R[1, 2] = -sin_rx * cos_ry
+    R[2, 0] = sin_rx * sin_rz - cos_rx * sin_ry * cos_rz
+    R[2, 1] = sin_rx * cos_rz + cos_rx * sin_ry * sin_rz
+    R[2, 2] = cos_rx * cos_ry
+    
+    return R
+
+
 def create_splats_with_optimizers(
     parser: Parser,
     init_type: str = "sfm",
@@ -241,6 +272,7 @@ def create_splats_with_optimizers(
     init_extent: float = 3.0,
     init_opacity: float = 10,
     init_scale: float = 1.0,
+    init_scales: Optional[List[float]] = None,
     means_lr: float = 1.6e-4,
     scales_lr: float = 5e-3,
     opacities_lr: float = 5e-2,
@@ -260,112 +292,74 @@ def create_splats_with_optimizers(
     physical_params: Optional[torch.Tensor] = None,
     sub_gaussian: int = 0,
     subgaussian_size: float = 0.02,
-    enable_move: bool = False,
+    entity_enable_moves: Optional[List[bool]] = None,
 
 ) -> Tuple[torch.nn.ParameterDict, Dict[str, torch.optim.Optimizer]]:
+    # 初始化params列表
+    params = []
+
     if physical_params is not None:
-        # 处理多个entity的参数
-        all_anchor_points = []
-        all_points = []
-        all_rgbs = []
-        all_translations = []
-        all_rotations = []
-        all_scales = []
-        
+        # 为每个entity分别存储参数
         for entity_idx, entity_param in enumerate(physical_params):
-            # 保存anchor points用于后续渲染
+            # 保存anchor points
             anchor_points = entity_param[0, :, :3] + torch.tensor([0, 0, bottom_threshold])  # [N, 3]
-            # 初始化N*10个offset points
             N = len(anchor_points)
+            
+            # 初始化offset points
             if sub_gaussian > 0:
-                points = torch.randn((N * sub_gaussian, 3))  # 直接存储offset，初始化为0
+                points = torch.randn((N * sub_gaussian, 3))
             else:
-                points = torch.randn((N, 3))  # 直接存储offset，初始化为0
-            rgbs = torch.full((len(points), 3), 1.0)  # 初始化为白色 (1.0, 1.0, 1.0)
+                points = torch.randn((N, 3))
             
-            all_anchor_points.append(anchor_points)
-            all_points.append(points)
-            all_rgbs.append(rgbs)
+            # 初始化scales
+            entity_scale = subgaussian_size if sub_gaussian > 0 else init_scales[entity_idx]
+            scales = torch.log(torch.ones((len(points), 1)) * entity_scale)
             
-            if enable_move:
-                # 为每个entity创建独立的变换参数
-                all_translations.append(torch.zeros(3))  # 初始化平移为0
-                all_rotations.append(torch.zeros(3))    # 初始化旋转为0
-                all_scales.append(torch.ones(1))        # 初始化缩放为1
-        
-        # 记录每个entity的点数
-        points_per_entity = [len(points) for points in all_points]
-        
-        # 合并所有entity的参数
-        anchor_points = torch.cat(all_anchor_points, dim=0)
-        points = torch.cat(all_points, dim=0)
-        rgbs = torch.cat(all_rgbs, dim=0)
-        
-        # 保存anchor_points作为模型参数
-        anchor_points = torch.nn.Parameter(anchor_points, requires_grad=False)  # 不需要学习
-        
-        if enable_move:
-            # 将所有entity的变换参数转换为Parameter
-            translations = torch.nn.Parameter(torch.stack(all_translations))  # [num_entities, 3]
-            rotations = torch.nn.Parameter(torch.stack(all_rotations))       # [num_entities, 3]
-            scales = torch.nn.Parameter(torch.stack(all_scales))             # [num_entities, 1]
-            # 保存points_per_entity作为模型参数
-            points_per_entity = torch.tensor(points_per_entity, device=anchor_points.device)
-            points_per_entity = torch.nn.Parameter(points_per_entity, requires_grad=False)
-    elif init_type == "sfm":
-        points = torch.from_numpy(parser.points).float()
-        rgbs = torch.full((len(points), 3), 1.0)  # 初始化为白色 (1.0, 1.0, 1.0)
-    else:
-        raise ValueError("Please specify a correct init_type: sfm or provide physical_params")
-
-    N = points.shape[0]
-    # 对于每个高斯点设置固定的scale
-    fixed_scale = subgaussian_size if sub_gaussian > 0 else init_scale # 设置一个较小的固定scale值
-    scales = torch.log(torch.ones((N, 1)) * fixed_scale * 0.8)  # [N, 3]
-    # dist2_avg = (knn(points, 4)[:, 1:] ** 2).mean(dim=-1)  # [N,]
-    # dist_avg = torch.sqrt(dist2_avg)
-    # scales = torch.log(dist_avg * 0.01 * 2).unsqueeze(-1)  # [N, 3]
-    quats = torch.rand((N, 4))  # [N, 4]
-    opacities = torch.logit(torch.full((N,), init_opacity))  # [N,]
-    opacities = torch.nn.Parameter(opacities)  # 转换为Parameter以便优化
-
-    if sub_gaussian == 0:
-        means_lr = 0.0
-        scales_lr = 0.0
-        # 不要把opacities_lr设为0，我们需要学习opacity
-        print(f"Learning rates - means: {means_lr}, scales: {scales_lr}, opacities: {opacities_lr}, quats: {quats_lr}")
-
-    params = [
-        # name, value, lr
-        ("anchor_points", anchor_points, 0.0),  # anchor points不学习
-        ("means", torch.nn.Parameter(points), means_lr),  # offset可以学习
-        ("scales", torch.nn.Parameter(scales), scales_lr),  # scale不学习
-        ("quats", torch.nn.Parameter(quats), quats_lr),
-        ("opacities", torch.nn.Parameter(opacities), opacities_lr),  # opacity必须学习
-    ]
-    
-    if enable_move:
-        params.extend([
-            ("points_per_entity", points_per_entity, 0.0),  # 每个entity的点数，不需要学习
-            ("translations", translations, 1e-3),
-            ("rotations", rotations, 1e-3),
-            ("scales", scales, 1e-3),
-        ])
-
-    # color is SH coefficients.
-    colors = torch.zeros((N, (sh_degree + 1) ** 2, 3))  # [N, K, 3]
-    colors[:, 0, :] = rgb_to_sh(rgbs)
-    params.append(("sh0", torch.nn.Parameter(colors[:, :1, :]), sh0_lr))
-    params.append(("shN", torch.nn.Parameter(colors[:, 1:, :]), shN_lr))
-
-    if enable_move:
-        translation = torch.nn.Parameter(torch.zeros((3)))
-        rotation = torch.nn.Parameter(torch.zeros((3)))
-        scale = torch.nn.Parameter(torch.ones((1)))
-        params.append(("translation", translation, 1e-3))
-        params.append(("rotation", rotation, 1e-3))
-        params.append(("scale", scale, 1e-3))
-
+            # 初始化其他参数
+            quats = torch.rand((len(points), 4))
+            opacities = torch.logit(torch.full((len(points),), init_opacity))
+            rgbs = torch.full((len(points), 3), 1.0)
+            colors = torch.ones((len(points), (sh_degree + 1) ** 2, 3))
+            colors[:, 0, :] = rgb_to_sh(rgbs)
+            
+            # 设置学习率
+            entity_means_lr = means_lr if sub_gaussian > 0 else 0.0
+            entity_scales_lr = scales_lr if sub_gaussian > 0 else 0.0
+            
+            # 添加实体参数
+            params.extend([
+                (f"anchor_points_{entity_idx}", torch.nn.Parameter(anchor_points, requires_grad=False), 0.0),
+                (f"means_{entity_idx}", torch.nn.Parameter(points), entity_means_lr),
+                (f"scales_{entity_idx}", torch.nn.Parameter(scales), entity_scales_lr),
+                (f"quats_{entity_idx}", torch.nn.Parameter(quats), quats_lr),
+                (f"opacities_{entity_idx}", torch.nn.Parameter(opacities), opacities_lr),
+                (f"sh0_{entity_idx}", torch.nn.Parameter(colors[:, :1, :]), sh0_lr),
+                (f"shN_{entity_idx}", torch.nn.Parameter(colors[:, 1:, :]), shN_lr),
+            ])
+            
+            # 添加变换参数
+            if entity_enable_moves is not None and entity_enable_moves[entity_idx]:
+                # 可移动的实体：参数可学习
+                translation = torch.nn.Parameter(torch.zeros(3, dtype=torch.float32))
+                rotation = torch.nn.Parameter(torch.zeros(3, dtype=torch.float32))
+                scale = torch.nn.Parameter(torch.ones(1, dtype=torch.float32))
+                params.extend([
+                    (f"translation_{entity_idx}", translation, 1e-3),
+                    (f"rotation_{entity_idx}", rotation, 1e-3),
+                    (f"scale_{entity_idx}", scale, 1e-3),
+                ])
+            else:
+                # 不可移动的实体：参数固定为0
+                translation = torch.nn.Parameter(torch.zeros(3, dtype=torch.float32), requires_grad=False)
+                rotation = torch.nn.Parameter(torch.zeros(3, dtype=torch.float32), requires_grad=False)
+                scale = torch.nn.Parameter(torch.ones(1, dtype=torch.float32), requires_grad=False)
+                params.extend([
+                    (f"translation_{entity_idx}", translation, 0.0),
+                    (f"rotation_{entity_idx}", rotation, 0.0),
+                    (f"scale_{entity_idx}", scale, 0.0),
+                ])
+            
+            print(f"Processing entity {entity_idx}, len(points): {len(points)}, enable_move: {entity_enable_moves[entity_idx] if entity_enable_moves else False}")
 
     splats = torch.nn.ParameterDict({n: v for n, v, _ in params}).to(device)
     # Scale learning rate based on batch size
@@ -433,7 +427,7 @@ class Runner:
 
         work_list = cfg.result_dir.split("/")[:-1]
         work_dir = "/".join(work_list)
-        physical_params = load_physical_params(work_dir, 1)
+        self.physical_params = load_physical_params(work_dir, 1)
 
         self.splats, self.optimizers = create_splats_with_optimizers(
             self.parser,
@@ -442,6 +436,7 @@ class Runner:
             init_extent=cfg.init_extent,
             init_opacity=cfg.init_opa,
             init_scale=cfg.init_scale,
+            init_scales=cfg.init_scales,
             means_lr=cfg.means_lr,
             scales_lr=cfg.scales_lr,
             opacities_lr=cfg.opacities_lr,
@@ -458,11 +453,13 @@ class Runner:
             world_rank=world_rank,
             world_size=world_size,
             bottom_threshold=cfg.bottom_threshold,
-            physical_params=physical_params,
+            physical_params=self.physical_params,
             sub_gaussian=cfg.sub_gaussian,
-            enable_move=cfg.enable_move,
+            entity_enable_moves=cfg.entity_enable_moves,
         )
-        print("Model initialized. Number of GS:", len(self.splats["means"]))
+        # 计算总的GS数量
+        total_gs = sum(len(self.splats[f"means_{i}"]) for i in range(len(self.physical_params)))
+        print("Model initialized. Number of GS:", total_gs)
 
         # Compression Strategy
         self.compression_method = None
@@ -560,6 +557,61 @@ class Runner:
         # load the background gs
         bg_gs_path = os.path.join(work_dir, "background/background.pt")
         self.bg_splats = torch.load(bg_gs_path)["splats"]
+        
+        # 加载前景高斯点并根据rate添加部分到背景中
+        fg_gs_path = os.path.join(work_dir, "foreground/foreground.pt")
+        if os.path.exists(fg_gs_path):
+            fg_splats = torch.load(fg_gs_path)["splats"]
+            
+            # 根据rate参数选择部分前景点添加到背景
+            rate = self.cfg.rate if hasattr(self.cfg, 'rate') else 0
+            if rate != 0:
+                # 获取前景点的z值并排序
+                fg_means = fg_splats["means"].to(self.device)
+                print(f"fg_means: {fg_means.shape}")
+                z_values = fg_means[:, 2]
+                sorted_z, sorted_indices = torch.sort(z_values)
+                
+                if rate < 0:
+                    rate_ = 1 + rate
+                
+                idx = int(len(sorted_z) * abs(rate_))
+                z_threshold = sorted_z[idx].item()
+
+                if rate > 0:
+                    # 选择z值较大的点添加到背景
+                    fg_to_bg_mask = z_values > z_threshold
+                else:
+                    # 选择z值较小的点添加到背景
+                    fg_to_bg_mask = z_values < z_threshold
+                
+                # 将选中的前景点添加到背景中
+                # 处理means
+                fg_means = fg_splats["means"].to(self.device)[fg_to_bg_mask]
+                self.bg_splats["means"] = torch.cat([self.bg_splats["means"], fg_means.cpu()], dim=0)
+                
+                # 处理quats
+                fg_quats = fg_splats["quats"].to(self.device)[fg_to_bg_mask]
+                self.bg_splats["quats"] = torch.cat([self.bg_splats["quats"], fg_quats.cpu()], dim=0)
+                
+                # 处理scales (需要exp和log转换)
+                fg_scales = torch.exp(fg_splats["scales"].to(self.device))[fg_to_bg_mask]
+                fg_scales = torch.log(fg_scales)
+                self.bg_splats["scales"] = torch.cat([self.bg_splats["scales"], fg_scales.cpu()], dim=0)
+                
+                # 处理opacities (需要sigmoid和logit转换)
+                fg_opacities = torch.sigmoid(fg_splats["opacities"].to(self.device))[fg_to_bg_mask]
+                fg_opacities = torch.logit(fg_opacities)
+                self.bg_splats["opacities"] = torch.cat([self.bg_splats["opacities"], fg_opacities.cpu()], dim=0)
+                
+                # 处理sh0和shN
+                fg_sh0 = fg_splats["sh0"].to(self.device)[fg_to_bg_mask]
+                self.bg_splats["sh0"] = torch.cat([self.bg_splats["sh0"], fg_sh0.cpu()], dim=0)
+                
+                fg_shN = fg_splats["shN"].to(self.device)[fg_to_bg_mask]
+                self.bg_splats["shN"] = torch.cat([self.bg_splats["shN"], fg_shN.cpu()], dim=0)
+                
+                print(f"Added {fg_to_bg_mask.sum().item()} foreground points to background")
 
 
     def rasterize_splats(
@@ -569,112 +621,67 @@ class Runner:
         width: int,
         height: int,
         masks: Optional[Tensor] = None,
+
         rasterize_mode: Optional[Literal["classic", "antialiased"]] = None,
         camera_model: Optional[Literal["pinhole", "ortho", "fisheye"]] = None,
         sub_gaussian: int = 0,
+        physical_params: Optional[List[torch.Tensor]] = None,
         **kwargs,
     ) -> Tuple[Tensor, Tensor, Dict]:
-        # 获取anchor points和offsets
-        anchor_points = self.splats["anchor_points"]  # [N, 3]
-        offsets = self.splats["means"]  # [N*10, 3]
+        # 遍历所有entity，计算每个entity的渲染参数
+        all_means = []
+        all_scales = []
+        all_quats = []
+        all_opacities = []
+        all_colors = []
         
-        # 计算实际渲染位置
-        N = len(anchor_points)
-        # 每个offset对应的anchor index
-        anchor_indices = torch.arange(N, device=offsets.device).repeat_interleave(sub_gaussian)
-        # 获取对应的anchor points
-        corresponding_anchors = anchor_points[anchor_indices]  # [N*10, 3]
-        # 计算实际位置: anchor + tanh(offset) * init_scale
-        if sub_gaussian > 0:
-            means = corresponding_anchors + torch.tanh(offsets) * self.cfg.init_scale
-        else:
-            means = anchor_points
+        for entity_idx in range(len(physical_params)):
+            # 获取anchor points和offsets
+            anchor_points = self.splats[f"anchor_points_{entity_idx}"]
+            offsets = self.splats[f"means_{entity_idx}"]
+            
+            # 计算实际渲染位置
+            if sub_gaussian > 0:
+                N = len(anchor_points)
+                anchor_indices = torch.arange(N, device=offsets.device).repeat_interleave(sub_gaussian)
+                corresponding_anchors = anchor_points[anchor_indices]
+                means = corresponding_anchors + torch.tanh(offsets) * self.cfg.init_scale
+            else:
+                means = anchor_points
+            
+            # 应用变换
+            translation = self.splats[f"translation_{entity_idx}"]
+            rotation = self.splats[f"rotation_{entity_idx}"]
+            scale_factor = self.splats[f"scale_{entity_idx}"]
+            
+            means = means + translation
+            R = build_rotation_matrix(rotation)
+            means = torch.mm(means, R.T)
+            
+            # 获取其他参数
+            scales = torch.exp(self.splats[f"scales_{entity_idx}"]) * scale_factor
+            scales = scales.repeat(1, 3)
+            quats = self.splats[f"quats_{entity_idx}"]
+            opacities = torch.sigmoid(self.splats[f"opacities_{entity_idx}"])
+            colors = torch.cat([self.splats[f"sh0_{entity_idx}"], self.splats[f"shN_{entity_idx}"]], 1)
+            
+            all_means.append(means)
+            all_scales.append(scales)
+            all_quats.append(quats)
+            all_opacities.append(opacities)
+            all_colors.append(colors)
+        
+        # 合并所有entity的参数
+        means = torch.cat(all_means, 0)
+        scales = torch.cat(all_scales, 0)
+        quats = torch.cat(all_quats, 0)
+        opacities = torch.cat(all_opacities, 0)
+        colors = torch.cat(all_colors, 0)
 
-        if self.cfg.enable_move:
-            # 获取每个entity的点数
-            points_per_entity = self.splats["points_per_entity"]
-            
-            # 为每个entity应用独立的变换
-            transformed_means = []
-            transformed_scales = []
-            transformed_quats = []
-            
-            # 计算每个entity的起始索引
-            start_indices = torch.cat([torch.tensor([0], device=points_per_entity.device), 
-                                    torch.cumsum(points_per_entity, dim=0)[:-1]])
-            
-            for i in range(len(self.splats["translations"])):
-                start_idx = start_indices[i]
-                end_idx = start_idx + points_per_entity[i]
-                
-                # 获取当前entity的点
-                entity_means = means[start_idx:end_idx]
-                entity_scales = torch.exp(self.splats["scales"][start_idx:end_idx])
-                entity_quats = self.splats["quats"][start_idx:end_idx]
-                
-                # 应用平移变换
-                translation = self.splats["translations"][i]  # [3]
-                entity_means = entity_means + translation
-                
-                # 应用旋转变换
-                rotation = self.splats["rotations"][i]  # [3] (欧拉角)
-                # 将欧拉角转换为旋转矩阵
-                cos_rx, sin_rx = torch.cos(rotation[0]), torch.sin(rotation[0])
-                cos_ry, sin_ry = torch.cos(rotation[1]), torch.sin(rotation[1])
-                cos_rz, sin_rz = torch.cos(rotation[2]), torch.sin(rotation[2])
-                
-                # 构建旋转矩阵
-                R = torch.zeros((3, 3), device=means.device)
-                R[0, 0] = cos_ry * cos_rz
-                R[0, 1] = -cos_ry * sin_rz
-                R[0, 2] = sin_ry
-                R[1, 0] = cos_rx * sin_rz + sin_rx * sin_ry * cos_rz
-                R[1, 1] = cos_rx * cos_rz - sin_rx * sin_ry * sin_rz
-                R[1, 2] = -sin_rx * cos_ry
-                R[2, 0] = sin_rx * sin_rz - cos_rx * sin_ry * cos_rz
-                R[2, 1] = sin_rx * cos_rz + cos_rx * sin_ry * sin_rz
-                R[2, 2] = cos_rx * cos_ry
-                
-                # 应用旋转变换
-                entity_means = torch.mm(entity_means, R.T)  # [N, 3] @ [3, 3] = [N, 3]
-                
-                # 应用缩放变换
-                scale_factor = self.splats["scales"][i]  # [1]
-                entity_scales = entity_scales * scale_factor  # [N, 1]
-                
-                transformed_means.append(entity_means)
-                transformed_scales.append(entity_scales.repeat(1, 3))  # [N, 3]
-                transformed_quats.append(entity_quats)
-            
-            # 合并所有transformed的结果
-            means = torch.cat(transformed_means, dim=0)
-            scales = torch.cat(transformed_scales, dim=0)
-            quats = torch.cat(transformed_quats, dim=0)
-        else:
-            # quats = F.normalize(self.splats["quats"], dim=-1)  # [N, 4]
-            # rasterization does normalization internally
-            quats = self.splats["quats"]  # [N, 4]
-            scales = self.splats["scales"]  # [N, 1]
-            scales = torch.exp(scales)  # [N, 1]
-            # truncate the scales to be in the range of [self.cfg.subgaussian_size, self.cfg.init_scale]
-            scales = scales.repeat(1, 3)  # [N, 3]
-        opacities = torch.sigmoid(self.splats["opacities"])  # [N,]
 
-        image_ids = kwargs.pop("image_ids", None)
-        if self.cfg.app_opt:
-            colors = self.app_module(
-                features=self.splats["features"],
-                embed_ids=image_ids,
-                dirs=means[None, :, :] - camtoworlds[:, None, :3, 3],
-                sh_degree=kwargs.pop("sh_degree", self.cfg.sh_degree),
-            )
-            colors = colors + self.splats["colors"]
-            colors = torch.sigmoid(colors)
-        else:
-            colors = torch.cat([self.splats["sh0"], self.splats["shN"]], 1)  # [N, K, 3]
-
-        # add the background gs
+        # add the background gs and part of foreground gs
         if self.bg_splats is not None:
+            # 获取背景高斯点
             bg_means = self.bg_splats["means"].to(means.device)
             bg_quats = self.bg_splats["quats"].to(quats.device)
             bg_scales = torch.exp(self.bg_splats["scales"]).to(scales.device)
@@ -687,10 +694,6 @@ class Runner:
             opacities = torch.cat([opacities, bg_opacities], 0)
             colors = torch.cat([colors, bg_colors], 0)
 
-        if rasterize_mode is None:
-            rasterize_mode = "antialiased" if self.cfg.antialiased else "classic"
-        if camera_model is None:
-            camera_model = self.cfg.camera_model
         render_colors, render_alphas, info = rasterization(
             means=means,
             quats=quats,
@@ -728,35 +731,16 @@ class Runner:
         max_steps = cfg.max_steps
         init_step = 0
 
-        schedulers = [
-            # means has a learning rate schedule, that end at 0.01 of the initial value
-            torch.optim.lr_scheduler.ExponentialLR(
-                self.optimizers["means"], gamma=0.01 ** (1.0 / max_steps)
-            ),
-        ]
-        if cfg.pose_opt:
-            # pose optimization has a learning rate schedule
-            schedulers.append(
-                torch.optim.lr_scheduler.ExponentialLR(
-                    self.pose_optimizers[0], gamma=0.01 ** (1.0 / max_steps)
+        schedulers = []
+        # 为每个entity的means创建scheduler
+        for entity_idx in range(len(self.physical_params)):
+            if f"means_{entity_idx}" in self.optimizers:
+                schedulers.append(
+                    torch.optim.lr_scheduler.ExponentialLR(
+                        self.optimizers[f"means_{entity_idx}"], gamma=0.01 ** (1.0 / max_steps)
+                    )
                 )
-            )
-        if cfg.use_bilateral_grid:
-            # bilateral grid has a learning rate schedule. Linear warmup for 1000 steps.
-            schedulers.append(
-                torch.optim.lr_scheduler.ChainedScheduler(
-                    [
-                        torch.optim.lr_scheduler.LinearLR(
-                            self.bil_grid_optimizers[0],
-                            start_factor=0.01,
-                            total_iters=1000,
-                        ),
-                        torch.optim.lr_scheduler.ExponentialLR(
-                            self.bil_grid_optimizers[0], gamma=0.01 ** (1.0 / max_steps)
-                        ),
-                    ]
-                )
-            )
+     
 
         trainloader = torch.utils.data.DataLoader(
             self.trainset,
@@ -792,17 +776,9 @@ class Runner:
             image_ids = data["image_id"].to(device)
             masks = data["mask"].to(device) if "mask" in data else None  # [1, H, W]
 
-            if cfg.depth_loss:
-                points = data["points"].to(device)  # [1, M, 2]
-                depths_gt = data["depths"].to(device)  # [1, M]
+      
 
             height, width = pixels.shape[1:3]
-
-            if cfg.pose_noise:
-                camtoworlds = self.pose_perturb(camtoworlds, image_ids)
-
-            if cfg.pose_opt:
-                camtoworlds = self.pose_adjust(camtoworlds, image_ids)
 
             # sh schedule
             sh_degree_to_use = min(step // cfg.sh_degree_interval, cfg.sh_degree)
@@ -816,33 +792,16 @@ class Runner:
                 sh_degree=sh_degree_to_use,
                 near_plane=cfg.near_plane,
                 far_plane=cfg.far_plane,
-                image_ids=image_ids,
+                # image_ids=image_ids,
                 render_mode="RGB+ED" if cfg.depth_loss else "RGB",
                 masks=masks,
                 sub_gaussian=cfg.sub_gaussian,
+                physical_params=self.physical_params,
             )
             if renders.shape[-1] == 4:
                 colors, depths = renders[..., 0:3], renders[..., 3:4]
             else:
                 colors, depths = renders, None
-
-            if cfg.use_bilateral_grid:
-                grid_y, grid_x = torch.meshgrid(
-                    (torch.arange(height, device=self.device) + 0.5) / height,
-                    (torch.arange(width, device=self.device) + 0.5) / width,
-                    indexing="ij",
-                )
-                grid_xy = torch.stack([grid_x, grid_y], dim=-1).unsqueeze(0)
-                colors = slice(
-                    self.bil_grids,
-                    grid_xy.expand(colors.shape[0], -1, -1, -1),
-                    colors,
-                    image_ids.unsqueeze(-1),
-                )["rgb"]
-
-            if cfg.random_bkgd:
-                bkgd = torch.rand(1, 3, device=device)
-                colors = colors + bkgd * (1.0 - alphas)
 
             # loss
             l1loss = F.l1_loss(colors, pixels)
@@ -866,47 +825,12 @@ class Runner:
                 # 总的alpha loss
                 alpha_loss = alpha_loss_outside + alpha_loss_inside
                 loss += alpha_loss * cfg.alpha_loss_weight
-            if cfg.depth_loss:
-                # query depths from depth map
-                points = torch.stack(
-                    [
-                        points[:, :, 0] / (width - 1) * 2 - 1,
-                        points[:, :, 1] / (height - 1) * 2 - 1,
-                    ],
-                    dim=-1,
-                )  # normalize to [-1, 1]
-                grid = points.unsqueeze(2)  # [1, M, 1, 2]
-                depths = F.grid_sample(
-                    depths.permute(0, 3, 1, 2), grid, align_corners=True
-                )  # [1, 1, M, 1]
-                depths = depths.squeeze(3).squeeze(1)  # [1, M]
-                # calculate loss in disparity space
-                disp = torch.where(depths > 0.0, 1.0 / depths, torch.zeros_like(depths))
-                disp_gt = 1.0 / depths_gt  # [1, M]
-                depthloss = F.l1_loss(disp, disp_gt) * self.scene_scale
-                loss += depthloss * cfg.depth_lambda
-            if cfg.use_bilateral_grid:
-                tvloss = 10 * total_variation_loss(self.bil_grids.grids)
-                loss += tvloss
-
-            # regularizations
-            if cfg.opacity_reg > 0.0:
-                loss = (
-                    loss
-                    + cfg.opacity_reg
-                    * torch.abs(torch.sigmoid(self.splats["opacities"])).mean()
-                )
-            if cfg.scale_reg > 0.0:
-                loss = (
-                    loss
-                    + cfg.scale_reg * torch.abs(torch.exp(self.splats["scales"])).mean()
-                )
+          
             
             loss.backward()
 
             desc = f"loss={loss.item():.3f}| " f"sh degree={sh_degree_to_use}| "
-            if cfg.depth_loss:
-                desc += f"depth loss={depthloss.item():.6f}| "
+          
             if masks is not None:
                 desc += f"alpha loss={alpha_loss.item():.6f}| "
             if cfg.pose_opt and cfg.pose_noise:
@@ -921,14 +845,13 @@ class Runner:
                 self.writer.add_scalar("train/loss", loss.item(), step)
                 self.writer.add_scalar("train/l1loss", l1loss.item(), step)
                 self.writer.add_scalar("train/ssimloss", ssimloss.item(), step)
-                self.writer.add_scalar("train/num_GS", len(self.splats["means"]), step)
+                total_gs = sum(len(self.splats[f"means_{i}"]) for i in range(len(self.physical_params)))
+                self.writer.add_scalar("train/num_GS", total_gs, step)
                 self.writer.add_scalar("train/mem", mem, step)
-                if cfg.depth_loss:
-                    self.writer.add_scalar("train/depthloss", depthloss.item(), step)
+             
                 if masks is not None:
                     self.writer.add_scalar("train/alpha_loss", alpha_loss.item(), step)
-                if cfg.use_bilateral_grid:
-                    self.writer.add_scalar("train/tvloss", tvloss.item(), step)
+               
                 if cfg.tb_save_image:
                     canvas = torch.cat([pixels, colors], dim=2).detach().cpu().numpy()
                     canvas = canvas.reshape(-1, *canvas.shape[2:])
@@ -937,131 +860,45 @@ class Runner:
 
             # save checkpoint before updating the model
             if step in [i - 1 for i in cfg.save_steps] or step == max_steps - 1:
-                # 重新计算实际渲染位置，与rasterize_splats保持一致
-                anchor_points = self.splats["anchor_points"]  # [N, 3]
-                offsets = self.splats["means"]  # [N*10, 3] - 这是offsets
+                # 先保存原始的多entity格式
+                splats_raw = {}
+                for key in self.splats.keys():
+                    splats_raw[key] = self.splats[key].clone() if hasattr(self.splats[key], 'clone') else self.splats[key]
                 
-                # 获取每个entity的点数
-                points_per_entity = self.splats["points_per_entity"]
+                # 应用变换到means和scales并保存
+                splats_transformed = {}
+                for entity_idx in range(len(self.physical_params)):
+                    # 复制所有该entity的参数
+                    for key in self.splats.keys():
+                        if key.endswith(f"_{entity_idx}"):
+                            splats_transformed[key] = self.splats[key].clone() if hasattr(self.splats[key], 'clone') else self.splats[key]
+                    
+                    # 应用变换到means
+                    anchor_points = self.splats[f"anchor_points_{entity_idx}"]
+                    means = anchor_points  # 假设没有sub_gaussian
+                    
+                    translation = self.splats[f"translation_{entity_idx}"]
+                    rotation = self.splats[f"rotation_{entity_idx}"]
+                    scale_factor = self.splats[f"scale_{entity_idx}"]
+                    
+                    # 应用变换
+                    means = means + translation
+                    R = build_rotation_matrix(rotation)
+                    means = torch.mm(means, R.T)
+                    
+                    # 更新means
+                    splats_transformed[f"means_{entity_idx}"] = means
+                    splats_transformed[f"anchor_points_{entity_idx}"] = means
+                    
+                    # 应用变换到scales
+                    scales = torch.exp(self.splats[f"scales_{entity_idx}"]) * scale_factor
+                    splats_transformed[f"scales_{entity_idx}"] = torch.log(scales)
                 
-                # 为每个entity创建独立的splats字典
-                splats_per_entity = []
-                
-                # 计算每个entity的起始索引
-                start_indices = torch.cat([torch.tensor([0], device=points_per_entity.device), 
-                                        torch.cumsum(points_per_entity, dim=0)[:-1]])
-                
-                for entity_idx in range(len(self.splats["translations"])):
-                    start_idx = start_indices[entity_idx]
-                    end_idx = start_idx + points_per_entity[entity_idx]
-                    
-                    # 获取当前entity的anchor points和offsets
-                    entity_anchor_points = anchor_points[start_idx:end_idx]
-                    entity_offsets = offsets[start_idx:end_idx]
-                    
-                    # 计算实际位置
-                    if self.cfg.sub_gaussian > 0:
-                        entity_means = entity_anchor_points + torch.tanh(entity_offsets) * self.cfg.init_scale
-                    else:
-                        entity_means = entity_anchor_points
-                    
-                    # 应用enable_move变换
-                    if self.cfg.enable_move:
-                        # 应用平移变换
-                        translation = self.splats["translations"][entity_idx]
-                        entity_means = entity_means + translation
-                        
-                        # 应用旋转变换
-                        rotation = self.splats["rotations"][entity_idx]
-                        cos_rx, sin_rx = torch.cos(rotation[0]), torch.sin(rotation[0])
-                        cos_ry, sin_ry = torch.cos(rotation[1]), torch.sin(rotation[1])
-                        cos_rz, sin_rz = torch.cos(rotation[2]), torch.sin(rotation[2])
-                        
-                        # 构建旋转矩阵
-                        R = torch.zeros((3, 3), device=entity_means.device)
-                        R[0, 0] = cos_ry * cos_rz
-                        R[0, 1] = -cos_ry * sin_rz
-                        R[0, 2] = sin_ry
-                        R[1, 0] = cos_rx * sin_rz + sin_rx * sin_ry * cos_rz
-                        R[1, 1] = cos_rx * cos_rz - sin_rx * sin_ry * sin_rz
-                        R[1, 2] = -sin_rx * cos_ry
-                        R[2, 0] = sin_rx * sin_rz - cos_rx * sin_ry * cos_rz
-                        R[2, 1] = sin_rx * cos_rz + cos_rx * sin_ry * sin_rz
-                        R[2, 2] = cos_rx * cos_ry
-                        
-                        # 应用旋转变换
-                        entity_means = torch.mm(entity_means, R.T)
-                        
-                        # 应用缩放变换
-                        scale_factor = self.splats["scales"][entity_idx]
-                        base_scales = torch.exp(self.splats["scales"][start_idx:end_idx])
-                        entity_scales = base_scales * scale_factor
-                        entity_scales = torch.log(entity_scales).repeat(1, 3)
-                    else:
-                        entity_scales = self.splats["scales"][start_idx:end_idx].clone()
-                    
-                    # 获取其他参数
-                    entity_quats = self.splats["quats"][start_idx:end_idx].clone()
-                    entity_opacities = self.splats["opacities"][start_idx:end_idx].clone()
-                    entity_sh0 = self.splats["sh0"][start_idx:end_idx]
-                    entity_shN = self.splats["shN"][start_idx:end_idx]
-                    
-                    # 创建当前entity的splats字典
-                    entity_splats = {
-                        "anchor_points": entity_means,  # 保存变换后的位置作为新的anchor_points
-                        "means": entity_means,  # 保存零偏移
-                        "scales": entity_scales,
-                        "quats": entity_quats,
-                        "opacities": entity_opacities,
-                        "sh0": entity_sh0,
-                        "shN": entity_shN,
-                    }
-                    
-                    if self.cfg.enable_move:
-                        entity_splats.update({
-                            "translation": self.splats["translations"][entity_idx].clone(),
-                            "rotation": self.splats["rotations"][entity_idx].clone(),
-                            "scale": self.splats["scales"][entity_idx].clone(),
-                        })
-                    
-                    splats_per_entity.append(entity_splats)
-                
-                # 保存每个entity的splats到不同的文件
-                for entity_idx, entity_splats in enumerate(splats_per_entity):
-                    data = {
-                        "step": step,
-                        "splats": entity_splats,
-                    }
-                    if cfg.pose_opt:
-                        if world_size > 1:
-                            data["pose_adjust"] = self.pose_adjust.module.state_dict()
-                        else:
-                            data["pose_adjust"] = self.pose_adjust.state_dict()
-                    if cfg.app_opt:
-                        if world_size > 1:
-                            data["app_module"] = self.app_module.module.state_dict()
-                        else:
-                            data["app_module"] = self.app_module.state_dict()
-                    
-                    torch.save(
-                        data,
-                        f"{self.ckpt_dir}/ckpt_{step}_rank{self.world_rank}_entity_{entity_idx}.pt"
-                    )
-
-
-                mem = torch.cuda.max_memory_allocated() / 1024**3
-                stats = {
-                    "mem": mem,
-                    "ellipse_time": time.time() - global_tic,
-                    "num_GS": len(self.splats["means"]),
+                # 保存两种格式
+                data = {
+                    "step": step,
+                    "splats": splats_transformed,  # 原始的多entity格式（用于继续训练）
                 }
-                print("Step: ", step, stats)
-                with open(
-                    f"{self.stats_dir}/train_step{step:04d}_rank{self.world_rank}.json",
-                    "w",
-                ) as f:
-                    json.dump(stats, f)
-                data = {"step": step, "splats": splats_to_save}
                 if cfg.pose_opt:
                     if world_size > 1:
                         data["pose_adjust"] = self.pose_adjust.module.state_dict()
@@ -1072,84 +909,15 @@ class Runner:
                         data["app_module"] = self.app_module.module.state_dict()
                     else:
                         data["app_module"] = self.app_module.state_dict()
-                torch.save(
-                    data, f"{self.ckpt_dir}/ckpt_{step}_rank{self.world_rank}.pt"
-                )
-            if (
-                step in [i - 1 for i in cfg.ply_steps] or step == max_steps - 1
-            ) and cfg.save_ply:
-
-                if self.cfg.app_opt:
-                    # eval at origin to bake the appeareance into the colors
-                    rgb = self.app_module(
-                        features=self.splats["features"],
-                        embed_ids=None,
-                        dirs=torch.zeros_like(self.splats["means"][None, :, :]),
-                        sh_degree=sh_degree_to_use,
-                    )
-                    rgb = rgb + self.splats["colors"]
-                    rgb = torch.sigmoid(rgb).squeeze(0).unsqueeze(1)
-                    sh0 = rgb_to_sh(rgb)
-                    shN = torch.empty([sh0.shape[0], 0, 3], device=sh0.device)
-                else:
-                    sh0 = self.splats["sh0"]
-                    shN = self.splats["shN"]
-
-                means = self.splats["means"]
-                scales = self.splats["scales"]
-                quats = self.splats["quats"]
-                opacities = self.splats["opacities"]
                 
-                export_splats(
-                    means=means,
-                    scales=scales,
-                    quats=quats,
-                    opacities=opacities,
-                    sh0=sh0,
-                    shN=shN,
-                    format="ply",
-                    save_to=f"{self.ply_dir}/point_cloud_{step}.ply",
+                torch.save(
+                    data,
+                    f"{self.ckpt_dir}/ckpt_{step}_rank{self.world_rank}.pt"
                 )
 
-            # Turn Gradients into Sparse Tensor before running optimizer
-            if cfg.sparse_grad:
-                assert cfg.packed, "Sparse gradients only work with packed mode."
-                gaussian_ids = info["gaussian_ids"]
-                for k in self.splats.keys():
-                    grad = self.splats[k].grad
-                    if grad is None or grad.is_sparse:
-                        continue
-                    self.splats[k].grad = torch.sparse_coo_tensor(
-                        indices=gaussian_ids[None],  # [1, nnz]
-                        values=grad[gaussian_ids],  # [nnz, ...]
-                        size=self.splats[k].size(),  # [N, ...]
-                        is_coalesced=len(Ks) == 1,
-                    )
-
-            if cfg.visible_adam:
-                gaussian_cnt = self.splats.means.shape[0]
-                if cfg.packed:
-                    visibility_mask = torch.zeros_like(
-                        self.splats["opacities"], dtype=bool
-                    )
-                    visibility_mask.scatter_(0, info["gaussian_ids"], 1)
-                else:
-                    visibility_mask = (info["radii"] > 0).all(-1).any(0)
 
             # optimize
             for optimizer in self.optimizers.values():
-                if cfg.visible_adam:
-                    optimizer.step(visibility_mask)
-                else:
-                    optimizer.step()
-                optimizer.zero_grad(set_to_none=True)
-            for optimizer in self.pose_optimizers:
-                optimizer.step()
-                optimizer.zero_grad(set_to_none=True)
-            for optimizer in self.app_optimizers:
-                optimizer.step()
-                optimizer.zero_grad(set_to_none=True)
-            for optimizer in self.bil_grid_optimizers:
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
             for scheduler in schedulers:
@@ -1210,6 +978,7 @@ class Runner:
                 far_plane=cfg.far_plane,
                 masks=masks,
                 sub_gaussian=cfg.sub_gaussian,
+                physical_params=self.physical_params,
             )  # [1, H, W, 3]
             torch.cuda.synchronize()
             ellipse_time += max(time.time() - tic, 1e-10)
@@ -1250,10 +1019,11 @@ class Runner:
             ellipse_time /= len(valloader)
 
             stats = {k: torch.stack(v).mean().item() for k, v in metrics.items()}
+            total_gs = sum(len(self.splats[f"means_{i}"]) for i in range(len(self.physical_params)))
             stats.update(
                 {
                     "ellipse_time": ellipse_time,
-                    "num_GS": len(self.splats["means"]),
+                    "num_GS": total_gs,
                 }
             )
             if cfg.use_bilateral_grid:
@@ -1339,6 +1109,7 @@ class Runner:
                 far_plane=cfg.far_plane,
                 render_mode="RGB+ED",
                 sub_gaussian=cfg.sub_gaussian,
+                physical_params=self.physical_params,
             )  # [1, H, W, 4]
             colors = torch.clamp(renders[..., 0:3], 0.0, 1.0)  # [1, H, W, 3]
             depths = renders[..., 3:4]  # [1, H, W, 1]
@@ -1393,23 +1164,25 @@ class Runner:
         }
 
         render_colors, render_alphas, info = self.rasterize_splats(
-            camtoworlds=c2w[None],
-            Ks=K[None],
-            width=width,
-            height=height,
-            sh_degree=min(render_tab_state.max_sh_degree, self.cfg.sh_degree),
-            near_plane=render_tab_state.near_plane,
-            far_plane=render_tab_state.far_plane,
-            radius_clip=render_tab_state.radius_clip,
-            eps2d=render_tab_state.eps2d,
-            backgrounds=torch.tensor([render_tab_state.backgrounds], device=self.device)
-            / 255.0,
-            render_mode=RENDER_MODE_MAP[render_tab_state.render_mode],
-            rasterize_mode=render_tab_state.rasterize_mode,
-            camera_model=render_tab_state.camera_model,
-            sub_gaussian=self.cfg.sub_gaussian,
+                camtoworlds=c2w[None],
+                Ks=K[None],
+                width=width,
+                height=height,
+                sh_degree=min(render_tab_state.max_sh_degree, self.cfg.sh_degree),
+                near_plane=render_tab_state.near_plane,
+                far_plane=render_tab_state.far_plane,
+                radius_clip=render_tab_state.radius_clip,
+                eps2d=render_tab_state.eps2d,
+                backgrounds=torch.tensor([render_tab_state.backgrounds], device=self.device)
+                / 255.0,
+                render_mode=RENDER_MODE_MAP[render_tab_state.render_mode],
+                rasterize_mode=render_tab_state.rasterize_mode,
+                camera_model=render_tab_state.camera_model,
+                sub_gaussian=self.cfg.sub_gaussian,
+                physical_params=self.physical_params,
         )  # [1, H, W, 3]
-        render_tab_state.total_gs_count = len(self.splats["means"])
+        total_gs = sum(len(self.splats[f"means_{i}"]) for i in range(len(self.physical_params)))
+        render_tab_state.total_gs_count = total_gs
         render_tab_state.rendered_gs_count = (info["radii"] > 0).all(-1).sum().item()
 
         if render_tab_state.render_mode == "rgb":
@@ -1490,8 +1263,11 @@ def update_config_from_yaml(cfg: Config, yaml_config: Dict) -> Config:
     cfg.result_dir = yaml_config["work_dir"]+"/3d"
     cfg.bottom_threshold = yaml_config["simulator_config"]["lift_height"]
     cfg.sub_gaussian = yaml_config["sub-gaussian"]
-    cfg.init_scale = yaml_config["simulator_config"]["entities"][0]["particle_size"]
-    cfg.enable_move = yaml_config["enable_move"]
+    # 获取每个实体的init_scale
+    cfg.init_scales = [entity.get("init_scale", cfg.init_scale) for entity in yaml_config["simulator_config"]["entities"]]
+    # 获取每个实体的enable_move状态
+    cfg.entity_enable_moves = [entity.get("enable_move", False) for entity in yaml_config["simulator_config"]["entities"]]
+    cfg.rate = yaml_config["rate"] if "rate" in yaml_config else 0.0
     return cfg
 
 if __name__ == "__main__":

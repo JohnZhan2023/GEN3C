@@ -64,6 +64,7 @@ def main(config_path, round_num):
 
     # 最后才构建场景
     scene.build()
+    scene.step()
 
 
     entities = scene.entities
@@ -129,7 +130,6 @@ def main(config_path, round_num):
                 entities[i].set_dofs_velocity(vel_6d)
                 
         scene.step()
- 
     cam.start_recording()
     camera_list = config['simulator_config']['camera_list']
     scene_3d.load_camera_params(camera_list)
@@ -149,6 +149,9 @@ def main(config_path, round_num):
         elif config['scene_name'] == "jar" and hasattr(scene, 'emitter'):
             # 每帧发射液体
             scene.emitter.emit(**scene.emitter_config)
+        elif config['scene_name'] == "dumpling" and round_num == 2:
+            entity = entities[1]
+            entity = 
         
         if i % vis_frequency == 0:
             render_out = cam.render()

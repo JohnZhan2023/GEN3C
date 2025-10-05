@@ -259,10 +259,9 @@ def run(args):
     scene_3d = Scene_3d(work_dir, config=args.config)
 
     scene_3d.load_camera_params(args.camera_list)
-    if args.config["scene_name"] in ["None", "venice", "snow_man", "cloth", "jam_2"]:
-        gaussians.load_normal_background(work_dir, T, add_foreground=True)
-    else:
-        gaussians.load_normal_background(work_dir, T)
+
+    gaussians.load_normal_background(work_dir, T, add_foreground=True)
+
 
     #=========================== 优化背景高斯点 ===========================
     if OPTIMIZE_BG_DYNAMICS:
@@ -703,7 +702,7 @@ if __name__ == "__main__":
         args.camera_list = config["optimization_config"]["camera_list"]
         args.sdedit_strength = config["optimization_config"]["round_config"][args.round_num-1]["sdedit_strength"]
         args.sub_gaussian = config["sub-gaussian"]
-        args.init_scale = config["simulator_config"]["entities"][0]["particle_size"]
+        args.init_scale = config["simulator_config"]["particle_size"]
         args.sam_prompt = config["optimization_config"]["sam_prompt"]
         args.num_inference_steps_bg = config["optimization_config"]["num_inference_steps_bg"]
         args.front_l1_loss_weight = config["optimization_config"]["front_l1_loss_weight"]

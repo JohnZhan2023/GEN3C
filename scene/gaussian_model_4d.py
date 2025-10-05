@@ -28,16 +28,49 @@ import trimesh
 import numpy as np
 import matplotlib.pyplot as plt
 import cv2
+from typing import List
 
-def load_physical_params(phys_dir: str, frame_id: int) -> torch.Tensor:
-    """加载physical_params作为前景高斯点"""
-    params_path = os.path.join(phys_dir, f"{frame_id:04d}.npy")
-    params = np.load(params_path)
-    if params.shape[0] == 3:
-        params = params[None, ...]
-    elif len(params.shape) == 2:
-        params = params[None, ...]
-    return torch.from_numpy(params).float()
+def load_physical_params(phys_dir: str, frame_id: int) -> List[torch.Tensor]:
+    """
+    加载physical_params作为前景高斯点
+    支持多个entity，返回每个entity的参数列表
+    
+    Returns:
+        List[torch.Tensor]: 每个entity的参数，每个元素形状为[2, N, 3]（位置和速度）
+    """
+    all_params = []
+    entity_idx = 0
+    
+    while True:
+        entity_dir = os.path.join(phys_dir, f"entity_{entity_idx}")
+        if not os.path.exists(entity_dir):
+            break
+        
+        params_path = os.path.join(entity_dir, f"{frame_id:04d}.npy")
+        if not os.path.exists(params_path):
+            break
+        
+        params = np.load(params_path)
+        if params.shape[0] == 3:
+            params = params[None, ...]
+        elif len(params.shape) == 2:
+            params = params[None, ...]
+        
+        all_params.append(torch.from_numpy(params).float())
+        entity_idx += 1
+    
+    if len(all_params) == 0:
+        # 如果没有找到entity目录，尝试直接加载（兼容旧格式）
+        params_path = os.path.join(phys_dir, f"{frame_id:04d}.npy")
+        params = np.load(params_path)
+        if params.shape[0] == 3:
+            params = params[None, ...]
+        elif len(params.shape) == 2:
+            params = params[None, ...]
+        return [torch.from_numpy(params).float()]
+    
+    # 返回列表，不拼接
+    return all_params
 
 def analyze_tensor_stats(name, tensor):
     arr = tensor.detach().cpu().numpy()
@@ -103,15 +136,15 @@ class GaussianModel:
         z_values = fg_xyz[:, 2]
         sorted_z, _ = torch.sort(z_values)
         if rate < 0:
-            rate = 1 + rate
-        idx = int(len(sorted_z) * rate)
+            rate_ = 1 + rate
+        idx = int(len(sorted_z) * rate_)
         z_quarter = sorted_z[idx].item()
         if rate>0:
-            mask = z_values <= z_quarter
+            mask = z_values > z_quarter
         elif rate == 0:
             mask = z_values >= 10000.0
         else:
-            mask = z_values >= z_quarter
+            mask = z_values < z_quarter
 
         fg_xyz = fg_xyz[mask]
 
@@ -228,175 +261,160 @@ class GaussianModel:
         # set the foreground gs using the first frame
         if not gs_representation and not emitter_representation:
             gs_dir = os.path.join(work_dir, "3d", "ckpts")
-            first_frame_gs = torch.load(os.path.join(gs_dir, "ckpt_9999_rank0.pt"))['splats']
+            first_frame_gs_raw = torch.load(os.path.join(gs_dir, "ckpt_9999_rank0.pt"))['splats']
+            # 检测有多少个entity
+            self.num_entities = len(self.config["simulator_config"]["entities"])
         elif emitter_representation:
-            first_frame_gs = {}
+            first_frame_gs_raw = {}
+            self.num_entities = 1
         else:
             gs_dir = os.path.join(work_dir, "foreground", "foreground.pt")
-            first_frame_gs = torch.load(gs_dir)['splats']
+            first_frame_gs_raw = torch.load(gs_dir)['splats']
+            self.num_entities = 1
 
-
-
-        # 加载所有帧的physical params作为anchor points
+        # 加载所有帧的physical params作为anchor points（每个entity分开）
         physical_params_dir = os.path.join(work_dir, "physical_params", f"round_1")
-        physical_params_files = [f for f in os.listdir(physical_params_dir) if f.endswith('.npy')]
-        physical_params_files.sort()
         self.num_frames = 49
-        physic_initial_points = load_physical_params(physical_params_dir, 0)[0]
+        
+        # 加载每个entity的初始物理参数
+        physic_initial_points_list = load_physical_params(physical_params_dir, 0)  # List of [2, N, 3]
+        self.physic_initial_points_list = [params[0] for params in physic_initial_points_list]  # List of [N, 3]
+        
+        # 获取每个entity的is_rigid_body标志
+        self.entity_is_rigid = [entity.get("is_rigid_body", False) for entity in self.config["simulator_config"]["entities"]]
 
-        if emitter_representation:
-            # 对于jar场景，每个物理粒子对应10个高斯球
-            gaussians_per_particle = 30
-            num_particles = physic_initial_points.shape[0]
-            total_gaussians = num_particles * gaussians_per_particle
+        # 为每个entity初始化参数
+        for entity_idx in range(self.num_entities):
+            # 为刚体entity添加变换参数
+            if self.entity_is_rigid[entity_idx]:
+                for frame_id in range(self.num_frames):
+                    setattr(self, f"rigid_rotation_{entity_idx}_{frame_id:03d}", nn.Parameter(
+                        torch.tensor([1.0, 0.0, 0.0, 0.0], device="cuda"), requires_grad=True
+                    ))
+                    setattr(self, f"rigid_translation_{entity_idx}_{frame_id:03d}", nn.Parameter(
+                        torch.zeros(3, device="cuda"), requires_grad=True
+                    ))
             
-            print(f"emitter initial points shape: {physic_initial_points.shape}")
-            print(f"Creating {gaussians_per_particle} gaussians per particle, total: {total_gaussians}")
-            
-            # 复制每个物理粒子10次
-            means = physic_initial_points.cuda().repeat_interleave(gaussians_per_particle, dim=0)
-            
-            # 为每个高斯球添加小的随机偏移，使它们不完全重叠
-            # 使用固定种子确保每次运行结果一致
-            torch.manual_seed(42)
-            offset_scale = self.config["simulator_config"]['entities'][0]['particle_size'] * 0.1
-            random_offsets = torch.randn_like(means) * offset_scale
-            means = means + random_offsets
-            
-            # 球形缩放 - 所有三个维度相同大小，复制到所有高斯球
-            base_scaling = torch.logit(torch.ones(num_particles, 3) * self.config["simulator_config"]['entities'][0]['particle_size']/2.0)
-            scaling = base_scaling.repeat_interleave(gaussians_per_particle, dim=0)
-            
-            # 颜色设置，复制到所有高斯球
-            sh0 = torch.zeros(total_gaussians, 1, 3)
-            preset_sh0 = self.config["simulator_config"]['entities'][0]['sh0']
-            sh0[..., 0] = preset_sh0[0]  # R
-            sh0[..., 1] = preset_sh0[1]  # G
-            sh0[..., 2] = preset_sh0[2]  # B
-            
-            # 球形四元数，复制到所有高斯球
-            quats = torch.zeros(total_gaussians, 4)
-            quats[..., 0] = 1.0  # w分量为1，其他为0表示无旋转
-            
-            # 完全不透明，复制到所有高斯球
-            opacities = torch.logit(torch.ones(total_gaussians) * 0.99)
-            
-            first_frame_gs = {
-                'means': means,
-                'scales': scaling,
-                'sh0': sh0,
-                'quats': quats,
-                'opacities': opacities,
-            }
-        if not gs_representation and not emitter_representation:
-            means = first_frame_gs['anchor_points'].cuda().clone()
-        else:
-            means = first_frame_gs['means'].cuda().clone()
-        # 初始化刚体变换参数（如果场景是刚体）
-        self.is_rigid_body = self.config['scene_name'] in ["apple"]
-        if self.is_rigid_body:
-            # 初始化旋转参数（四元数形式）
+            # 为每一帧初始化anchor_points和xyz
             for frame_id in range(self.num_frames):
-                setattr(self, f"rigid_rotation_{frame_id:03d}", nn.Parameter(
-                    torch.tensor([1.0, 0.0, 0.0, 0.0], device="cuda"), requires_grad=True
-                ))
-                # 初始化平移参数
-                setattr(self, f"rigid_translation_{frame_id:03d}", nn.Parameter(
-                    torch.zeros(3, device="cuda"), requires_grad=True
-                ))
-
-        for frame_id in range(self.num_frames):
-
-            genesis_points = load_physical_params(physical_params_dir, frame_id*self.config['simulator_config']['vis_frequency'])[0]
-            if not emitter_representation:
-                t_xyz = means + genesis_points.cuda() - physic_initial_points.cuda()
-
-                anchor_points = t_xyz.clone().detach().cuda()
-                anchor_points.requires_grad_(False)
-            else:
-                # 复制每个物理粒子的位置10次
-                t_xyz = genesis_points.cuda().repeat_interleave(gaussians_per_particle, dim=0)
+                genesis_points_list = load_physical_params(physical_params_dir, frame_id*self.config['simulator_config']['vis_frequency'])
+                genesis_points = genesis_points_list[entity_idx][0]  # [N, 3]
                 
-                # 为每个高斯球添加相同的随机偏移（与初始化时保持一致）
-                torch.manual_seed(42)  # 使用固定种子确保每帧的偏移保持一致
-                self.meta_ball_size = self.config["simulator_config"]['entities'][0]['particle_size']
-                random_offsets = torch.randn_like(t_xyz)
-                t_xyz = random_offsets
+                if not emitter_representation:
+                    # 获取初始means
+                    if f"anchor_points_{entity_idx}" in first_frame_gs_raw:
+                        initial_means = first_frame_gs_raw[f"anchor_points_{entity_idx}"].cuda()
+                    else:
+                        initial_means = self.physic_initial_points_list[entity_idx].cuda()
+                    
+                    t_xyz = initial_means + genesis_points.cuda() - self.physic_initial_points_list[entity_idx].cuda()
+                    anchor_points = t_xyz.clone().detach().cuda()
+                    anchor_points.requires_grad_(False)
+                else:
+                    # emitter的处理逻辑保持不变
+                    gaussians_per_particle = 30
+                    t_xyz = genesis_points.cuda().repeat_interleave(gaussians_per_particle, dim=0)
+                    torch.manual_seed(42)
+                    self.meta_ball_size = self.config["simulator_config"]['particle_size']
+                    random_offsets = torch.randn_like(t_xyz)
+                    t_xyz = random_offsets
+                    anchor_points = genesis_points.clone().detach().cuda().repeat_interleave(gaussians_per_particle, dim=0)
+                    mask = anchor_points.norm(dim=-1) < 100
+                    setattr(self, f"mask_{entity_idx}_{frame_id:03d}", mask)
                 
-                # anchor points也要复制10份，但不加偏移
-                anchor_points = genesis_points.clone().detach().cuda().repeat_interleave(gaussians_per_particle, dim=0)
-
+                setattr(self, f"t_xyz_{entity_idx}_{frame_id:03d}", nn.Parameter(t_xyz.clone().detach(), requires_grad=True))
+                setattr(self, f"anchor_points_{entity_idx}_{frame_id:03d}", anchor_points)
                 
-                # set the mask to let the extremely large gaussians not be visible
-                mask = anchor_points.norm(dim=-1) < 100
-                setattr(self, f"mask_{frame_id:03d}", mask)
-            setattr(self, f"t_xyz_{frame_id:03d}", nn.Parameter(t_xyz.clone().detach(), requires_grad=True))
-            setattr(self, f"anchor_points_{frame_id:03d}", anchor_points)
-
-            if frame_id == 0:
-                setattr(self, f"scaling_{frame_id:03d}", nn.Parameter(first_frame_gs['scales'].cuda(), requires_grad=True))
-                setattr(self, f"sh0_{frame_id:03d}", nn.Parameter(first_frame_gs['sh0'].cuda(), requires_grad=True))
-                setattr(self, f"t_rotation_{frame_id:03d}", nn.Parameter(first_frame_gs['quats'].cuda(), requires_grad=True))
-                num_gaussians = first_frame_gs['opacities'].shape[0]
-                setattr(self, f"opacity_{frame_id:03d}", nn.Parameter(first_frame_gs['opacities'].clone().cuda().unsqueeze(1), requires_grad=True))
-                setattr(self, f"t0_{frame_id:03d}", torch.nn.Parameter(torch.ones(num_gaussians, dtype=torch.float32, device="cuda")*24, requires_grad=True))
-                setattr(self, f"duration_{frame_id:03d}", torch.nn.Parameter(torch.full((num_gaussians,), 49.0, dtype=torch.float32, device="cuda"), requires_grad=True))
+                # 只在第一帧初始化共享参数
+                if frame_id == 0:
+                    if not emitter_representation and f"sh0_{entity_idx}" in first_frame_gs_raw:
+                        setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw[f"scales_{entity_idx}"].cuda(), requires_grad=True))
+                        setattr(self, f"sh0_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw[f"sh0_{entity_idx}"].cuda(), requires_grad=True))
+                        setattr(self, f"t_rotation_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw[f"quats_{entity_idx}"].cuda(), requires_grad=True))
+                        num_gaussians = first_frame_gs_raw[f"opacities_{entity_idx}"].shape[0]
+                        setattr(self, f"opacity_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw[f"opacities_{entity_idx}"].clone().cuda().unsqueeze(1), requires_grad=True))
+                    else:
+                        # emitter的初始化逻辑
+                        num_particles = self.physic_initial_points_list[entity_idx].shape[0]
+                        total_gaussians = num_particles * gaussians_per_particle
+                        base_scaling = torch.logit(torch.ones(total_gaussians, 3, device="cuda") * self.config["simulator_config"]['particle_size']/2.0)
+                        setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", nn.Parameter(base_scaling, requires_grad=True))
+                        
+                        sh0 = torch.zeros(total_gaussians, 1, 3, device="cuda")
+                        preset_sh0 = self.config["simulator_config"]['entities'][0]['sh0']
+                        sh0[..., 0] = preset_sh0[0]
+                        sh0[..., 1] = preset_sh0[1]
+                        sh0[..., 2] = preset_sh0[2]
+                        setattr(self, f"sh0_{entity_idx}_{frame_id:03d}", nn.Parameter(sh0, requires_grad=True))
+                        
+                        quats = torch.zeros(total_gaussians, 4, device="cuda")
+                        quats[..., 0] = 1.0
+                        setattr(self, f"t_rotation_{entity_idx}_{frame_id:03d}", nn.Parameter(quats, requires_grad=True))
+                        
+                        opacities = torch.logit(torch.ones(total_gaussians, 1, device="cuda") * 0.99)
+                        setattr(self, f"opacity_{entity_idx}_{frame_id:03d}", nn.Parameter(opacities, requires_grad=True))
+                        num_gaussians = total_gaussians
+                    
+                    setattr(self, f"t0_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(torch.ones(num_gaussians, dtype=torch.float32, device="cuda")*24, requires_grad=True))
+                    setattr(self, f"duration_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(torch.full((num_gaussians,), 49.0, dtype=torch.float32, device="cuda"), requires_grad=True))
 
         return True
 
     def load_from_work_dir_further(self, work_dir, round_num = 1):
         self.work_dir = work_dir
-        # set the foreground gs using the first frame
+        # 加载上一轮的generative simulation结果
         print("load generative simulation from ", os.path.join(work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
-        first_frame_gs = torch.load(os.path.join(work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
-
-
-        scales = first_frame_gs['scaling'].cuda() 
-        rotation = F.normalize(first_frame_gs['rotation'].cuda(), dim=-1) 
-        xyzs = first_frame_gs['xyz'].cuda() 
-        opacities = first_frame_gs['opacities'].cuda()
-        shs = first_frame_gs['shs'].cuda() 
-        combined_opacity = first_frame_gs['combined_opacity'].cuda()
-        t0 = first_frame_gs['t0'].cuda()
-        duration = first_frame_gs['duration'].cuda()
-        # minus the t0 with 49
-        offset_t0 = t0 - 49
-    
-        # 加载所有帧的physical params作为anchor points
+        entities_data = torch.load(os.path.join(work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
+        
+        self.num_entities = len(self.config["simulator_config"]["entities"])
+        self.entity_is_rigid = [entity.get("is_rigid_body", False) for entity in self.config["simulator_config"]["entities"]]
+        
+        # 加载所有帧的physical params
         physical_params_dir = os.path.join(work_dir, "physical_params", f"round_{round_num}")
-        physical_params_files = [f for f in os.listdir(physical_params_dir) if f.endswith('.npy')]
-        physical_params_files.sort()
         self.num_frames = 49
-
-        physic_initial_points = load_physical_params(physical_params_dir, 0)[0]
-
-        # 初始化刚体变换参数（如果场景是刚体）
-        self.is_rigid_body = self.config['scene_name'] in ["apple"]
-        if self.is_rigid_body:
-            # 初始化旋转参数（四元数形式）
+        
+        # 加载每个entity的初始物理参数
+        physic_initial_points_list = load_physical_params(physical_params_dir, 0)
+        self.physic_initial_points_list = [params[0] for params in physic_initial_points_list]
+        
+        # 为每个entity初始化参数
+        for entity_idx, entity_data in enumerate(entities_data):
+            scales = entity_data['scaling'].cuda()
+            rotation = F.normalize(entity_data['rotation'].cuda(), dim=-1)
+            xyzs = entity_data['xyz'].cuda()
+            opacities = entity_data['opacities'].cuda()
+            shs = entity_data['shs'].cuda()
+            t0 = entity_data['t0'].cuda()
+            duration = entity_data['duration'].cuda()
+            offset_t0 = t0 - 49
+            
+            # 如果是刚体，初始化变换参数
+            if self.entity_is_rigid[entity_idx]:
+                for frame_id in range(self.num_frames):
+                    setattr(self, f"rigid_rotation_{entity_idx}_{frame_id:03d}", nn.Parameter(
+                        torch.tensor([1.0, 0.0, 0.0, 0.0], device="cuda"), requires_grad=True
+                    ))
+                    setattr(self, f"rigid_translation_{entity_idx}_{frame_id:03d}", nn.Parameter(
+                        torch.zeros(3, device="cuda"), requires_grad=True
+                    ))
+            
+            # 对每一帧设置anchor points和means
             for frame_id in range(self.num_frames):
-                setattr(self, f"rigid_rotation_{frame_id:03d}", nn.Parameter(
-                    torch.tensor([1.0, 0.0, 0.0, 0.0], device="cuda"), requires_grad=True
-                ))
-                # 初始化平移参数
-                setattr(self, f"rigid_translation_{frame_id:03d}", nn.Parameter(
-                    torch.zeros(3, device="cuda"), requires_grad=True
-                ))
-
-        # 对每一帧设置anchor points和means
-        for frame_id in range(self.num_frames):
-            genesis_points = load_physical_params(physical_params_dir, frame_id*8)[0]
-            t_xyz = xyzs + genesis_points.cuda() - physic_initial_points.cuda()
-            setattr(self, f"t_xyz_{frame_id:03d}", nn.Parameter(t_xyz.clone().detach(), requires_grad=True))
-            setattr(self, f"anchor_points_{frame_id:03d}", t_xyz.clone().detach())
-            if frame_id == 0:
-                num_gaussians = xyzs.shape[0]
-                setattr(self, f"opacity_{frame_id:03d}", torch.nn.Parameter(opacities.clone(), requires_grad=True))
-                setattr(self, f"t_rotation_{frame_id:03d}", torch.nn.Parameter(rotation.clone(), requires_grad=True))
-                setattr(self, f"sh0_{frame_id:03d}", torch.nn.Parameter(shs.clone(), requires_grad=True))
-                setattr(self, f"scaling_{frame_id:03d}", torch.nn.Parameter(scales.clone(), requires_grad=True))
-                setattr(self, f"t0_{frame_id:03d}", torch.nn.Parameter(offset_t0.clone(), requires_grad=True))
-                setattr(self, f"duration_{frame_id:03d}", torch.nn.Parameter(duration.clone(), requires_grad=True))
+                genesis_points_list = load_physical_params(physical_params_dir, frame_id*8)
+                genesis_points = genesis_points_list[entity_idx][0]
+                t_xyz = xyzs + genesis_points.cuda() - self.physic_initial_points_list[entity_idx].cuda()
+                
+                setattr(self, f"t_xyz_{entity_idx}_{frame_id:03d}", nn.Parameter(t_xyz.clone().detach(), requires_grad=True))
+                setattr(self, f"anchor_points_{entity_idx}_{frame_id:03d}", t_xyz.clone().detach())
+                
+                if frame_id == 0:
+                    num_gaussians = xyzs.shape[0]
+                    setattr(self, f"opacity_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(opacities.clone(), requires_grad=True))
+                    setattr(self, f"t_rotation_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(rotation.clone(), requires_grad=True))
+                    setattr(self, f"sh0_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(shs.clone(), requires_grad=True))
+                    setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(scales.clone(), requires_grad=True))
+                    setattr(self, f"t0_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(offset_t0.clone(), requires_grad=True))
+                    setattr(self, f"duration_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(duration.clone(), requires_grad=True))
 
         return True
 
@@ -422,107 +440,82 @@ class GaussianModel:
         
         optimize_params = []
         
-        # 根据physical_bone_mask设置前景高斯点的优化策略
-        for t_idx in range(frames_num):
-            xyz = getattr(self, f"t_xyz_{t_idx:03d}")
-            
-            # 如果是刚体场景，不优化xyz坐标
-            if hasattr(self, 'is_rigid_body') and self.is_rigid_body:
-                xyz.requires_grad_(False)
+        # 为每个entity设置优化参数
+        for entity_idx in range(self.num_entities):
+            for t_idx in range(frames_num):
+                xyz = getattr(self, f"t_xyz_{entity_idx}_{t_idx:03d}")
                 
-                # 添加刚体变换参数的优化
-                rigid_rotation = getattr(self, f"rigid_rotation_{t_idx:03d}")
-                rigid_translation = getattr(self, f"rigid_translation_{t_idx:03d}")
-                
-                optimize_params.extend([
-                    {
-                        "params": rigid_rotation,
-                        "lr": 1e-3,
-                        "name": f"rigid_rotation_{t_idx:03d}",
-                    },
-                    {
-                        "params": rigid_translation,
-                        "lr": 1e-3,
-                        "name": f"rigid_translation_{t_idx:03d}",
-                    }
-                ])
-                rigid_rotation.requires_grad_(True)
-                rigid_translation.requires_grad_(True)
-            else:
-                
-                optimize_params.append({
-                    "params": xyz,
-                    "lr": 3e-5,
-                    "name": f"xyz_{t_idx:03d}",
-                })
-                xyz.requires_grad_(True)
+                # 如果是刚体entity，不优化xyz坐标，而是优化刚体变换参数
+                if self.entity_is_rigid[entity_idx]:
+                    xyz.requires_grad_(False)
+                    
+                    # 添加刚体变换参数的优化
+                    rigid_rotation = getattr(self, f"rigid_rotation_{entity_idx}_{t_idx:03d}")
+                    rigid_translation = getattr(self, f"rigid_translation_{entity_idx}_{t_idx:03d}")
+                    
+                    optimize_params.extend([
+                        {
+                            "params": rigid_rotation,
+                            "lr": 1e-3,
+                            "name": f"rigid_rotation_{entity_idx}_{t_idx:03d}",
+                        },
+                        {
+                            "params": rigid_translation,
+                            "lr": 1e-3,
+                            "name": f"rigid_translation_{entity_idx}_{t_idx:03d}",
+                        }
+                    ])
+                    rigid_rotation.requires_grad_(True)
+                    rigid_translation.requires_grad_(True)
+                else:
+                    # 非刚体entity，优化xyz坐标
+                    optimize_params.append({
+                        "params": xyz,
+                        "lr": 3e-5,
+                        "name": f"xyz_{entity_idx}_{t_idx:03d}",
+                    })
+                    xyz.requires_grad_(True)
 
-            if t_idx == 0:  # 只在第一帧设置其他参数
-                sh0 = getattr(self, f"sh0_{t_idx:03d}")
-                
-                # 调试：检查sh0是否为leaf tensor
-                if not sh0.is_leaf:
-                    print(f"ERROR: sh0_{t_idx:03d} is not a leaf tensor!")
-                    print(f"  - is_leaf: {sh0.is_leaf}")
-                    print(f"  - requires_grad: {sh0.requires_grad}")
-                    print(f"  - grad_fn: {sh0.grad_fn}")
-                    raise ValueError(f"sh0_{t_idx:03d} is not a leaf tensor")
-                
-                # 球谐系数参数 - 所有点都可以优化
-                optimize_params.append({
-                    "params": sh0,
-                    "lr": 2e-2,
-                    "name": f"sh0_{t_idx:03d}",
-                })
-                sh0.requires_grad_(True)
-
-                opacity = getattr(self, f"opacity_{t_idx:03d}")
-                t0 = getattr(self, f"t0_{t_idx:03d}")
-                duration = getattr(self, f"duration_{t_idx:03d}")
-                scaling = getattr(self, f"scaling_{t_idx:03d}")
-                
-                # 调试：检查所有参数是否为leaf tensor
-                params_to_check = [
-                    (opacity, f"opacity_{t_idx:03d}"),
-                    (t0, f"t0_{t_idx:03d}"),
-                    (duration, f"duration_{t_idx:03d}"),
-                    (scaling, f"scaling_{t_idx:03d}")
-                ]
-                
-                for param, name in params_to_check:
-                    if not param.is_leaf:
-                        print(f"ERROR: {name} is not a leaf tensor!")
-                        print(f"  - is_leaf: {param.is_leaf}")
-                        print(f"  - requires_grad: {param.requires_grad}")
-                        print(f"  - grad_fn: {param.grad_fn}")
-                        raise ValueError(f"{name} is not a leaf tensor")
-                
-                optimize_params.extend([
-                    {
-                        "params": opacity,
-                        "lr": 2e-2,
-                        "name": f"opacity_{t_idx:03d}",
-                    },
-                    {
-                        "params": t0,
-                        "lr": 1.0,
-                        "name": f"t0_{t_idx:03d}",
-                    },
-                    {
-                        "params": duration,
-                        "lr": 1.0,
-                        "name": f"duration_{t_idx:03d}",
-                    },
-                    {
-                        "params": scaling,
-                        "lr": 0,
-                        "name": f"scaling_{t_idx:03d}",
-                    }
-                ])
-                opacity.requires_grad_(True)
-                t0.requires_grad_(True)
-                duration.requires_grad_(True)
-                scaling.requires_grad_(True)
+                # 只在第一帧设置其他参数
+                if t_idx == 0:
+                    sh0 = getattr(self, f"sh0_{entity_idx}_{t_idx:03d}")
+                    opacity = getattr(self, f"opacity_{entity_idx}_{t_idx:03d}")
+                    t0 = getattr(self, f"t0_{entity_idx}_{t_idx:03d}")
+                    duration = getattr(self, f"duration_{entity_idx}_{t_idx:03d}")
+                    scaling = getattr(self, f"scaling_{entity_idx}_{t_idx:03d}")
+                    
+                    optimize_params.extend([
+                        {
+                            "params": sh0,
+                            "lr": 2e-2,
+                            "name": f"sh0_{entity_idx}_{t_idx:03d}",
+                        },
+                        {
+                            "params": opacity,
+                            "lr": 2e-2,
+                            "name": f"opacity_{entity_idx}_{t_idx:03d}",
+                        },
+                        {
+                            "params": t0,
+                            "lr": 1.0,
+                            "name": f"t0_{entity_idx}_{t_idx:03d}",
+                        },
+                        {
+                            "params": duration,
+                            "lr": 1.0,
+                            "name": f"duration_{entity_idx}_{t_idx:03d}",
+                        },
+                        {
+                            "params": scaling,
+                            "lr": 0,
+                            "name": f"scaling_{entity_idx}_{t_idx:03d}",
+                        }
+                    ])
+                    sh0.requires_grad_(True)
+                    opacity.requires_grad_(True)
+                    t0.requires_grad_(True)
+                    duration.requires_grad_(True)
+                    scaling.requires_grad_(True)
 
 
         self.optimizer = torch.optim.Adam(optimize_params, lr=0.008, eps=1e-15, betas=(0.0, 0.99))
@@ -557,51 +550,58 @@ class GaussianModel:
 ###### ------------------ Getters ------------------ ######
 
     def get_rotation(self, t=0):
-        """获取指定帧的旋转"""
-        rotation = getattr(self, f"t_rotation_{0:03d}")
-        if hasattr(self, 'tool_gs'):
-            tool_rotation = self.tool_gs['quats']
-            rotation = torch.cat([rotation, tool_rotation], dim=0)
-            return rotation
-        if hasattr(self, f"mask_{t:03d}"):
-            mask = getattr(self, f"mask_{t:03d}")
-            rotation = rotation[mask]
+        """获取指定帧的旋转，遍历所有entity"""
+        all_rotations = []
+        for entity_idx in range(self.num_entities):
+            rotation = getattr(self, f"t_rotation_{entity_idx}_{0:03d}")
+            if hasattr(self, f"mask_{entity_idx}_{t:03d}"):
+                mask = getattr(self, f"mask_{entity_idx}_{t:03d}")
+                rotation = rotation[mask]
+            all_rotations.append(rotation)
+        
+        rotation = torch.cat(all_rotations, dim=0)
         return rotation
     
     def get_xyz(self, t=0):
-        """获取指定帧的高斯点位置
+        """获取指定帧的高斯点位置，遍历所有entity
         
         Returns:
-            torch.Tensor: 前景点的实际位置，通过anchor points + tanh(offset) * init_scale计算得到
+            torch.Tensor: 前景点的实际位置
         """
-
-        xyz = getattr(self, f"t_xyz_{t:03d}")  # [N, 3]
-        if hasattr(self, 'meta_ball_size'):
-            anchor_points = getattr(self, f"anchor_points_{t:03d}")
-            xyz = anchor_points + torch.tanh(xyz) * self.meta_ball_size
+        all_xyz = []
+        for entity_idx in range(self.num_entities):
+            xyz = getattr(self, f"t_xyz_{entity_idx}_{t:03d}")  # [N, 3]
+            
+            if hasattr(self, 'meta_ball_size'):
+                anchor_points = getattr(self, f"anchor_points_{entity_idx}_{t:03d}")
+                xyz = anchor_points + torch.tanh(xyz) * self.meta_ball_size
+            
+            # 如果是刚体entity，应用刚体变换
+            if self.entity_is_rigid[entity_idx]:
+                xyz = self.apply_rigid_transform(xyz, entity_idx, t)
+            
+            if hasattr(self, f"mask_{entity_idx}_{t:03d}"):
+                mask = getattr(self, f"mask_{entity_idx}_{t:03d}")
+                xyz = xyz[mask]
+            
+            all_xyz.append(xyz)
         
-        # 如果是刚体场景，应用刚体变换
-        if hasattr(self, 'is_rigid_body') and self.is_rigid_body:
-            xyz = self.apply_rigid_transform(xyz, t)
-        
-        if hasattr(self, f"mask_{t:03d}"):
-            mask = getattr(self, f"mask_{t:03d}")
-            xyz = xyz[mask]
-        return xyz
+        return torch.cat(all_xyz, dim=0)
 
-    def apply_rigid_transform(self, xyz, t):
+    def apply_rigid_transform(self, xyz, entity_idx, t):
         """应用刚体变换到xyz坐标
         
         Args:
             xyz: 原始xyz坐标 [N, 3]
+            entity_idx: entity索引
             t: 时间帧
             
         Returns:
             torch.Tensor: 变换后的xyz坐标
         """
         # 获取旋转和平移参数
-        rotation_quat = getattr(self, f"rigid_rotation_{t:03d}")  # [4]
-        translation = getattr(self, f"rigid_translation_{t:03d}")  # [3]
+        rotation_quat = getattr(self, f"rigid_rotation_{entity_idx}_{t:03d}")  # [4]
+        translation = getattr(self, f"rigid_translation_{entity_idx}_{t:03d}")  # [3]
         
         # 归一化四元数
         rotation_quat = F.normalize(rotation_quat, dim=0)
@@ -635,74 +635,83 @@ class GaussianModel:
         return rotation_matrix
 
     def get_anchor_points(self, t=0):
-        """获取指定帧的anchor points"""
-        anchor_points = getattr(self, f"anchor_points_{t:03d}")
-        if hasattr(self, f"mask_{t:03d}"):
-            mask = getattr(self, f"mask_{t:03d}")
-            anchor_points = anchor_points[mask]
-        return anchor_points
+        """获取指定帧的anchor points，遍历所有entity"""
+        all_anchor_points = []
+        for entity_idx in range(self.num_entities):
+            anchor_points = getattr(self, f"anchor_points_{entity_idx}_{t:03d}")
+            if hasattr(self, f"mask_{entity_idx}_{t:03d}"):
+                mask = getattr(self, f"mask_{entity_idx}_{t:03d}")
+                anchor_points = anchor_points[mask]
+            all_anchor_points.append(anchor_points)
+        return torch.cat(all_anchor_points, dim=0)
 
     def get_features(self, t=0):
-        """获取指定帧的特征（球谐系数）"""
-
-        sh0 = getattr(self, f"sh0_{0:03d}")
-        features = sh0
-        if hasattr(self, 'tool_gs'):
-            tool_sh0 = self.tool_gs['sh0']
-            features = torch.cat([features, tool_sh0], dim=0)
-        if hasattr(self, f"mask_{t:03d}"):
-            mask = getattr(self, f"mask_{t:03d}")
-            features = features[mask]
+        """获取指定帧的特征（球谐系数），遍历所有entity"""
+        all_features = []
+        for entity_idx in range(self.num_entities):
+            sh0 = getattr(self, f"sh0_{entity_idx}_{0:03d}")
+            if hasattr(self, f"mask_{entity_idx}_{t:03d}"):
+                mask = getattr(self, f"mask_{entity_idx}_{t:03d}")
+                sh0 = sh0[mask]
+            all_features.append(sh0)
+        
+        features = torch.cat(all_features, dim=0)
+    
         return features
     
     def get_opacity(self, t=0):
-        """获取指定帧的不透明度，包含空间和时间不透明度
+        """获取指定帧的不透明度，遍历所有entity
         
         Args:
             t: 当前时间点
             
         Returns:
-            torch.Tensor: 最终的不透明度，由空间不透明度和时间不透明度相乘得到
+            torch.Tensor: 最终的不透明度
         """
-        # 空间不透明度
-        opacity = getattr(self, f"opacity_{0:03d}")  # 使用第0帧的opacity
-        spatial_opacity = torch.sigmoid(opacity).squeeze(1)
+        all_opacities = []
+        for entity_idx in range(self.num_entities):
+            opacity = getattr(self, f"opacity_{entity_idx}_{0:03d}")
+            spatial_opacity = torch.sigmoid(opacity).squeeze(1)
+            
+            t0 = getattr(self, f"t0_{entity_idx}_{0:03d}")
+            duration = getattr(self, f"duration_{entity_idx}_{0:03d}")
+            t_current = torch.tensor(t, dtype=torch.float32, device=opacity.device)
+            temporal_opacity = torch.exp(-0.5 * ((t_current - t0) / duration) ** 2)
+            obj_opacity = spatial_opacity * temporal_opacity
+            
+            if hasattr(self, f"mask_{entity_idx}_{t:03d}"):
+                mask = getattr(self, f"mask_{entity_idx}_{t:03d}")
+                obj_opacity = obj_opacity[mask]
+            
+            all_opacities.append(obj_opacity)
         
-        # 时间不透明度：σ(t) = exp(-0.5 * ((t - μt) / s)^2)
-        t0 = getattr(self, f"t0_{0:03d}")  # 使用第0帧的t0
-        duration = getattr(self, f"duration_{0:03d}")  # 使用第0帧的duration
-        t_current = torch.tensor(t, dtype=torch.float32, device=opacity.device)
-        temporal_opacity = torch.exp(-0.5 * ((t_current - t0) / duration) ** 2)
-        obj_opacity = spatial_opacity * temporal_opacity
-        if hasattr(self, f"mask_{t:03d}"):
-            mask = getattr(self, f"mask_{t:03d}")
-            obj_opacity = obj_opacity[mask]
-
-        return obj_opacity
+        return torch.cat(all_opacities, dim=0)
     
     def get_scaling(self, t=0):
-        """获取指定帧的缩放
+        """获取指定帧的缩放，遍历所有entity
         
         Args:
             t: 时间帧
         """
-        scaling = getattr(self, f"scaling_{0:03d}")
-        scaling = torch.exp(scaling)
-        if scaling.shape[1] == 1:
-            scaling = scaling.repeat(1, 3)
-
-        if hasattr(self, 'tool_gs'):
-            tool_scaling = self.tool_gs['scales']
-            scaling = torch.cat([scaling, tool_scaling], dim=0)
+        all_scalings = []
+        for entity_idx in range(self.num_entities):
+            scaling = getattr(self, f"scaling_{entity_idx}_{0:03d}")
+            scaling = torch.exp(scaling)
+            if scaling.shape[1] == 1:
+                scaling = scaling.repeat(1, 3)
+            
+            if hasattr(self, 'meta_ball_size'):
+                scaling = torch.clamp(scaling, max=self.meta_ball_size)
+            
+            if hasattr(self, f"mask_{entity_idx}_{t:03d}"):
+                mask = getattr(self, f"mask_{entity_idx}_{t:03d}")
+                scaling = scaling[mask]
+            
+            all_scalings.append(scaling)
         
-        if hasattr(self, 'meta_ball_size'):
-            # 截断scaling的值，使其不超过meta_ball_size
-            scaling = torch.clamp(scaling, max=self.meta_ball_size)
+        scaling = torch.cat(all_scalings, dim=0)
 
-        if hasattr(self, f"mask_{t:03d}"):
-            mask = getattr(self, f"mask_{t:03d}")
-            scaling = scaling[mask]
-
+        
         return scaling
 
     def get_xyz_bg(self, t=0):
@@ -754,50 +763,72 @@ class GaussianModel:
 
     def save_generative_simulation(self, round_num = 1, semi_round = True):
         """
-        save the xyz and calculate the velocity
+        按entity分开保存xyz和velocity
         """
         T = self.num_frames
-        # xyz = getattr(self, f"t_xyz_{T-1:03d}").clone().detach()
-        xyz = self.get_xyz(T-1)
-        anchor_points = getattr(self, f"anchor_points_{T-1:03d}").clone().detach()
-        velocity = self.get_velocity()
-        # 获取原始的opacity参数（未经过sigmoid激活）
-        raw_opacity = getattr(self, f"opacity_{0:03d}").clone().detach()
-        raw_scaling = getattr(self, f"scaling_{0:03d}").clone().detach()
-        raw_rotation = getattr(self, f"t_rotation_{0:03d}").clone().detach()
-        raw_shs = getattr(self, f"sh0_{0:03d}").clone().detach()
-        t0 = getattr(self, f"t0_{0:03d}")
-        duration = getattr(self, f"duration_{0:03d}")
-        combined_opacity = self.get_opacity(T-1)
         os.makedirs(os.path.join(self.work_dir, "generative_simulation"), exist_ok=True)
-        if not self.is_rigid_body:
-            torch.save({'xyz': xyz, 
-                        'velocity': velocity,
-                        'opacities': raw_opacity,  # 保存未激活的opacity
-                        'scaling': raw_scaling,
-                        'rotation': raw_rotation,
-                        'shs': raw_shs,
-                        't0': t0,
-                        'duration': duration,
-                        'combined_opacity': combined_opacity,
-                        },
-                        os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
-        else:
-            rigid_rotation = getattr(self, f"rigid_rotation_{48:03d}")
-            rigid_translation = getattr(self, f"rigid_translation_{48:03d}")
-            torch.save({'xyz': xyz, 
-                        'velocity': velocity,
-                        'opacities': raw_opacity,  # 保存未激活的opacity
-                        'scaling': raw_scaling,
-                        'rotation': raw_rotation,
-                        'shs': raw_shs,
-                        't0': t0,
-                        'duration': duration,
-                        'combined_opacity': combined_opacity,
-                        'rigid_rotation': rigid_rotation,
-                        'rigid_translation': rigid_translation,
-                        },
-                        os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
+        
+        # 为每个entity分别保存
+        entities_data = []
+        for entity_idx in range(self.num_entities):
+            # 获取该entity的xyz和velocity
+            xyz = getattr(self, f"t_xyz_{entity_idx}_{T-1:03d}").clone().detach()
+            anchor_points = getattr(self, f"anchor_points_{entity_idx}_{T-1:03d}").clone().detach()
+            
+            # 计算该entity的velocity
+            if hasattr(self, 'meta_ball_size'):
+                xyz_current = anchor_points + torch.tanh(xyz) * self.meta_ball_size
+                xyz_prev = getattr(self, f"anchor_points_{entity_idx}_{T-2:03d}")
+                xyz_prev_offset = getattr(self, f"t_xyz_{entity_idx}_{T-2:03d}")
+                xyz_prev = xyz_prev + torch.tanh(xyz_prev_offset) * self.meta_ball_size
+            else:
+                xyz_current = xyz
+                xyz_prev = getattr(self, f"t_xyz_{entity_idx}_{T-2:03d}")
+            
+            # 如果是刚体，应用变换
+            if self.entity_is_rigid[entity_idx]:
+                xyz_current = self.apply_rigid_transform(xyz_current, entity_idx, T-1)
+                xyz_prev = self.apply_rigid_transform(xyz_prev, entity_idx, T-2)
+            
+            velocity = (xyz_current - xyz_prev) / self.dt
+            
+            # 获取原始参数
+            raw_opacity = getattr(self, f"opacity_{entity_idx}_{0:03d}").clone().detach()
+            raw_scaling = getattr(self, f"scaling_{entity_idx}_{0:03d}").clone().detach()
+            raw_rotation = getattr(self, f"t_rotation_{entity_idx}_{0:03d}").clone().detach()
+            raw_shs = getattr(self, f"sh0_{entity_idx}_{0:03d}").clone().detach()
+            t0 = getattr(self, f"t0_{entity_idx}_{0:03d}").clone().detach()
+            duration = getattr(self, f"duration_{entity_idx}_{0:03d}").clone().detach()
+            
+            # 计算combined_opacity
+            spatial_opacity = torch.sigmoid(raw_opacity).squeeze(1)
+            t_current = torch.tensor(T-1, dtype=torch.float32, device=raw_opacity.device)
+            temporal_opacity = torch.exp(-0.5 * ((t_current - t0) / duration) ** 2)
+            combined_opacity = spatial_opacity * temporal_opacity
+            
+            entity_data = {
+                'xyz': xyz_current,
+                'velocity': velocity,
+                'opacities': raw_opacity,
+                'scaling': raw_scaling,
+                'rotation': raw_rotation,
+                'shs': raw_shs,
+                't0': t0,
+                'duration': duration,
+                'combined_opacity': combined_opacity,
+            }
+            
+            # 如果是刚体，保存变换参数
+            if self.entity_is_rigid[entity_idx]:
+                rigid_rotation = getattr(self, f"rigid_rotation_{entity_idx}_{T-1:03d}").clone().detach()
+                rigid_translation = getattr(self, f"rigid_translation_{entity_idx}_{T-1:03d}").clone().detach()
+                entity_data['rigid_rotation'] = rigid_rotation
+                entity_data['rigid_translation'] = rigid_translation
+            
+            entities_data.append(entity_data)
+        
+        # 保存所有entity的数据
+        torch.save(entities_data, os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
         print("save generative simulation to ", os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
 
     def get_velocity(self):
@@ -840,19 +871,6 @@ class GaussianModel:
         # 保存数据
         save_path = os.path.join(save_dir, "background.pt")
         torch.save(background_data, save_path)
-
-    def add_tool(self, transform):
-        work_dir = self.work_dir
-        tool_gs_dir = os.path.join(work_dir, "tool/tool.pt")
-        tool_gs = torch.load(tool_gs_dir)['splats']
-        # apply the transform matrix to the tool_gs
-        self.tool_gs = self.apply_transform_to_gaussian(tool_gs, transform)
-        # move to cuda
-        self.tool_gs['means'] = self.tool_gs['means'].cuda()
-        self.tool_gs['sh0'] = self.tool_gs['sh0'].cuda()
-        self.tool_gs['scales'] = self.tool_gs['scales'].cuda()
-        self.tool_gs['quats'] = self.tool_gs['quats'].cuda()
-        self.tool_gs['opacities'] = self.tool_gs['opacities'].cuda()
 
     def apply_transform_to_gaussian(self, gaussian_data, transform):
         """

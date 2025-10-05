@@ -767,6 +767,7 @@ def config_scene_3d(config, scene_3d):
         )
         toast = scene.add_entity(
             material = gs.materials.Rigid(
+                rho = 8000.0,
                 friction = 0.5,
                 coup_friction = 0.1,
                 coup_softness = 0.002,
@@ -776,6 +777,7 @@ def config_scene_3d(config, scene_3d):
                 file = "3d_result/toast/toast.obj",
                 scale = (0.841, 0.841, 0.841),
                 euler = (90, 0, 0),
+                pos = (0.3, 0, 0.1),
             )
         )
         jam = scene.add_entity(
@@ -788,8 +790,67 @@ def config_scene_3d(config, scene_3d):
             ),
             morph = gs.morphs.Mesh(
                 file = "3d_result/toast/fluid.obj",
+                # file = scene_3d.mesh_path,
                 scale = (0.853, 0.853, 0.853),
                 euler = (90, 0, 0),
+                pos = (0.3, -0.15, 0.2),
+            )
+        )
+        plane = scene.add_entity(
+            material = gs.materials.Rigid(),
+            morph = gs.morphs.Plane(
+                pos = (0, 0, 0.02),
+                euler = (0, 0, 0),
+            )
+        )
+    if config["scene_name"] == "dumpling":
+        sim_config = config['simulator_config']
+        min_bound = tuple(float(x) for x in sim_config['min_bound'])
+        max_bound = tuple(float(x) for x in sim_config['max_bound'])
+        
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt = float(sim_config['dt']),
+                substeps = int(sim_config['substeps']),
+                gravity = (0, 0, -19.8),  # 使用标准重力
+            ),
+            mpm_options=gs.options.MPMOptions(
+                lower_bound = min_bound,
+                upper_bound = max_bound,
+                particle_size = float(sim_config['particle_size']),
+                grid_density = sim_config['grid_density'],  # 降低网格密度
+                gravity = (0, 0, 0),
+            ),            
+        )
+
+        dough = scene.add_entity(
+            material = gs.materials.MPM.Liquid(
+                E = 1e5,
+                nu = 0.49,
+                rho = 1000.0,
+                viscous = True,
+                mu = 100000.0,
+            ),
+            morph = gs.morphs.Mesh(
+                file = "3d_result/dumpling/dough.obj",
+            )
+        )
+        
+        rolling_pin = scene.add_entity(
+            material = gs.materials.Rigid(),
+            morph = gs.morphs.Mesh(
+                file = "3d_result/dumpling/rolling_pin.obj",
+                scale = (0.267, 0.267, 0.267),
+                pos = (-0.1, 0.1, 0.7),
+                euler = (90, -20, 90),
+            )
+        )
+        plane = scene.add_entity(
+            material = gs.materials.Rigid(),
+            morph = gs.morphs.Plane(
+                pos = (0, 0, -0.0),
+                euler = (0, 0, 0),
             )
         )
         return scene

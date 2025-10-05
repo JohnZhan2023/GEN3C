@@ -311,7 +311,7 @@ if __name__ == "__main__":
         args.work_dir = config["work_dir"]
         args.camera_list = config["simulator_config"]["camera_list"]
         args.sub_gaussian = config["sub-gaussian"]
-        args.init_scale = config["simulator_config"]["entities"][0]["particle_size"]
+        args.init_scale = config["simulator_config"]["particle_size"]
         args.simulation_id = config["simulator_config"]["simulation_entity_id"]
         args.config = config
         print("args.camera_list", args.camera_list)

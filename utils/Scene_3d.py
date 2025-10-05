@@ -238,10 +238,21 @@ class Scene_3d:
         # 获取粒子位置并确保维度正确
         if isinstance(jam.material, gs.materials.Rigid):
             verts_local = np.array(jam.vgeoms[0].get_trimesh().vertices)  # [Nv, 3]
-            rigid_idx = jam.idx
-            T = jam.solver._vgeoms_render_T[rigid_idx, 0]  # numpy(4,4) or torch(4,4)
-            Vh = np.concatenate([verts_local, np.ones((verts_local.shape[0], 1))], axis=1)  # [Nv,4]
-            verts_world = (Vh @ T.T)[:, :3]  # [Nv,3]
+            
+            # 获取刚体的世界坐标位置和旋转
+            pos = jam.get_pos().cpu().numpy()  # [3]
+            quat = jam.get_quat().cpu().numpy()  # [4] (w, x, y, z)
+            
+            # 构建旋转矩阵（从四元数）
+            w, x, y, z = quat
+            R = np.array([
+                [1 - 2*(y*y + z*z), 2*(x*y - w*z), 2*(x*z + w*y)],
+                [2*(x*y + w*z), 1 - 2*(x*x + z*z), 2*(y*z - w*x)],
+                [2*(x*z - w*y), 2*(y*z + w*x), 1 - 2*(x*x + y*y)]
+            ])
+            
+            # 应用变换：verts_world = R @ verts_local.T + pos
+            verts_world = (R @ verts_local.T).T + pos  # [Nv, 3]
             vel_world = jam.get_vel()
             vel_world = np.array(vel_world.cpu())
             current_mesh_pos = verts_world
