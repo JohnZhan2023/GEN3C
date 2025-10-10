@@ -318,10 +318,10 @@ def create_splats_with_optimizers(
             # 初始化其他参数
             quats = torch.rand((len(points), 4))
             opacities = torch.logit(torch.full((len(points),), init_opacity))
-            rgbs = torch.full((len(points), 3), 1.0)
+            rgbs = torch.full((len(points), 3), 1.0) #(1.18164, 0.98701, 1.05653)
             colors = torch.ones((len(points), (sh_degree + 1) ** 2, 3))
             colors[:, 0, :] = rgb_to_sh(rgbs)
-            
+
             # 设置学习率
             entity_means_lr = means_lr if sub_gaussian > 0 else 0.0
             entity_scales_lr = scales_lr if sub_gaussian > 0 else 0.0
@@ -344,8 +344,8 @@ def create_splats_with_optimizers(
                 rotation = torch.nn.Parameter(torch.zeros(3, dtype=torch.float32))
                 scale = torch.nn.Parameter(torch.ones(1, dtype=torch.float32))
                 params.extend([
-                    (f"translation_{entity_idx}", translation, 1e-3),
-                    (f"rotation_{entity_idx}", rotation, 1e-3),
+                    (f"translation_{entity_idx}", translation, 5e-4),
+                    (f"rotation_{entity_idx}", rotation, 5e-4),
                     (f"scale_{entity_idx}", scale, 1e-3),
                 ])
             else:

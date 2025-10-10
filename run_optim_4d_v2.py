@@ -308,8 +308,8 @@ def run(args):
                     gt_image = frames_this_traj[tid].cuda()
                     mask_np = masks_list.get(tid)
                     mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
-                    render_image = render_image * (mask_tensor)
-                    gt_image = gt_image * (mask_tensor)
+                    render_image = render_image * (1-mask_tensor)
+                    gt_image = gt_image * (1-mask_tensor)
                     l1_loss_val = F.l1_loss(render_image, gt_image)* 20
                     ssim_loss_val = (1 - ssim(render_image.unsqueeze(0), gt_image.unsqueeze(0))) * 5
 
@@ -346,7 +346,7 @@ def run(args):
                 })
 
 
-        gaussians.save_optimized_background()
+        gaussians.save_optimized_background(round_num=args.round_num)
         print("Background dynamics optimization finished.")
 
     #=========================== 优化背景高斯点 ===========================

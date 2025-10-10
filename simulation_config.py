@@ -55,6 +55,29 @@ def anti_gravity(pos, vel, t, i):
     
     return acceleration
 
+@ti.func
+def tilt_tumbler(pos, vel, t, i):
+    # 创建风力加速度
+    acceleration = ti.Vector.zero(gs.ti_float, 3)
+    
+    # 1. 主要水平风力
+    wind_x_strength = 9.8  # 风力强度
+    
+    # 创建一个向左的力 (-x方向)
+    wind_x = ti.Vector([-1.0, 0.0, 0.0], dt=gs.ti_float)  # 修改为向左的方向
+    
+    # 只在物体上半部分施加力
+    height_threshold = 1.0  # 这个值需要根据您的tumbler大小调整
+    if pos[2] > height_threshold:  # 如果在上半部分
+        force_x = wind_x * wind_x_strength
+    else:
+        force_x = ti.Vector([0.0, 0.0, 0.0], dt=gs.ti_float)
+    
+    # 组合所有风力
+    acceleration = force_x
+    
+    return acceleration
+
 def config_scene_3d(config, scene_3d):
     if config["scene_name"] == "jam_2":
         sim_config = config['simulator_config']
@@ -807,22 +830,38 @@ def config_scene_3d(config, scene_3d):
         sim_config = config['simulator_config']
         min_bound = tuple(float(x) for x in sim_config['min_bound'])
         max_bound = tuple(float(x) for x in sim_config['max_bound'])
-        
-        scene = gs.Scene(
-            show_viewer = False,
-            sim_options=gs.options.SimOptions(
-                dt = float(sim_config['dt']),
-                substeps = int(sim_config['substeps']),
-                gravity = (0, 0, -19.8),  # 使用标准重力
-            ),
-            mpm_options=gs.options.MPMOptions(
-                lower_bound = min_bound,
-                upper_bound = max_bound,
-                particle_size = float(sim_config['particle_size']),
-                grid_density = sim_config['grid_density'],  # 降低网格密度
-                gravity = (0, 0, 0),
-            ),            
-        )
+        if scene_3d.round_num == 1:
+            scene = gs.Scene(
+                show_viewer = False,
+                sim_options=gs.options.SimOptions(
+                    dt = float(sim_config['dt']),
+                    substeps = int(sim_config['substeps']),
+                    gravity = (0, 0, -19.8),  # 使用标准重力
+                ),
+                mpm_options=gs.options.MPMOptions(
+                    lower_bound = min_bound,
+                    upper_bound = max_bound,
+                    particle_size = float(sim_config['particle_size']),
+                    grid_density = sim_config['grid_density'],  # 降低网格密度
+                    gravity = (0, 0, 0),
+                ),            
+            )
+        elif scene_3d.round_num == 2 or scene_3d.round_num == 3:
+            scene = gs.Scene(
+                show_viewer = False,
+                sim_options=gs.options.SimOptions(
+                    dt = float(sim_config['dt']),
+                    substeps = int(sim_config['substeps']),
+                    gravity = (0, 0, 0),  # 使用标准重力
+                ),
+                mpm_options=gs.options.MPMOptions(
+                    lower_bound = min_bound,
+                    upper_bound = max_bound,
+                    particle_size = float(sim_config['particle_size']),
+                    grid_density = sim_config['grid_density'],  # 降低网格密度
+                    gravity = (0, 0, 0),
+                ),            
+            )
 
         dough = scene.add_entity(
             material = gs.materials.MPM.Liquid(
@@ -854,3 +893,87 @@ def config_scene_3d(config, scene_3d):
             )
         )
         return scene
+
+    elif config["scene_name"] == "rag":
+        sim_config = config['simulator_config']
+        min_bound = tuple(float(x) for x in sim_config['min_bound'])
+        max_bound = tuple(float(x) for x in sim_config['max_bound'])
+
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt = float(sim_config['dt']),
+                substeps = int(sim_config['substeps']),
+            ),
+            pbd_options=gs.options.PBDOptions(
+                lower_bound = min_bound,
+                upper_bound = max_bound,
+                particle_size = float(sim_config['particle_size']),
+                gravity = (0, 0, -9.8),
+            ),
+        )
+        rag = scene.add_entity(
+            material = gs.materials.PBD.Cloth(),
+            morph = gs.morphs.Mesh(
+                file = "3d_result/rag/rag_transformed.obj",
+            )
+        )
+        plane = scene.add_entity(
+            material = gs.materials.Rigid(),
+            morph = gs.morphs.Plane(
+                pos = (0, 0, -0.04),
+                euler = (0, -2, 0),
+            )
+        )
+        return scene
+    elif config["scene_name"] == "tumbler":
+        sim_config = config['simulator_config']
+        min_bound = tuple(float(x) for x in sim_config['min_bound'])
+        max_bound = tuple(float(x) for x in sim_config['max_bound'])
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt = float(sim_config['dt']),
+                substeps = int(sim_config['substeps']),
+                gravity = (0, 0, -9.8),  # 使用标准重力
+            ),
+        )
+
+        tumbler = scene.add_entity(
+            material = gs.materials.Rigid(),
+            morph = gs.morphs.Mesh(
+                file = "3d_result/tumbler/tumbler_transformed.obj",
+            )
+        )
+        plane = scene.add_entity(
+            material = gs.materials.Rigid(),
+            morph = gs.morphs.Plane(
+                pos = (0, 0, 0.18),
+            )
+        )
+    
+
+
+        return scene
+    elif config["scene_name"] == "block":
+        sim_config = config['simulator_config']
+        min_bound = tuple(float(x) for x in sim_config['min_bound'])
+        max_bound = tuple(float(x) for x in sim_config['max_bound'])
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt = float(sim_config['dt']),
+                substeps = int(sim_config['substeps']),
+                gravity = (0, 0, 0),
+            ),
+        )
+        block = scene.add_entity(
+            material = gs.materials.Rigid(),
+            morph = gs.morphs.Mesh(
+                file = "3d_result/block/block_transformed.obj",
+            )
+        )
+
+        return scene
+
+

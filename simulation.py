@@ -19,9 +19,15 @@ def load_config(config_path):
 
 def load_physical_params(phys_dir: str, frame_id: int) -> torch.Tensor:
     """加载physical_params作为前景高斯点"""
-    params_path = os.path.join(phys_dir, f"{frame_id:04d}.npy")
-    params = np.load(params_path)
-    return torch.from_numpy(params).float()
+    dir_list = os.listdir(phys_dir)
+    dir_list.sort()
+    params_list = []
+    for dir in dir_list:
+        params_path = os.path.join(phys_dir, dir, f"{frame_id:04d}.npy")
+        params = np.load(params_path)
+        params = torch.from_numpy(params).float()
+        params_list.append(params)
+    return params_list
 
 def load_custom_particles(config, round_num):
     f"""
@@ -29,20 +35,20 @@ def load_custom_particles(config, round_num):
     find the pt file starting with generative_simulation and sort
     return a list [dict,dict,dict,...]
     """
-    pt_files = glob.glob(os.path.join(config['work_dir'], "generative_simulation", f'round_{round_num-1}.pt'))
-    if len(pt_files) == 0:
-        return None
-    pt_files.sort()
-    result = [torch.load(pt_file) for pt_file in pt_files]
+    pt_file = os.path.join(config['work_dir'], "generative_simulation", f'round_{round_num-1}.pt')
+
+    result = torch.load(pt_file)
     return result
 
 def main(config_path, round_num):
     config = load_config(config_path)
     gs.init(backend=gs.cuda)
-    generative_simulation = load_custom_particles(config, round_num)
     if round_num > 1:
+        generative_simulation = load_custom_particles(config, round_num)
         phys_dir = os.path.join(config['work_dir'], 'physical_params', f"round_{round_num-1}")
-        particles_vel = load_physical_params(phys_dir, 384)[1]
+        particles_info = load_physical_params(phys_dir, 384)
+    else:
+        generative_simulation = None
     scene_3d = Scene_3d(work_dir=config['work_dir'], bottom_threshold=config['simulator_config']['bottom_threshold'], round_num=round_num, config=config)
     if 'vis_frequency' in config['simulator_config']:
         vis_frequency = config['simulator_config']['vis_frequency']
@@ -84,15 +90,18 @@ def main(config_path, round_num):
     if generative_simulation is not None and round_num > 1:
         print(f"============ loading config from round{round_num-1} ============")
         for i, generative_simulation_i in enumerate(generative_simulation):
-            if config['scene_name'] not in ["apple"]:
+
+            if not config["simulator_config"]["entities"][i]["is_rigid_body"]:
+                print(f"current entity {i} is not rigid body")
                 entities[i].activate()  # 激活实体
                 # 设置位置和速度
                 entities[i].set_position(generative_simulation_i['xyz'] + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
                 # entities[i].set_velocity(generative_simulation_i['velocity'])
-                entities[i].set_velocity(particles_vel)
+                # entities[i].set_velocity(particles_info[i][1])
             else:
+                print(f"current entity {i} is rigid body")
                 # 1. 载入初始状态
-                result = np.load(os.path.join(phys_dir, "qpos.npy"))
+                result = np.load(os.path.join(phys_dir, f"entity_{i}", "qpos.npy"))
                 qpos_initial = result[:7]
                 vel_6d = result[7:]
 
@@ -139,6 +148,7 @@ def main(config_path, round_num):
 
     T = config['simulator_config']['T']
 
+
     for i in range(T):
         # 更新实体
         if config['scene_name'] == "venice":
@@ -150,15 +160,77 @@ def main(config_path, round_num):
             # 每帧发射液体
             scene.emitter.emit(**scene.emitter_config)
         elif config['scene_name'] == "dumpling" and round_num == 2:
+            # current dof: [-0.10287115,  0.16661935,  0.2546217 , -2.9099689 ,  1.2659553 , -2.2289896 ]
             entity = entities[1]
-            entity = 
-        
+            if i <= 60:
+                target_dofs = np.array([-0.10287115,  0.16661935,  0.3546217 , -3.3099689 ,  1.2659553 , -2.2289896 ])
+                entity.control_dofs_position(target_dofs, None)
+            elif i <= 120:
+                target_dofs = np.array([6.60287115,  0.16661935,  0.2546217 , -3.3099689 ,  1.2659553 , -2.2289896 ])
+                entity.control_dofs_position(target_dofs, None)
+            elif i >= 120:
+                target_dofs = np.array([-4.60287115,  0.16661935,  -1.3546217 , -3.3099689 ,  1.2659553 , -2.2289896 ])
+                entity.control_dofs_position(target_dofs, None)
+        elif config['scene_name'] == "dumpling" and round_num == 3:
+            entity = entities[1]
+            if i <=100:
+                target_dofs = np.array([-0.10287115,  0.16661935,  1.2546217 , -1.5099689 ,  1.2659553 , -2.2289896 ])
+                entity.control_dofs_position(target_dofs, None)
+            else:
+                target_dofs = np.array([-0.10287115,  0.16661935,  -2.2546217 , -1.5099689 ,  1.2659553 , -2.2289896 ])
+                entity.control_dofs_position(target_dofs, None)
+        elif config['scene_name'] == "tumbler" and round_num == 3:
+            entity = entities[0]
+            if i <300:
+                # 使用正弦函数来创建周期性的左右摆动
+                period = 100  # 摆动周期
+                amplitude = 0.05  # 摆动幅度
+                phase = i / period * 2 * np.pi + np.pi/2.0 # 当前相位
+                x_offset = amplitude * np.sin(phase)  # 左右偏移量
+                
+                # 设置COM偏移，x方向周期变化，z方向保持稳定的向下偏移
+                com_shift = torch.tensor([[0, x_offset, -0.5]])
+                entity.set_COM_shift(com_shift, None)
+            else:
+                # 前100帧保持稳定
+                entity.set_COM_shift(torch.tensor([[0.0, 0.0, -0.5]]), None)
+        elif config['scene_name'] == "tumbler" and round_num == 1:
+            entity = entities[0]
+            if i <200:
+                # 使用正弦函数来创建周期性的左右摆动
+                period = 200  # 摆动周期
+                amplitude = 0.04  # 摆动幅度
+                phase = i / period * 2 * np.pi + np.pi/2.0 # 当前相位
+                x_offset = amplitude * np.sin(phase)  # 左右偏移量
+                
+                # 设置COM偏移，x方向周期变化，z方向保持稳定的向下偏移
+                com_shift = torch.tensor([[-0.02-x_offset, -0.03+0.2*x_offset, -0.7]])
+                entity.set_COM_shift(com_shift, None)
+            else:
+                # 前100帧保持稳定
+                entity.set_COM_shift(torch.tensor([[0, -0.06, -1.0]]), None)
+        elif config['scene_name'] == "tumbler" and round_num == 2:
+            entity = entities[0]
+            # if i >200:
+            #     # 使用正弦函数来创建周期性的左右摆动
+            #     period = 100  # 摆动周期
+            #     amplitude = 0.01  # 摆动幅度
+            #     phase = i / period * 2 * np.pi  # 当前相位
+            #     x_offset = amplitude * np.sin(phase)  # 左右偏移量
+                
+            #     # 设置COM偏移，x方向周期变化，z方向保持稳定的向下偏移
+            #     com_shift = torch.tensor([[x_offset, 0, -0.5]])
+            #     entity.set_COM_shift(com_shift, None)
+            # else:
+            entity.set_COM_shift(torch.tensor([[0,0, -4.0]]), None)
+        scene.step()
+        # 确保Taichi操作完成
+        ti.sync()
         if i % vis_frequency == 0:
             render_out = cam.render()
             for n,entity in enumerate(entities):
                 scene_3d.update(i, entity, n)
-        
-        scene.step()
+
 
     cam.stop_recording(save_to_filename = scene_3d.simulation_dir + f'/object_{round_num}.mp4', fps = 24)
 

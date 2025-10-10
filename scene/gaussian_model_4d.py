@@ -137,6 +137,8 @@ class GaussianModel:
         sorted_z, _ = torch.sort(z_values)
         if rate < 0:
             rate_ = 1 + rate
+        elif rate == 0:
+            rate_ = 0
         idx = int(len(sorted_z) * rate_)
         z_quarter = sorted_z[idx].item()
         if rate>0:
@@ -384,6 +386,12 @@ class GaussianModel:
             xyzs = entity_data['xyz'].cuda()
             opacities = entity_data['opacities'].cuda()
             shs = entity_data['shs'].cuda()
+            
+            # 检查是否为纯白色（只有sh0）
+            if shs.shape[1] == 1:  # 只有sh0的情况
+                # 将颜色设置为灰色 (RGB: 0.5, 0.5, 0.5)
+                shs = torch.ones_like(shs) * 0.5
+            
             t0 = entity_data['t0'].cuda()
             duration = entity_data['duration'].cuda()
             offset_t0 = t0 - 49
@@ -428,15 +436,15 @@ class GaussianModel:
         """
 
         # set all bg gaussians not to be optimized
-        self._shs_bg.requires_grad_(False)
-        self._scaling_bg.requires_grad_(False)
-        self._rotation_bg.requires_grad_(False)
-        self._opacity_bg.requires_grad_(False)
-        self._t0_bg.requires_grad_(False)
-        self._duration_bg.requires_grad_(False)
-        # set bg xyz not to be optimized
-        for t_idx in range(frames_num):
-            getattr(self, f"t_xyz_bg_{t_idx:03d}").requires_grad_(False)
+        # self._shs_bg.requires_grad_(False)
+        # self._scaling_bg.requires_grad_(False)
+        # self._rotation_bg.requires_grad_(False)
+        # self._opacity_bg.requires_grad_(False)
+        # self._t0_bg.requires_grad_(False)
+        # self._duration_bg.requires_grad_(False)
+        # # set bg xyz not to be optimized
+        # for t_idx in range(frames_num):
+        #     getattr(self, f"t_xyz_bg_{t_idx:03d}").requires_grad_(False)
         
         optimize_params = []
         
@@ -483,7 +491,6 @@ class GaussianModel:
                     t0 = getattr(self, f"t0_{entity_idx}_{t_idx:03d}")
                     duration = getattr(self, f"duration_{entity_idx}_{t_idx:03d}")
                     scaling = getattr(self, f"scaling_{entity_idx}_{t_idx:03d}")
-                    
                     optimize_params.extend([
                         {
                             "params": sh0,

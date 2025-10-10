@@ -2,14 +2,14 @@ scene_name: dumpling
 work_dir: "3d_result/dumpling"
 data_path: "examples/imgs/dumpling"
 prompt: "dumpling on the table"
-seed: 23
+seed: 22
 sub-gaussian: 0
 
 
 optimize_bg_dynamics: False
 
 
-rate: -0.5
+rate: -0.6
 
 
 
@@ -43,7 +43,7 @@ simulator_config:
   substeps: 10
   grid_density: 32
   T: 392
-  camera_list: [83, 159 ]
+  camera_list: [83, 159]
   camera_pos: [-2.0, 0.0, 1.0]
 
   simulation_entity_id: [0, 1]
@@ -69,24 +69,24 @@ simulator_config:
       is_rigid_body: True
 
 video_config:
-  sdedit_strengths: [0.55, 0.65]
+  sdedit_strengths: [0.35, 0.40, 0.45, 0.50]
   output_folder: "3d_result/dumpling/go_with_flow"
 
 
 
 optimization_config:
   num_inference_steps: 201
-  num_inference_steps_bg: 201
+  num_inference_steps_bg: 41
   num_inference_steps_semi_round: 201
   camera_list: [83, 121, 159]
   video_with_flow: 3d_result/dumpling/go_with_flow
-  sam_prompt: [[[426, 352]], [[640, 352]], [[854, 352]]]
+  sam_prompt: [[[426, 352]], [[298, 660]], [[854, 352]]]
 
   front_l1_loss_weight: 2
   front_ssim_loss_weight: 2
   other_l1_loss_weight: 0.5
   other_ssim_loss_weight: 0.5
-  sim_loss_weight: 1000
+  sim_loss_weight: 100
 
   round_config:
     - round: 1
@@ -94,14 +94,14 @@ optimization_config:
       num_inference_steps_bg: [0.55,  0.67,  0.55]
       prompt: "A rolling pin falls on the dough on the table, and the dough is indented."
     - round: 2
-      sdedit_strength: [0.65, 0.75, 0.55]
-      num_inference_steps_bg: [0.55,  0.75,  0.55]
-      prompt: "toast is pushed to the left on the table"
+      sdedit_strength: [0.6, 0.69, 0.50]
+      num_inference_steps_bg: [0.6,  0.69,  0.50]
+      prompt: "A light yellow wooden rolling pin presses and glides linearly over dough on a floured wooden surface, moved by an unseen force. Static background."
 
     - round: 3
-      sdedit_strength: [0.65, 0.65, 0.55]
-      num_inference_steps_bg: [0.65,  0.65,  0.55]
-      prompt: "toast is pushed to the right on the table. less reflected light"
+      sdedit_strength: [0.45, 0.66, 0.35]
+      num_inference_steps_bg: [0.45,  0.66,  0.35]
+      prompt: "A wooden rolling pin, non-rotating, is vertically inserted into white dough. Crucially, the dough's surface and texture must remain absolutely original, unchanged, and perfectly smooth, strictly avoiding any inflated, fermented, bubbly, or cracked appearance. The dough's shape is permitted to be modified, but its whiteness should not intensify, and it should appear almost static."
 
 
 
