@@ -39,11 +39,11 @@ simulator_config:
     depth_trunc: 20.0
     fill_holes: True
   vis_frequency: 8
-  dt: 8e-3
+  dt: 12e-3
   substeps: 10
   grid_density: 32
   T: 392
-  camera_list: [83, 121, 159]
+  camera_list: [159,83]
   camera_pos: [-3.0,-6.0, 1.0]
 
   simulation_entity_id: [0]
@@ -64,7 +64,7 @@ simulator_config:
       is_rigid_body: True
 
 video_config:
-  sdedit_strengths: [0.77 ,0.78, 0.745, 0.746, 0.733, 0.728, 0.734]
+  sdedit_strengths: [0.60, 0.65, 0.70]
   output_folder: "3d_result/tumbler/go_with_flow"
 
 
@@ -89,14 +89,14 @@ optimization_config:
       num_inference_steps_bg: [0.55,  0.65,  0.45]
       prompt: "A chinchilla-shaped roly-poly, with its dark gray base tightly clinging to the tabletop, wobbles slightly, its shadow shifting, while the background—an array of figurines—remains still."
     - round: 2
-      sdedit_strength: [0.6, 0.71, 0.50]
-      num_inference_steps_bg: [0.6,  0.71,  0.50]
+      sdedit_strength: [0.4, 0.55, 0.40]
+      num_inference_steps_bg: [0.4,  0.55,  0.40]
       prompt: "A gray chinchilla-shaped roly-poly, with its dark gray base tightly clinging to the tabletop, wobbles slightly, its shadow shifting, while the background—an array of figurines—remains still."
 
     - round: 3
-      sdedit_strength: [0.45, 0.66, 0.35]
-      num_inference_steps_bg: [0.45,  0.66,  0.35]
-      prompt: "A wooden rolling pin, non-rotating, is vertically inserted into white dough. Crucially, the dough's surface and texture must remain absolutely original, unchanged, and perfectly smooth, strictly avoiding any inflated, fermented, bubbly, or cracked appearance. The dough's shape is permitted to be modified, but its whiteness should not intensify, and it should appear almost static."
+      sdedit_strength: [0.50, 0.6, 0.6]
+      num_inference_steps_bg: [0.50,  0.6,  0.6]
+      prompt: "A gray chinchilla-shaped roly-poly, with its dark gray base tightly clinging to the tabletop, wobbles slightly, its shadow shifting, while the background—an array of figurines—remains still."
 
 
 

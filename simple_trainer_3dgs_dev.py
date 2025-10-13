@@ -111,7 +111,7 @@ class Config:
     # Turn on another SH degree every this steps
     sh_degree_interval: int = 1000
     # Initial opacity of GS
-    init_opa: float = 0.5  # 初始化为0.5，这样更容易学习
+    init_opa: float = 0.01  # 初始化为0.5，这样更容易学习
     # Initial scale of GS for each entity
     init_scales: Optional[List[float]] = None
     # Default initial scale of GS (used if init_scales is not provided)
@@ -318,8 +318,13 @@ def create_splats_with_optimizers(
             # 初始化其他参数
             quats = torch.rand((len(points), 4))
             opacities = torch.logit(torch.full((len(points),), init_opacity))
-            rgbs = torch.full((len(points), 3), 1.0) #(1.18164, 0.98701, 1.05653)
-            colors = torch.ones((len(points), (sh_degree + 1) ** 2, 3))
+            # 初始化为灰色 (RGB: 0.5, 0.5, 0.5)
+            rgbs = torch.full((len(points), 3), 1.0)
+            # rgbs[:, 0] = 38/255.0
+            # rgbs[:, 1] = 82/255.0
+            # rgbs[:, 2] = 51/255.0
+            
+            colors = torch.zeros((len(points), (sh_degree + 1) ** 2, 3))
             colors[:, 0, :] = rgb_to_sh(rgbs)
 
             # 设置学习率

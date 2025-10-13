@@ -959,12 +959,18 @@ def config_scene_3d(config, scene_3d):
         sim_config = config['simulator_config']
         min_bound = tuple(float(x) for x in sim_config['min_bound'])
         max_bound = tuple(float(x) for x in sim_config['max_bound'])
+        if scene_3d.round_num == 2:
+            gravity = (0, -0.04, 0)
+        elif scene_3d.round_num == 3:
+            gravity = (0, 0, -2)
+        else:
+            gravity = (0, 0, -9.8)
         scene = gs.Scene(
             show_viewer = False,
             sim_options=gs.options.SimOptions(
                 dt = float(sim_config['dt']),
                 substeps = int(sim_config['substeps']),
-                gravity = (0, 0, 0),
+                gravity = gravity,
             ),
         )
         block = scene.add_entity(
@@ -974,6 +980,126 @@ def config_scene_3d(config, scene_3d):
             )
         )
 
+        plane = scene.add_entity(
+            material = gs.materials.Rigid(),
+            morph = gs.morphs.Plane(
+                euler = (0, 5, 0),
+                pos = (0, 0, 0.23),
+            )
+        )
+
+
+
         return scene
-
-
+    elif config["scene_name"] == "tea_pot":
+        sim_config = config['simulator_config']
+        material_config = sim_config['entities'][0]['material']
+        
+        # 从YAML加载边界并转换为元组
+        min_bound = tuple(float(x) for x in sim_config['min_bound'])
+        max_bound = tuple(float(x) for x in sim_config['max_bound'])
+        if scene_3d.round_num == 3:
+            scene = gs.Scene(
+                show_viewer = False,
+                sim_options=gs.options.SimOptions(
+                    dt = float(sim_config['dt']),
+                    substeps = int(sim_config['substeps']),
+                    gravity = (0, 0, 9.8),
+                ),
+                vis_options = gs.options.VisOptions(
+                    show_world_frame = True,
+                    world_frame_size = 1.0,
+                    show_link_frame  = False,
+                    show_cameras     = False,
+                    plane_reflection = True,
+                    ambient_light    = (0.1, 0.1, 0.1),
+                ),
+                renderer=gs.renderers.Rasterizer(),
+                pbd_options=gs.options.PBDOptions(
+                    lower_bound = min_bound,
+                    upper_bound = max_bound,
+                    # gravity = (0, 0.375, 1),  # 向上的重力使烟雾上升
+                    gravity = (-6, 2, 9.8),
+                    particle_size = float(sim_config['particle_size']),
+                ),
+            )
+        else:
+            scene = gs.Scene(
+                show_viewer = False,
+                sim_options=gs.options.SimOptions(
+                    dt = float(sim_config['dt']),
+                    substeps = int(sim_config['substeps']),
+                    gravity = (0, 0, 0),
+                ),
+                vis_options = gs.options.VisOptions(
+                    show_world_frame = True,
+                    world_frame_size = 1.0,
+                    show_link_frame  = False,
+                    show_cameras     = False,
+                    plane_reflection = True,
+                    ambient_light    = (0.1, 0.1, 0.1),
+                ),
+                renderer=gs.renderers.Rasterizer(),
+                pbd_options=gs.options.PBDOptions(
+                    lower_bound = min_bound,
+                    upper_bound = max_bound,
+                    # gravity = (0, 0.375, 1),  # 向上的重力使烟雾上升
+                    gravity = (0, 2, 6),
+                    particle_size = float(sim_config['particle_size']),
+                ),
+            )
+        
+        # 使用PBD.Liquid材料模拟烟雾效果
+        smoke = scene.add_entity(
+            material = gs.materials.PBD.Liquid(
+                rho = float(material_config['rho']),  # 密度
+                density_relaxation = float(material_config['density_relaxation']),  # 密度松弛参数
+                viscosity_relaxation = float(material_config['viscosity_relaxation']),  # 粘度松弛参数
+            ),
+            morph = gs.morphs.Mesh(file=scene_3d.mesh_path, pos = (0, 0, -sim_config['lift_height']), euler = (0, 0, 0)),
+            surface = gs.surfaces.Default(
+                color = (0.7, 0.7, 0.7, 0.5),  # 烟雾的颜色和透明度
+                vis_mode = 'particle',  # 使用粒子模式可视化
+            )
+        )
+        if scene_3d.round_num == 2:
+            wind_force_center = (
+                -1, -1, 3.0,
+            )
+            wind_force_radius = 2.7
+            wind_force_direction = (
+                1,
+                1,
+                0
+            )
+            force_field = gs.force_fields.Wind(
+                direction = wind_force_direction,
+                strength = 40.0,
+                radius = wind_force_radius,
+                center = wind_force_center,
+            )
+            force_field.activate()
+            scene.add_force_field(
+                force_field = force_field
+            )
+        # elif scene_3d.round_num == 3:
+        #     wind_force_center = (
+        #         -1, -1, 3.0,
+        #     )
+        #     wind_force_radius = 10
+        #     wind_force_direction = (
+        #         -3,
+        #         1,
+        #         4
+        #     )
+        #     force_field = gs.force_fields.Wind(
+        #         direction = wind_force_direction,
+        #         strength = 50.0,
+        #         radius = wind_force_radius,
+        #         center = wind_force_center,
+        #     )
+        #     force_field.activate()
+        #     scene.add_force_field(
+        #         force_field = force_field
+        #     )
+        return scene

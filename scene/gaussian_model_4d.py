@@ -387,10 +387,16 @@ class GaussianModel:
             opacities = entity_data['opacities'].cuda()
             shs = entity_data['shs'].cuda()
             
-            # 检查是否为纯白色（只有sh0）
-            if shs.shape[1] == 1:  # 只有sh0的情况
-                # 将颜色设置为灰色 (RGB: 0.5, 0.5, 0.5)
-                shs = torch.ones_like(shs) * 0.5
+            # 检查是否接近白色
+            WHITE_THRESHOLD = 0.95
+            is_white = torch.all(shs[:, 0, :] > WHITE_THRESHOLD, dim=-1)
+            
+            # 将接近白色的点设置为灰色
+            if is_white.any():
+                # 设置为灰色 (RGB: 90/255, 71/255, 71/255)
+                shs[is_white, 0, 0] = 90/255
+                shs[is_white, 0, 1] = 71/255
+                shs[is_white, 0, 2] = 71/255
             
             t0 = entity_data['t0'].cuda()
             duration = entity_data['duration'].cuda()

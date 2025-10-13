@@ -136,9 +136,9 @@ def main(config_path, round_num):
 
                 # 7. 设定实体的最终状态
                 entities[i].set_qpos(qpos_final)
-                entities[i].set_dofs_velocity(vel_6d)
+                # entities[i].set_dofs_velocity(vel_6d)
                 
-        scene.step()
+        # scene.step()
     cam.start_recording()
     camera_list = config['simulator_config']['camera_list']
     scene_3d.load_camera_params(camera_list)
@@ -159,6 +159,8 @@ def main(config_path, round_num):
         elif config['scene_name'] == "jar" and hasattr(scene, 'emitter'):
             # 每帧发射液体
             scene.emitter.emit(**scene.emitter_config)
+        # elif config['scene_name'] == "tea_pot":
+        #     scene.emitter.emit(**scene.emitter_config)
         elif config['scene_name'] == "dumpling" and round_num == 2:
             # current dof: [-0.10287115,  0.16661935,  0.2546217 , -2.9099689 ,  1.2659553 , -2.2289896 ]
             entity = entities[1]
@@ -181,19 +183,19 @@ def main(config_path, round_num):
                 entity.control_dofs_position(target_dofs, None)
         elif config['scene_name'] == "tumbler" and round_num == 3:
             entity = entities[0]
-            if i <300:
+            if i <400:
                 # 使用正弦函数来创建周期性的左右摆动
-                period = 100  # 摆动周期
-                amplitude = 0.05  # 摆动幅度
+                period =50  # 摆动周期
+                amplitude = 0.04  # 摆动幅度
                 phase = i / period * 2 * np.pi + np.pi/2.0 # 当前相位
                 x_offset = amplitude * np.sin(phase)  # 左右偏移量
                 
                 # 设置COM偏移，x方向周期变化，z方向保持稳定的向下偏移
-                com_shift = torch.tensor([[0, x_offset, -0.5]])
+                com_shift = torch.tensor([[-0.32-8*x_offset, -0.02-x_offset, -1.5]])
                 entity.set_COM_shift(com_shift, None)
             else:
                 # 前100帧保持稳定
-                entity.set_COM_shift(torch.tensor([[0.0, 0.0, -0.5]]), None)
+                entity.set_COM_shift(torch.tensor([[-0.03, -0.03, -0.2]]), None)
         elif config['scene_name'] == "tumbler" and round_num == 1:
             entity = entities[0]
             if i <200:
@@ -211,25 +213,24 @@ def main(config_path, round_num):
                 entity.set_COM_shift(torch.tensor([[0, -0.06, -1.0]]), None)
         elif config['scene_name'] == "tumbler" and round_num == 2:
             entity = entities[0]
-            # if i >200:
-            #     # 使用正弦函数来创建周期性的左右摆动
-            #     period = 100  # 摆动周期
-            #     amplitude = 0.01  # 摆动幅度
-            #     phase = i / period * 2 * np.pi  # 当前相位
-            #     x_offset = amplitude * np.sin(phase)  # 左右偏移量
-                
-            #     # 设置COM偏移，x方向周期变化，z方向保持稳定的向下偏移
-            #     com_shift = torch.tensor([[x_offset, 0, -0.5]])
-            #     entity.set_COM_shift(com_shift, None)
-            # else:
             entity.set_COM_shift(torch.tensor([[0,0, -4.0]]), None)
-        scene.step()
+        elif config['scene_name'] == "block" and round_num == 3:
+            entity = entities[0]
+            if i < 300:
+                entity.set_COM_shift(torch.tensor([[0, 0.4, 0.3]]), None)
+            else:
+                entity.set_COM_shift(torch.tensor([[0, 0, 0]]), None)
+                
+
+
+            
         # 确保Taichi操作完成
         ti.sync()
         if i % vis_frequency == 0:
             render_out = cam.render()
             for n,entity in enumerate(entities):
                 scene_3d.update(i, entity, n)
+        scene.step()
 
 
     cam.stop_recording(save_to_filename = scene_3d.simulation_dir + f'/object_{round_num}.mp4', fps = 24)
