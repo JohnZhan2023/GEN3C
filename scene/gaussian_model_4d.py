@@ -137,8 +137,8 @@ class GaussianModel:
         sorted_z, _ = torch.sort(z_values)
         if rate < 0:
             rate_ = 1 + rate
-        elif rate == 0:
-            rate_ = 0
+        else:
+            rate_ = rate
         idx = int(len(sorted_z) * rate_)
         z_quarter = sorted_z[idx].item()
         if rate>0:
@@ -252,23 +252,23 @@ class GaussianModel:
         else:
             gs_representation = False
 
-        if self.config['scene_name'] in ["jar"]:
-            emitter_representation = True
-        else:
-            emitter_representation = False
+        # if self.config['scene_name'] in ["jar", "cake"]:
+        #     emitter_representation = True
+        # else:
+        #     emitter_representation = False
 
         self.work_dir = work_dir
         # 加载优化后的背景高斯
 
         # set the foreground gs using the first frame
-        if not gs_representation and not emitter_representation:
+        if not gs_representation:
             gs_dir = os.path.join(work_dir, "3d", "ckpts")
             first_frame_gs_raw = torch.load(os.path.join(gs_dir, "ckpt_9999_rank0.pt"))['splats']
             # 检测有多少个entity
             self.num_entities = len(self.config["simulator_config"]["entities"])
-        elif emitter_representation:
-            first_frame_gs_raw = {}
-            self.num_entities = 1
+        # elif emitter_representation:
+        #     first_frame_gs_raw = {}
+        #     self.num_entities = 1
         else:
             gs_dir = os.path.join(work_dir, "foreground", "foreground.pt")
             first_frame_gs_raw = torch.load(gs_dir)['splats']
@@ -281,12 +281,14 @@ class GaussianModel:
         # 加载每个entity的初始物理参数
         physic_initial_points_list = load_physical_params(physical_params_dir, 0)  # List of [2, N, 3]
         self.physic_initial_points_list = [params[0] for params in physic_initial_points_list]  # List of [N, 3]
-        
         # 获取每个entity的is_rigid_body标志
         self.entity_is_rigid = [entity.get("is_rigid_body", False) for entity in self.config["simulator_config"]["entities"]]
-
         # 为每个entity初始化参数
         for entity_idx in range(self.num_entities):
+            print("process entity ", entity_idx)
+            gaussians_per_particle = self.config["simulator_config"]["entities"][entity_idx].get("gaussians_per_particle", 1)
+            name = self.config["simulator_config"]["entities"][entity_idx].get("type", "entity")
+            emitter_representation = "emitter" in name
             # 为刚体entity添加变换参数
             if self.entity_is_rigid[entity_idx]:
                 for frame_id in range(self.num_frames):
@@ -314,7 +316,6 @@ class GaussianModel:
                     anchor_points.requires_grad_(False)
                 else:
                     # emitter的处理逻辑保持不变
-                    gaussians_per_particle = 30
                     t_xyz = genesis_points.cuda().repeat_interleave(gaussians_per_particle, dim=0)
                     torch.manual_seed(42)
                     self.meta_ball_size = self.config["simulator_config"]['particle_size']
@@ -343,7 +344,7 @@ class GaussianModel:
                         setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", nn.Parameter(base_scaling, requires_grad=True))
                         
                         sh0 = torch.zeros(total_gaussians, 1, 3, device="cuda")
-                        preset_sh0 = self.config["simulator_config"]['entities'][0]['sh0']
+                        preset_sh0 = self.config["simulator_config"]['entities'][entity_idx]['sh0']
                         sh0[..., 0] = preset_sh0[0]
                         sh0[..., 1] = preset_sh0[1]
                         sh0[..., 2] = preset_sh0[2]
@@ -387,17 +388,6 @@ class GaussianModel:
             opacities = entity_data['opacities'].cuda()
             shs = entity_data['shs'].cuda()
             
-            # 检查是否接近白色
-            WHITE_THRESHOLD = 0.95
-            is_white = torch.all(shs[:, 0, :] > WHITE_THRESHOLD, dim=-1)
-            
-            # 将接近白色的点设置为灰色
-            if is_white.any():
-                # 设置为灰色 (RGB: 90/255, 71/255, 71/255)
-                shs[is_white, 0, 0] = 90/255
-                shs[is_white, 0, 1] = 71/255
-                shs[is_white, 0, 2] = 71/255
-            
             t0 = entity_data['t0'].cuda()
             duration = entity_data['duration'].cuda()
             offset_t0 = t0 - 49
@@ -416,7 +406,21 @@ class GaussianModel:
             for frame_id in range(self.num_frames):
                 genesis_points_list = load_physical_params(physical_params_dir, frame_id*8)
                 genesis_points = genesis_points_list[entity_idx][0]
-                t_xyz = xyzs + genesis_points.cuda() - self.physic_initial_points_list[entity_idx].cuda()
+                
+                # 获取gaussians_per_particle
+                num_gaussians = xyzs.shape[0]
+                num_particles = genesis_points.shape[0]
+                gaussians_per_particle = num_gaussians // num_particles
+                
+                # 对genesis_points进行interleave扩展
+                if gaussians_per_particle > 1:
+                    # 重复每个点gaussians_per_particle次
+                    genesis_points = genesis_points.repeat_interleave(gaussians_per_particle, dim=0)
+                    initial_points = self.physic_initial_points_list[entity_idx].repeat_interleave(gaussians_per_particle, dim=0)
+                else:
+                    initial_points = self.physic_initial_points_list[entity_idx]
+                
+                t_xyz = xyzs + genesis_points.cuda() - initial_points.cuda()
                 
                 setattr(self, f"t_xyz_{entity_idx}_{frame_id:03d}", nn.Parameter(t_xyz.clone().detach(), requires_grad=True))
                 setattr(self, f"anchor_points_{entity_idx}_{frame_id:03d}", t_xyz.clone().detach())
@@ -442,15 +446,15 @@ class GaussianModel:
         """
 
         # set all bg gaussians not to be optimized
-        # self._shs_bg.requires_grad_(False)
-        # self._scaling_bg.requires_grad_(False)
-        # self._rotation_bg.requires_grad_(False)
-        # self._opacity_bg.requires_grad_(False)
-        # self._t0_bg.requires_grad_(False)
-        # self._duration_bg.requires_grad_(False)
-        # # set bg xyz not to be optimized
-        # for t_idx in range(frames_num):
-        #     getattr(self, f"t_xyz_bg_{t_idx:03d}").requires_grad_(False)
+        self._shs_bg.requires_grad_(False)
+        self._scaling_bg.requires_grad_(False)
+        self._rotation_bg.requires_grad_(False)
+        self._opacity_bg.requires_grad_(False)
+        self._t0_bg.requires_grad_(False)
+        self._duration_bg.requires_grad_(False)
+        # set bg xyz not to be optimized
+        for t_idx in range(frames_num):
+            getattr(self, f"t_xyz_bg_{t_idx:03d}").requires_grad_(False)
         
         optimize_params = []
         
@@ -584,6 +588,7 @@ class GaussianModel:
         all_xyz = []
         for entity_idx in range(self.num_entities):
             xyz = getattr(self, f"t_xyz_{entity_idx}_{t:03d}")  # [N, 3]
+
             
             if hasattr(self, 'meta_ball_size'):
                 anchor_points = getattr(self, f"anchor_points_{entity_idx}_{t:03d}")
@@ -696,7 +701,12 @@ class GaussianModel:
                 mask = getattr(self, f"mask_{entity_idx}_{t:03d}")
                 obj_opacity = obj_opacity[mask]
             
-            all_opacities.append(obj_opacity)
+            if entity_idx == 0:
+                zero_opacity = torch.zeros_like(obj_opacity)
+                all_opacities.append(zero_opacity)
+            else:
+
+                all_opacities.append(obj_opacity)
         
         return torch.cat(all_opacities, dim=0)
     

@@ -1082,24 +1082,115 @@ def config_scene_3d(config, scene_3d):
             scene.add_force_field(
                 force_field = force_field
             )
-        # elif scene_3d.round_num == 3:
-        #     wind_force_center = (
-        #         -1, -1, 3.0,
-        #     )
-        #     wind_force_radius = 10
-        #     wind_force_direction = (
-        #         -3,
-        #         1,
-        #         4
-        #     )
-        #     force_field = gs.force_fields.Wind(
-        #         direction = wind_force_direction,
-        #         strength = 50.0,
-        #         radius = wind_force_radius,
-        #         center = wind_force_center,
-        #     )
-        #     force_field.activate()
-        #     scene.add_force_field(
-        #         force_field = force_field
-        #     )
+        return scene
+    if config["scene_name"]  == "cake":
+        sim_config = config['simulator_config']
+        material_config = sim_config['entities'][0]['material']
+        
+        # 从YAML加载边界并转换为元组
+        min_bound = tuple(float(x) for x in sim_config['min_bound'])
+        max_bound = tuple(float(x) for x in sim_config['max_bound'])
+        if scene_3d.round_num == 3:
+            gravity = (0, 0, -9.8)
+        else:
+            gravity = (0, 40, 0)
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt = float(sim_config['dt']),
+                substeps = int(sim_config['substeps']),
+                gravity = gravity,
+            ),
+            vis_options = gs.options.VisOptions(
+                show_world_frame = True,
+                world_frame_size = 1.0,
+                show_link_frame  = False,
+                show_cameras     = False,
+                plane_reflection = True,
+                ambient_light    = (0.1, 0.1, 0.1),
+            ),
+            renderer=gs.renderers.Rasterizer(),
+            pbd_options=gs.options.PBDOptions(
+                lower_bound = min_bound,
+                upper_bound = max_bound,
+                gravity = gravity,
+                particle_size = float(sim_config['particle_size']),
+            ),
+        )
+
+        fire = scene.add_entity(
+            material = gs.materials.PBD.Cloth(
+                rho = float(material_config['rho']),                           # 极限密度，使布料非常重和硬
+                bending_compliance=float(material_config['bending_compliance']),           # 极限弯曲柔顺性，几乎不允许弯曲变形
+            ),
+            morph = gs.morphs.Mesh(file="3d_result/cake/fire_transformed.obj", pos = (0, 0, -sim_config['lift_height'])),
+        )
+
+
+        
+        # 添加液体发射器
+        emitter = scene.add_emitter(
+            material=gs.materials.PBD.Liquid(
+                rho = 2000.,
+                density_relaxation = 0.01,
+                viscosity_relaxation = 0.4,
+            ),
+            max_particles=10000,  # 减少最大粒子数
+            surface=gs.surfaces.Rough(
+                color=(0.8, 0.1, 0.1, 1.0),  # 果酱红色
+            ),
+        )
+        scene.emitter = emitter
+
+        emit_pos_1 = config["simulator_config"]["entities"][1]["emit_source_1"]
+        emit_pos_1 = np.array(emit_pos_1)
+        # 设置发射器参数
+        emitter_config_1 = {
+            'pos': emit_pos_1,  
+            'direction': np.array([0.0, 0.0, -1.0]),  # 更小的向上分量
+            'speed': 1.0,  # 更低的速度
+            'droplet_shape': "sphere",
+            'droplet_size': 0.04,  # 更小的粒子
+            'p_size': 0.01,
+        }
+        
+        # 将发射器配置添加到scene对象中，供外部使用
+        scene.emitter_config_1 = emitter_config_1
+
+
+        emit_pos_2 = config["simulator_config"]["entities"][1]["emit_source_2"]
+        emit_pos_2 = np.array(emit_pos_2)
+        
+        # 设置发射器参数
+        emitter_config_2 = {
+            'pos': emit_pos_2,  
+            'direction': np.array([0.0, 0.0, -1.0]),  # 更小的向上分量
+            'speed': 1.0,  # 更低的速度
+            'droplet_shape': "sphere",
+            'droplet_size': 0.04,  # 更小的粒子
+            'p_size': 0.01,
+        }
+        
+        scene.emitter_config_2 = emitter_config_2
+
+        if scene_3d.round_num == 2:
+            wind_force_center = (
+                -1, -1, 3.0,
+            )
+            wind_force_radius = 4
+            wind_force_direction = (
+                1,
+                1,
+                0
+            )
+            force_field = gs.force_fields.Wind(
+                direction = wind_force_direction,
+                strength = 1000.0,
+                radius = wind_force_radius,
+                center = wind_force_center,
+            )
+            force_field.activate()
+            scene.add_force_field(
+                force_field = force_field
+            )
         return scene

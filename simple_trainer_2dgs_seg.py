@@ -113,7 +113,7 @@ class Config:
     # Stop refining GSs after this iteration
     refine_stop_iter: int = 7_000
     # Reset opacities every this steps
-    reset_every: int = 5000
+    reset_every: int = 10000
     # Refine GSs every this steps
     refine_every: int = 500
 

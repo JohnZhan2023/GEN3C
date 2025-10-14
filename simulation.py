@@ -74,15 +74,8 @@ def main(config_path, round_num):
 
 
     entities = scene.entities
-    if config['scene_name'] == "cloth":
-        cloth = entities[0]
-        close_ratio = 0.2
-        cloth_1_particles = cloth.init_particles
-        cloth_1_particles_z = cloth_1_particles[:, 2]
-        z_threshold = cloth_1_particles_z.max() + (cloth_1_particles_z.min() - cloth_1_particles_z.max()) * (1 - close_ratio)
-        for i in range(cloth_1_particles.shape[0]):
-            if cloth_1_particles[i, 2] < z_threshold:
-                cloth.solver.fix_particle(i+cloth.particle_start)
+
+                
     simulation_entity_id = config['simulator_config']['simulation_entity_id']
     entities = [entities[i] for i in simulation_entity_id]
 
@@ -93,11 +86,28 @@ def main(config_path, round_num):
 
             if not config["simulator_config"]["entities"][i]["is_rigid_body"]:
                 print(f"current entity {i} is not rigid body")
-                entities[i].activate()  # 激活实体
+                xyz = generative_simulation_i['xyz']
                 # 设置位置和速度
-                entities[i].set_position(generative_simulation_i['xyz'] + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
-                # entities[i].set_velocity(generative_simulation_i['velocity'])
-                # entities[i].set_velocity(particles_info[i][1])
+                if config["simulator_config"]["entities"][i]["type"] == "emitter":
+                    continue
+                elif config["simulator_config"]["entities"][i]["type"] == "fire":
+                    entities[i].activate()  # 激活实体
+                    # 使用批量设置位置的方法
+                    new_pos = generative_simulation_i['xyz'] + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda")
+                    new_pos = new_pos.cpu().numpy()  # 转换为numpy数组
+                    new_pos = np.ascontiguousarray(new_pos)  # 确保数据是连续的
+                    entities[i].solver.set_particles_positions(
+                        entities[i].particle_start, 
+                        entities[i].n_particles, 
+                        new_pos
+                    )
+                    # 设置速度
+                    entities[i].set_velocity(particles_info[i][1])
+                else:
+                    entities[i].activate()  # 激活实体
+                    entities[i].set_position(generative_simulation_i['xyz'] + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
+                    # entities[i].set_velocity(generative_simulation_i['velocity'])
+                    entities[i].set_velocity(particles_info[i][1])
             else:
                 print(f"current entity {i} is rigid body")
                 # 1. 载入初始状态
@@ -137,8 +147,31 @@ def main(config_path, round_num):
                 # 7. 设定实体的最终状态
                 entities[i].set_qpos(qpos_final)
                 # entities[i].set_dofs_velocity(vel_6d)
-                
         # scene.step()
+
+    if config['scene_name'] == "cloth":
+        cloth = entities[0]
+        close_ratio = 0.2
+        cloth_1_particles = cloth.init_particles
+        cloth_1_particles_z = cloth_1_particles[:, 2]
+        z_threshold = cloth_1_particles_z.max() + (cloth_1_particles_z.min() - cloth_1_particles_z.max()) * (1 - close_ratio)
+        for i in range(cloth_1_particles.shape[0]):
+            if cloth_1_particles[i, 2] < z_threshold:
+                cloth.solver.fix_particle(i+cloth.particle_start)
+    elif config['scene_name'] == "cake":
+        entity = entities[0]
+        close_ratio = 0.05  # 固定最高的10%的点
+        smoke_particles = entity.init_particles
+        smoke_particles_z = smoke_particles[:, 2]
+        z_threshold = smoke_particles_z.min() + (smoke_particles_z.max() - smoke_particles_z.min()) * (1 - close_ratio)
+        fixed_particles = []
+        init_positions = []
+        for i in range(smoke_particles.shape[0]):
+            if smoke_particles[i, 2] > z_threshold:
+                fixed_particles.append(i+entity.particle_start)
+                init_positions.append(smoke_particles[i])
+
+                
     cam.start_recording()
     camera_list = config['simulator_config']['camera_list']
     scene_3d.load_camera_params(camera_list)
@@ -159,8 +192,6 @@ def main(config_path, round_num):
         elif config['scene_name'] == "jar" and hasattr(scene, 'emitter'):
             # 每帧发射液体
             scene.emitter.emit(**scene.emitter_config)
-        # elif config['scene_name'] == "tea_pot":
-        #     scene.emitter.emit(**scene.emitter_config)
         elif config['scene_name'] == "dumpling" and round_num == 2:
             # current dof: [-0.10287115,  0.16661935,  0.2546217 , -2.9099689 ,  1.2659553 , -2.2289896 ]
             entity = entities[1]
@@ -220,7 +251,15 @@ def main(config_path, round_num):
                 entity.set_COM_shift(torch.tensor([[0, 0.4, 0.3]]), None)
             else:
                 entity.set_COM_shift(torch.tensor([[0, 0, 0]]), None)
-                
+        if config['scene_name'] == "cake" and round_num != 3:
+            entity = entities[0]
+            current_particles = entity.get_particles()  # 获取当前粒子位置
+            for idx, particle_id in enumerate(fixed_particles):
+                entity.solver.set_particle_position(particle_id, init_positions[idx])
+        elif config['scene_name'] == "cake" and round_num == 3:
+            scene.emitter.emit(**scene.emitter_config_1)
+            scene.emitter.emit(**scene.emitter_config_2)
+
 
 
             

@@ -9,7 +9,7 @@ sub-gaussian: 0
 optimize_bg_dynamics: False
 
 
-rate: 0
+rate: 0.04
 
 
 
@@ -20,15 +20,15 @@ gen3c_config:
   y_radius: 0.0
   z_radius: 0.0
   radius: 40
-  trajectory: "spin_right"
+  trajectory: "spin_left"
   tilt_angle: 0.0
   arc_scale: 0.3
 
 
 segment_config:
   video_path: "3d_result/cake/merged_video.mp4"
-  points: [[622, 352], [743, 342], [619, 199], [608, 224], [734, 220]]
-  # negative_points: [[689, 563]]
+  points: [[649, 704], [738, 437], [648, 292], [737, 292]]
+  # negative_points: [[648, 292], [737, 292]]
 
 simulator_config:
   # 全局场景配置
@@ -43,13 +43,13 @@ simulator_config:
   substeps: 10
   grid_density: 32
   T: 392
-  camera_list: [83, 159]
+  camera_list: [83, 121, 159]
   camera_pos: [-2.0, 0.0, 1.0]
 
-  simulation_entity_id: [0]
+  simulation_entity_id: [0,1]
   
   # 场景配置
-  min_bound: [-2.000, -0.588, -0.288]
+  min_bound: [-2.000, -2.588, -2.288]
   max_bound: [2.5, 2.181, 2.094]
   bottom_threshold: 0
   lift_height: 0
@@ -58,23 +58,38 @@ simulator_config:
   
   # 实体配置列表
   entities:
-    - type: "smoke"
-      enable_move: False
+    - type: "fire"
+      enable_move: True
       init_scale: 0.005
       is_rigid_body: False
       material:
         type: "PBD"
-        rho: 2000.0           # PBD密度参数
-        density_relaxation: 0.9  # 密度松弛参数
-        viscosity_relaxation: 0.0 # 粘度松弛参数
-    # - type: "emitter"
+        rho: 5
+        bending_compliance: 1e-5
+    - type: "emitter"
+      # emit_source: [-0.0976, -0.125, 0.0115]
+      enable_move: False
+      init_scale: 0.005
+      is_rigid_body: False
+      emit_source_1: [-0.37497506, 0.14142687, -0.30040918]
+      emit_source_2: [-0.41398449, -0.15871039, -0.30135651]
+      # emit_source_1: [-0.0, 0.0, -0.0]
+      # emit_source_2: [-0.0, 0.0, -0.0]
+      gaussians_per_particle: 10
+      sh0: [3.5449, 3.5449, 3.5449]
+      
+
+    # - type: "emitter_2"
     #   # emit_source: [-0.0976, -0.125, 0.0115]
-    #   emit_source: [-0.0976, 0.0115, 0.125]
-
-
+    #   enable_move: False
+    #   init_scale: 0.005
+    #   is_rigid_body: False
+    #   emit_source: [-0.41398449 -0.15871039 -0.33135651]
+    #   gaussians_per_particle: 30
+    #   sh0: [3.5449,3.5449,3.5449]
 
 video_config:
-  sdedit_strengths: [0.45, 0.55, 0.65]
+  sdedit_strengths: [0.6]
   output_folder: "3d_result/cake/go_with_flow"
 
 
@@ -95,13 +110,13 @@ optimization_config:
 
   round_config:
     - round: 1
-      sdedit_strength: [0.55, 0.76, 0.45]
-      num_inference_steps_bg: [0.55,  0.76,  0.45]
-      prompt: "Smoke rises from the cake's mouth."
+      sdedit_strength: [0.1, 0.1, 0.1]
+      num_inference_steps_bg: [0.1,  0.1,  0.1]
+      prompt: "The candle flame is gently flickering on the birthday cake."
     - round: 2
-      sdedit_strength: [0.6, 0.69, 0.50]
-      num_inference_steps_bg: [0.6,  0.69,  0.50]
-      prompt: "A light yellow wooden rolling pin presses and glides linearly over dough on a floured wooden surface, moved by an unseen force. Static background."
+      sdedit_strength: [0.6, 0.6, 0.60]
+      num_inference_steps_bg: [0.6,  0.6,  0.60]
+      prompt: "The birthday candles were blown out."
 
     - round: 3
       sdedit_strength: [0.45, 0.66, 0.35]

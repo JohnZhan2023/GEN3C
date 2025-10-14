@@ -424,6 +424,7 @@ def render_concat_gs(cam, foreground_data=None, background_data=None, background
     opacities = torch.cat(all_opacities, dim=0)
     colors = torch.cat(all_colors, dim=0)
 
+
     # 确保colors是[N, K, 3]的形状
     if len(colors.shape) == 2:  # [N, 3]
         colors = colors.unsqueeze(1)  # [N, 1, 3]

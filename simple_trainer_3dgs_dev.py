@@ -111,7 +111,7 @@ class Config:
     # Turn on another SH degree every this steps
     sh_degree_interval: int = 1000
     # Initial opacity of GS
-    init_opa: float = 0.01  # 初始化为0.5，这样更容易学习
+    init_opa: float = 0.5  # 初始化为0.5，这样更容易学习
     # Initial scale of GS for each entity
     init_scales: Optional[List[float]] = None
     # Default initial scale of GS (used if init_scales is not provided)
@@ -579,6 +579,8 @@ class Runner:
                 
                 if rate < 0:
                     rate_ = 1 + rate
+                else:
+                    rate_ = rate
                 
                 idx = int(len(sorted_z) * abs(rate_))
                 z_threshold = sorted_z[idx].item()

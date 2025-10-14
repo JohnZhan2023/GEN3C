@@ -270,11 +270,15 @@ class Scene_3d:
 
 
         elif isinstance(jam.material, gs.materials.PBD.Cloth):
-            current_mesh_pos = jam.solver.particles.pos.to_numpy()
+            particle_start = jam.particle_start
+            particle_end = jam.particle_end
+            current_mesh_pos = jam.solver.particles.pos.to_numpy()[particle_start:particle_end]
             np.save(os.path.join(self.physical_params_dir, f"entity_{n}", f"{sid:04d}.npy"), current_mesh_pos)
         else:
-            particles_xyzs = jam.solver.particles.pos.to_numpy()
-            particles_vels = jam.solver.particles.vel.to_numpy()
+            particle_start = jam.particle_start
+            particle_end = jam.particle_end
+            particles_xyzs = jam.solver.particles.pos.to_numpy()[particle_start:particle_end]
+            particles_vels = jam.solver.particles.vel.to_numpy()[particle_start:particle_end]
             if len(particles_xyzs.shape) == 3:
                 particles_xyzs = particles_xyzs[0]
                 particles_vels = particles_vels[0]

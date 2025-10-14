@@ -18,6 +18,7 @@ python segment_gaussians.py --config_path examples/configs/cake.yaml
 python demo.py --image_path ../../3d_result/cake/segment.png
 
 conda activate genesis
+unset LD_LIBRARY_PATH
 python simulation.py --config examples/configs/cake.yaml
 
 python simple_trainer_3dgs_dev.py --config examples/configs/cake.yaml 
