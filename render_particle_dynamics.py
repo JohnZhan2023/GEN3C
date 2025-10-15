@@ -177,7 +177,7 @@ def render_final_result(scene_3d, gaussians, output_dir, flow_dir, fix_camera=No
             prev_opacities = gaussians.get_opacity(tid - 1)
             prev_colors = gaussians.get_features(tid - 1)
             if prev_means.shape[0] != foreground_data['means'].shape[0]:
-                source = scene_3d.config["simulator_config"]["entities"][0]["emit_source"]
+                source = [0, 0, 0]
                 # 计算需要补充的粒子数量
                 current_count = foreground_data['means'].shape[0]
                 prev_count = prev_means.shape[0]

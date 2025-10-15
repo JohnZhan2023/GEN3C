@@ -252,36 +252,22 @@ class GaussianModel:
         else:
             gs_representation = False
 
-        # if self.config['scene_name'] in ["jar", "cake"]:
-        #     emitter_representation = True
-        # else:
-        #     emitter_representation = False
-
         self.work_dir = work_dir
-        # 加载优化后的背景高斯
-
-        # set the foreground gs using the first frame
         if not gs_representation:
             gs_dir = os.path.join(work_dir, "3d", "ckpts")
             first_frame_gs_raw = torch.load(os.path.join(gs_dir, "ckpt_9999_rank0.pt"))['splats']
-            # 检测有多少个entity
             self.num_entities = len(self.config["simulator_config"]["entities"])
-        # elif emitter_representation:
-        #     first_frame_gs_raw = {}
-        #     self.num_entities = 1
         else:
             gs_dir = os.path.join(work_dir, "foreground", "foreground.pt")
             first_frame_gs_raw = torch.load(gs_dir)['splats']
             self.num_entities = 1
 
-        # 加载所有帧的physical params作为anchor points（每个entity分开）
         physical_params_dir = os.path.join(work_dir, "physical_params", f"round_1")
         self.num_frames = 49
         
         # 加载每个entity的初始物理参数
         physic_initial_points_list = load_physical_params(physical_params_dir, 0)  # List of [2, N, 3]
         self.physic_initial_points_list = [params[0] for params in physic_initial_points_list]  # List of [N, 3]
-        # 获取每个entity的is_rigid_body标志
         self.entity_is_rigid = [entity.get("is_rigid_body", False) for entity in self.config["simulator_config"]["entities"]]
         # 为每个entity初始化参数
         for entity_idx in range(self.num_entities):
@@ -382,6 +368,7 @@ class GaussianModel:
         
         # 为每个entity初始化参数
         for entity_idx, entity_data in enumerate(entities_data):
+            emitter_representation = "emitter" in self.config["simulator_config"]["entities"][entity_idx].get("type", "entity")
             scales = entity_data['scaling'].cuda()
             rotation = F.normalize(entity_data['rotation'].cuda(), dim=-1)
             xyzs = entity_data['xyz'].cuda()
@@ -408,31 +395,61 @@ class GaussianModel:
                 genesis_points = genesis_points_list[entity_idx][0]
                 
                 # 获取gaussians_per_particle
-                num_gaussians = xyzs.shape[0]
                 num_particles = genesis_points.shape[0]
-                gaussians_per_particle = num_gaussians // num_particles
+            
+                initial_points = self.physic_initial_points_list[entity_idx]
                 
-                # 对genesis_points进行interleave扩展
-                if gaussians_per_particle > 1:
-                    # 重复每个点gaussians_per_particle次
-                    genesis_points = genesis_points.repeat_interleave(gaussians_per_particle, dim=0)
-                    initial_points = self.physic_initial_points_list[entity_idx].repeat_interleave(gaussians_per_particle, dim=0)
+
+                if emitter_representation:
+                    gaussians_per_particle = self.config["simulator_config"]["entities"][entity_idx].get("gaussians_per_particle", 1)
+                    anchor_points = genesis_points.cuda().repeat_interleave(gaussians_per_particle, dim=0)
+                    # self.meta_ball_size = self.config["simulator_config"]["entities"][entity_idx]['init_scale']
+                    # t_xyz = torch.randn_like(anchor_points)/100.0
+                    t_xyz = anchor_points.clone()
+                    mask = anchor_points.norm(dim=-1) < 2
+                    setattr(self, f"mask_{entity_idx}_{frame_id:03d}", mask)
                 else:
-                    initial_points = self.physic_initial_points_list[entity_idx]
-                
-                t_xyz = xyzs + genesis_points.cuda() - initial_points.cuda()
+                    t_xyz = xyzs + genesis_points.cuda() - initial_points.cuda()
+                    anchor_points = xyzs.clone().detach().cuda()
                 
                 setattr(self, f"t_xyz_{entity_idx}_{frame_id:03d}", nn.Parameter(t_xyz.clone().detach(), requires_grad=True))
-                setattr(self, f"anchor_points_{entity_idx}_{frame_id:03d}", t_xyz.clone().detach())
+                setattr(self, f"anchor_points_{entity_idx}_{frame_id:03d}", anchor_points)
                 
                 if frame_id == 0:
-                    num_gaussians = xyzs.shape[0]
-                    setattr(self, f"opacity_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(opacities.clone(), requires_grad=True))
-                    setattr(self, f"t_rotation_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(rotation.clone(), requires_grad=True))
-                    setattr(self, f"sh0_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(shs.clone(), requires_grad=True))
-                    setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(scales.clone(), requires_grad=True))
-                    setattr(self, f"t0_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(offset_t0.clone(), requires_grad=True))
-                    setattr(self, f"duration_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(duration.clone(), requires_grad=True))
+                    if not emitter_representation:
+                        setattr(self, f"opacity_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(opacities.clone(), requires_grad=True))
+                        setattr(self, f"t_rotation_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(rotation.clone(), requires_grad=True))
+                        setattr(self, f"sh0_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(shs.clone(), requires_grad=True))
+                        setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(scales.clone(), requires_grad=True))
+                        setattr(self, f"t0_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(offset_t0.clone(), requires_grad=True))
+                        setattr(self, f"duration_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(duration.clone(), requires_grad=True))
+                    
+                    else:
+                        # emitter的初始化逻辑
+                        num_particles = self.physic_initial_points_list[entity_idx].shape[0]
+                        total_gaussians = num_particles * gaussians_per_particle
+                        base_scaling = torch.logit(torch.ones(total_gaussians, 3, device="cuda") * self.config["simulator_config"]['particle_size'])
+                        setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", nn.Parameter(base_scaling, requires_grad=True))
+                        
+                        sh0 = torch.zeros(total_gaussians, 1, 3, device="cuda")
+                        preset_sh0 = self.config["simulator_config"]['entities'][entity_idx]['sh0']
+                        sh0[..., 0] = preset_sh0[0]
+                        sh0[..., 1] = preset_sh0[1]
+                        sh0[..., 2] = preset_sh0[2]
+                        setattr(self, f"sh0_{entity_idx}_{frame_id:03d}", nn.Parameter(sh0, requires_grad=True))
+                        
+                        quats = torch.zeros(total_gaussians, 4, device="cuda")
+                        quats[..., 0] = 1.0
+                        setattr(self, f"t_rotation_{entity_idx}_{frame_id:03d}", nn.Parameter(quats, requires_grad=True))
+                        
+                        opacities = torch.logit(torch.ones(total_gaussians, 1, device="cuda") * 0.99)
+                        setattr(self, f"opacity_{entity_idx}_{frame_id:03d}", nn.Parameter(opacities, requires_grad=True))
+
+                        t0 = torch.full((total_gaussians,), 24.0, dtype=torch.float32, device="cuda")
+                        setattr(self, f"t0_{entity_idx}_{frame_id:03d}", nn.Parameter(t0, requires_grad=True))
+                        
+                        duration = torch.full((total_gaussians,), 49.0, dtype=torch.float32, device="cuda")
+                        setattr(self, f"duration_{entity_idx}_{frame_id:03d}", nn.Parameter(duration, requires_grad=True))
 
         return True
 
@@ -489,7 +506,7 @@ class GaussianModel:
                     # 非刚体entity，优化xyz坐标
                     optimize_params.append({
                         "params": xyz,
-                        "lr": 3e-5,
+                        "lr": 3e-4,
                         "name": f"xyz_{entity_idx}_{t_idx:03d}",
                     })
                     xyz.requires_grad_(True)
@@ -524,7 +541,7 @@ class GaussianModel:
                         },
                         {
                             "params": scaling,
-                            "lr": 0,
+                            "lr": 0.01,
                             "name": f"scaling_{entity_idx}_{t_idx:03d}",
                         }
                     ])

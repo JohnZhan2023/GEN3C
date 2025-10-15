@@ -39,17 +39,17 @@ simulator_config:
     depth_trunc: 20.0
     fill_holes: True
   vis_frequency: 8
-  dt: 6e-4
+  dt: 6e-3
   substeps: 10
   grid_density: 32
   T: 392
-  camera_list: [83, 121, 159]
+  camera_list: [83, 159]
   camera_pos: [-2.0, 0.0, 1.0]
 
-  simulation_entity_id: [0,1]
+  simulation_entity_id: [0, 1]
   
   # 场景配置
-  min_bound: [-2.000, -2.588, -2.288]
+  min_bound: [-2.000, -2.588, -4.288]
   max_bound: [2.5, 2.181, 2.094]
   bottom_threshold: 0
   lift_height: 0
@@ -69,14 +69,15 @@ simulator_config:
     - type: "emitter"
       # emit_source: [-0.0976, -0.125, 0.0115]
       enable_move: False
-      init_scale: 0.005
+      init_scale: 0.01
       is_rigid_body: False
       emit_source_1: [-0.37497506, 0.14142687, -0.30040918]
       emit_source_2: [-0.41398449, -0.15871039, -0.30135651]
       # emit_source_1: [-0.0, 0.0, -0.0]
       # emit_source_2: [-0.0, 0.0, -0.0]
-      gaussians_per_particle: 10
+      gaussians_per_particle: 2000
       sh0: [3.5449, 3.5449, 3.5449]
+
       
 
     # - type: "emitter_2"
@@ -89,7 +90,7 @@ simulator_config:
     #   sh0: [3.5449,3.5449,3.5449]
 
 video_config:
-  sdedit_strengths: [0.6]
+  sdedit_strengths: [0.45, 0.55]
   output_folder: "3d_result/cake/go_with_flow"
 
 
@@ -97,7 +98,7 @@ video_config:
 optimization_config:
   num_inference_steps: 201
   num_inference_steps_bg: 41
-  num_inference_steps_semi_round: 201
+  num_inference_steps_semi_round: 1001
   camera_list: [83, 121, 159]
   video_with_flow: 3d_result/cake/go_with_flow
   sam_prompt: [[[426, 352]], [[298, 660]], [[854, 352]]]
@@ -106,7 +107,7 @@ optimization_config:
   front_ssim_loss_weight: 2
   other_l1_loss_weight: 0.5
   other_ssim_loss_weight: 0.5
-  sim_loss_weight: 100
+  sim_loss_weight: 0
 
   round_config:
     - round: 1
@@ -119,9 +120,9 @@ optimization_config:
       prompt: "The birthday candles were blown out."
 
     - round: 3
-      sdedit_strength: [0.45, 0.66, 0.35]
-      num_inference_steps_bg: [0.45,  0.66,  0.35]
-      prompt: "A wooden rolling pin, non-rotating, is vertically inserted into white dough. Crucially, the dough's surface and texture must remain absolutely original, unchanged, and perfectly smooth, strictly avoiding any inflated, fermented, bubbly, or cracked appearance. The dough's shape is permitted to be modified, but its whiteness should not intensify, and it should appear almost static."
+      sdedit_strength: [0.55, 0.65, 0.45]
+      num_inference_steps_bg: [0.55,  0.65,  0.45]
+      prompt: "The number 21 candle on the birthday cake is emitting white smoke."
 
 
 

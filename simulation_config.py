@@ -78,6 +78,8 @@ def tilt_tumbler(pos, vel, t, i):
     
     return acceleration
 
+
+
 def config_scene_3d(config, scene_3d):
     if config["scene_name"] == "jam_2":
         sim_config = config['simulator_config']
@@ -1091,7 +1093,7 @@ def config_scene_3d(config, scene_3d):
         min_bound = tuple(float(x) for x in sim_config['min_bound'])
         max_bound = tuple(float(x) for x in sim_config['max_bound'])
         if scene_3d.round_num == 3:
-            gravity = (0, 0, -9.8)
+            gravity = (0, 0, -0.3)
         else:
             gravity = (0, 40, 0)
         scene = gs.Scene(
@@ -1135,7 +1137,7 @@ def config_scene_3d(config, scene_3d):
                 density_relaxation = 0.01,
                 viscosity_relaxation = 0.4,
             ),
-            max_particles=10000,  # 减少最大粒子数
+            max_particles=2000,  # 减少最大粒子数
             surface=gs.surfaces.Rough(
                 color=(0.8, 0.1, 0.1, 1.0),  # 果酱红色
             ),
@@ -1147,11 +1149,11 @@ def config_scene_3d(config, scene_3d):
         # 设置发射器参数
         emitter_config_1 = {
             'pos': emit_pos_1,  
-            'direction': np.array([0.0, 0.0, -1.0]),  # 更小的向上分量
-            'speed': 1.0,  # 更低的速度
+            'direction': np.array([0.1, 0.2, -1.0]),  # 稍微偏离中心
+            'speed': 0.15,  # 增加速度
             'droplet_shape': "sphere",
-            'droplet_size': 0.04,  # 更小的粒子
-            'p_size': 0.01,
+            'droplet_size': 0.06,  # 增大粒子初始大小
+            'p_size': 0.015,  # 增大物理粒子大小
         }
         
         # 将发射器配置添加到scene对象中，供外部使用
@@ -1164,11 +1166,11 @@ def config_scene_3d(config, scene_3d):
         # 设置发射器参数
         emitter_config_2 = {
             'pos': emit_pos_2,  
-            'direction': np.array([0.0, 0.0, -1.0]),  # 更小的向上分量
-            'speed': 1.0,  # 更低的速度
+            'direction': np.array([-0.1, 0.1, -1.0]),  # 向另一个方向偏离
+            'speed': 0.15,  # 增加速度
             'droplet_shape': "sphere",
-            'droplet_size': 0.04,  # 更小的粒子
-            'p_size': 0.01,
+            'droplet_size': 0.06,  # 增大粒子初始大小
+            'p_size': 0.015,  # 增大物理粒子大小
         }
         
         scene.emitter_config_2 = emitter_config_2
@@ -1193,4 +1195,19 @@ def config_scene_3d(config, scene_3d):
             scene.add_force_field(
                 force_field = force_field
             )
+        elif scene_3d.round_num == 3:
+            # 添加一个旋转力场
+            vortex_field = gs.force_fields.Vortex(
+                direction=(0.0, 0.0, 1.0),  # 围绕z轴旋转
+                center=(0.0, 0.0, -3),     # 中心点
+                strength_perpendicular=0.4,  # 减小旋转力
+                strength_radial=-0.2,         # 负值使粒子向外扩散
+                falloff_pow=1.0,             # 减小衰减指数使力场更均匀
+                falloff_min=0.05,            # 减小最小影响距离
+                falloff_max=4.0,             # 增大最大影响距离
+                damping=0.05                 # 减小阻尼让运动更自由
+            )
+            vortex_field.activate()
+            scene.add_force_field(force_field=vortex_field)
+
         return scene
