@@ -147,7 +147,7 @@ def main(config_path, round_num):
                 # 7. 设定实体的最终状态
                 entities[i].set_qpos(qpos_final)
                 # entities[i].set_dofs_velocity(vel_6d)
-        # scene.step()
+        scene.step()
 
     if config['scene_name'] == "cloth":
         cloth = entities[0]
@@ -158,6 +158,21 @@ def main(config_path, round_num):
         for i in range(cloth_1_particles.shape[0]):
             if cloth_1_particles[i, 2] < z_threshold:
                 cloth.solver.fix_particle(i+cloth.particle_start)
+                
+    elif config['scene_name'] == "flower":
+        cloth = entities[0]
+        # 获取所有粒子的z坐标
+        cloth_particles = cloth.init_particles
+        cloth_particles_z = cloth_particles[:, 2]
+        # 使用quantile获取下5%的z坐标阈值
+        z_threshold = np.quantile(cloth_particles_z, 0.01)
+        # 找到所有低于阈值的粒子索引
+        particle_indices = np.where(cloth_particles_z < z_threshold)[0]
+        # 使用get_free和set_free批量设置固定点
+        free = cloth.get_free()
+        free[particle_indices] = 0
+        cloth.set_free(free)
+
     elif config['scene_name'] == "cake":
         entity = entities[0]
         close_ratio = 0.05  # 固定最高的10%的点
@@ -259,13 +274,18 @@ def main(config_path, round_num):
         elif config['scene_name'] == "cake" and round_num == 3:
             scene.emitter.emit(**scene.emitter_config_1)
             scene.emitter.emit(**scene.emitter_config_2)
+        
+        elif config['scene_name'] == "castle" and round_num == 1:
+            entity = entities[1]
+            target_dofs = np.array([1, 2, 3.0, 1.5, 1.0, 1.0])
+            entity.control_dofs_position(target_dofs, None)
 
 
 
 
             
         # 确保Taichi操作完成
-        # ti.sync()
+        ti.sync()
         if i % vis_frequency == 0:
             render_out = cam.render()
             for n,entity in enumerate(entities):

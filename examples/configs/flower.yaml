@@ -1,0 +1,106 @@
+scene_name: flower
+work_dir: "3d_result/flower"
+data_path: "examples/imgs/flower"
+prompt: "flower on the table"
+seed: 22
+sub-gaussian: 0
+
+
+optimize_bg_dynamics: False
+
+
+rate: 0.0
+
+
+
+gen3c_config:
+  center_depth: 1.0
+  center_depth_y: 0.0
+  x_radius: 0.0
+  y_radius: 0.0
+  z_radius: 0.0
+  radius: 60
+  trajectory: "spin_right"
+  tilt_angle: 0.0
+  arc_scale: 0.2
+
+
+segment_config:
+  video_path: "3d_result/flower/merged_video.mp4"
+  points: [[573, 349], [619, 171]]
+  # points: [[713, 233]]
+  negative_points: [[521, 464], [605, 451]]
+
+simulator_config:
+  # 全局场景配置
+
+  mesh_config:
+    voxel_length: 0.05
+    sdf_trunc_factor: 1
+    depth_trunc: 10
+    fill_holes: True
+  vis_frequency: 8
+  dt: 1e-4
+  substeps: 10
+  grid_density: 64
+  T: 392
+  camera_list: [83, 159]
+  camera_pos: [1.0, 1.0, 2.0]
+
+  simulation_entity_id: [0]
+  
+  # 场景配置
+  min_bound: [-1.000, -1.588, -1.288]
+  max_bound: [1.0, 1.181, 1.394]
+  bottom_threshold: 0
+  lift_height: 0
+  tilt_angle: 0
+  particle_size: 0.005
+  
+  # 实体配置列表
+  entities:
+    - type: "flower"
+      enable_move: True
+      init_scale: 0.01
+      is_rigid_body: False
+
+
+
+
+video_config:
+  sdedit_strengths: [0.55, 0.60]
+  output_folder: "3d_result/flower/go_with_flow"
+
+
+
+optimization_config:
+  num_inference_steps: 201
+  num_inference_steps_bg: 41
+  num_inference_steps_semi_round: 201
+  camera_list: [83, 121, 159]
+  video_with_flow: 3d_result/flower/go_with_flow
+  sam_prompt: [[[426, 352]], [[298, 660]], [[854, 352]]]
+
+  front_l1_loss_weight: 2
+  front_ssim_loss_weight: 2
+  other_l1_loss_weight: 0.5
+  other_ssim_loss_weight: 0.5
+  sim_loss_weight: 100
+
+  round_config:
+    - round: 1
+      sdedit_strength: [0.4, 0.65, 0.4]
+      num_inference_steps_bg: [0.4,  0.65,  0.4]
+      prompt: "A flower bud is swaying to the right."
+    - round: 2
+      sdedit_strength: [0.55, 0.6, 0.45]
+      num_inference_steps_bg: [0.55,  0.6,  0.45]
+      prompt: "A flower bud is swaying to the left smoothly."
+    - round: 3
+      sdedit_strength: [0.55, 0.55, 0.55]
+      num_inference_steps_bg: [0.55,  0.55,  0.55]
+      prompt: "A flower bud is moving smoothly."
+
+
+
+

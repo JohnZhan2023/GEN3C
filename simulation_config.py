@@ -38,6 +38,102 @@ def force_func_clothes_two(pos, vel, t, i):
     return acceleration
 
 @ti.func
+def flower_wind(pos, vel, t, i):
+    # 风力参数设置
+    wind_center = ti.Vector([0.0, 0, 1.0], dt=gs.ti_float)  # 风力中心位置
+    wind_radius = 0.6   # 风力影响半径
+    
+    # 计算距离
+    dist = (pos - wind_center).norm()
+    
+    # 创建风力加速度
+    acceleration = ti.Vector.zero(gs.ti_float, 3)
+    
+    # 如果在风力影响范围内
+    if dist < wind_radius:
+        # 计算距离衰减因子
+        falloff = 1.0 - (dist / wind_radius)
+        falloff = falloff * falloff  # 二次衰减
+        
+        # 1. 主要水平风力 - 每200个时间单位切换方向
+        wind_x_strength = 700.0  # 恒定风力强度
+        # 计算风向切换：每200个时间单位切换一次
+        direction_switch = ti.floor((t+200) / 300.0)  # 每200个时间单位增加1
+        # 根据切换次数决定风向：偶数次向右，奇数次向左
+        wind_direction = 1.0 if (direction_switch % 2) == 0 else -1.0
+        wind_x = ti.Vector([wind_direction, 0.5, 0.0], dt=gs.ti_float)
+        force_x = wind_x * wind_x_strength * falloff
+
+        # 组合所有风力
+        acceleration = force_x 
+    
+    return acceleration
+
+@ti.func
+def flower_wind_2(pos, vel, t, i):
+    # 风力参数设置
+    wind_center = ti.Vector([1.0, 0, 1.0], dt=gs.ti_float)  # 风力中心位置
+    wind_radius = 1.2   # 风力影响半径
+    
+    # 计算距离
+    dist = (pos - wind_center).norm()
+    
+    # 创建风力加速度
+    acceleration = ti.Vector.zero(gs.ti_float, 3)
+    
+    # 如果在风力影响范围内
+    if dist < wind_radius:
+        # 计算距离衰减因子
+        falloff = 1.0 - (dist / wind_radius)
+        falloff = falloff * falloff  # 二次衰减
+        
+        # 1. 主要水平风力 - 每200个时间单位切换方向
+        wind_x_strength = 900.0  # 恒定风力强度
+        # 计算风向切换：每200个时间单位切换一次
+        direction_switch = ti.floor((t) / 600.0)  # 每200个时间单位增加1
+        # 根据切换次数决定风向：偶数次向右，奇数次向左
+        wind_direction = 1.0 if (direction_switch % 2) == 0 else -1.0
+        wind_x = ti.Vector([-1.0, -wind_direction, 1.0], dt=gs.ti_float)
+        force_x = wind_x * wind_x_strength * falloff
+
+        # 组合所有风力
+        acceleration = force_x 
+    
+    return acceleration
+
+@ti.func
+def flower_wind_3(pos, vel, t, i):
+    # 风力参数设置
+    wind_center = ti.Vector([0.0, 0.0, 1.0], dt=gs.ti_float)  # 风力中心位置
+    wind_radius = 0.9   # 风力影响半径
+    
+    # 计算距离
+    dist = (pos - wind_center).norm()
+    
+    # 创建风力加速度
+    acceleration = ti.Vector.zero(gs.ti_float, 3)
+    
+    # 如果在风力影响范围内
+    if dist < wind_radius:
+        # 计算距离衰减因子
+        falloff = 1.0 - (dist / wind_radius)
+        falloff = falloff * falloff  # 二次衰减
+        
+        # 1. 主要水平风力 - 每200个时间单位切换方向
+        wind_x_strength = 500.0  # 恒定风力强度
+        # 计算风向切换：每200个时间单位切换一次
+        direction_switch = ti.floor((t) / 600.0)  # 每200个时间单位增加1
+        # 根据切换次数决定风向：偶数次向右，奇数次向左
+        wind_direction = 1.0 if (direction_switch % 2) == 0 else -1.0
+        wind_x = ti.Vector([0.0, 0, -1.0], dt=gs.ti_float)
+        force_x = wind_x * wind_x_strength * falloff
+
+        # 组合所有风力
+        acceleration = force_x 
+    
+    return acceleration
+
+@ti.func
 def anti_gravity(pos, vel, t, i):
 
     # 创建风力加速度
@@ -906,27 +1002,37 @@ def config_scene_3d(config, scene_3d):
             sim_options=gs.options.SimOptions(
                 dt = float(sim_config['dt']),
                 substeps = int(sim_config['substeps']),
+                gravity = (0, 0, 0),
             ),
             pbd_options=gs.options.PBDOptions(
                 lower_bound = min_bound,
                 upper_bound = max_bound,
                 particle_size = float(sim_config['particle_size']),
-                gravity = (0, 0, -9.8),
+                gravity = (0, 0, 0),
             ),
         )
         rag = scene.add_entity(
-            material = gs.materials.PBD.Cloth(),
+            material = gs.materials.PBD.Cloth(
+                rho = 4.0,                             # 布料密度（kg/m^2，因为是2D材料）
+                static_friction = 0.15,                # 静摩擦系数
+                kinetic_friction = 0.15,               # 动摩擦系数
+                stretch_compliance = 1e-7,             # 拉伸柔顺性，越小越硬
+                bending_compliance = 1e-5,             # 弯曲柔顺性，越小越难弯曲
+                stretch_relaxation = 0.3,              # 拉伸松弛，较小的值会弱化拉伸约束
+                bending_relaxation = 0.1,              # 弯曲松弛，较小的值会弱化弯曲约束
+                air_resistance = 1e-2,                 # 空气阻力
+            ),
             morph = gs.morphs.Mesh(
                 file = "3d_result/rag/rag_transformed.obj",
             )
         )
-        plane = scene.add_entity(
-            material = gs.materials.Rigid(),
-            morph = gs.morphs.Plane(
-                pos = (0, 0, -0.04),
-                euler = (0, -2, 0),
-            )
-        )
+        # plane = scene.add_entity(
+        #     material = gs.materials.Rigid(),
+        #     morph = gs.morphs.Plane(
+        #         pos = (0, 0, -1.0),
+        #         euler = (0, -2, 0),
+        #     )
+        # )
         return scene
     elif config["scene_name"] == "tumbler":
         sim_config = config['simulator_config']
@@ -1210,4 +1316,107 @@ def config_scene_3d(config, scene_3d):
             vortex_field.activate()
             scene.add_force_field(force_field=vortex_field)
 
+        return scene
+    if config["scene_name"] == "castle":
+        sim_config = config['simulator_config']
+        min_bound = tuple(float(x) for x in sim_config['min_bound'])
+        max_bound = tuple(float(x) for x in sim_config['max_bound'])
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt = float(sim_config['dt']),
+                substeps = int(sim_config['substeps']),
+                gravity = (0, 0, 0),
+            ),
+            vis_options = gs.options.VisOptions(
+                show_world_frame = True,
+                world_frame_size = 1.0,
+                show_link_frame  = False,
+                show_cameras     = False,
+                plane_reflection = True,
+                ambient_light    = (0.1, 0.1, 0.1),
+            ),
+            renderer=gs.renderers.Rasterizer(),
+            mpm_options = gs.options.MPMOptions(
+                lower_bound = min_bound,
+                upper_bound = max_bound,
+                grid_density = int(sim_config['grid_density']),
+                particle_size = float(sim_config['particle_size']),
+                gravity = (0, 0, 0),
+            )
+        )
+        castle = scene.add_entity(
+            material = gs.materials.MPM.Sand(
+                sampler = "pbs-32"
+            ),
+            morph = gs.morphs.Mesh(file="3d_result/castle/castle_transformed.obj"),
+        )
+        shovel = scene.add_entity(
+            material = gs.materials.Rigid(),
+            morph = gs.morphs.Mesh(file="3d_result/castle/Shovel_transformed.obj"),
+        )
+
+
+        # plane = scene.add_entity(
+        #     material = gs.materials.Rigid(),
+        #     morph = gs.morphs.Plane(
+        #         pos = (0, 0, 0.0),
+        #     ),
+        # )
+
+        
+        
+        return scene
+    elif config["scene_name"] == "flower":
+        sim_config = config['simulator_config']
+        min_bound = tuple(float(x) for x in sim_config['min_bound'])
+        max_bound = tuple(float(x) for x in sim_config['max_bound'])
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt = float(sim_config['dt']),
+                substeps = int(sim_config['substeps']),
+                gravity = (0, 0, 0),
+            ),
+            vis_options = gs.options.VisOptions(
+                show_world_frame = True,
+                world_frame_size = 1.0,
+                show_link_frame  = False,
+                show_cameras     = False,
+                plane_reflection = True,
+                ambient_light    = (0.1, 0.1, 0.1),
+            ),
+            renderer=gs.renderers.Rasterizer(),
+            mpm_options = gs.options.MPMOptions(
+                lower_bound = min_bound,
+                upper_bound = max_bound,
+                grid_density = int(sim_config['grid_density']),
+                particle_size = float(sim_config['particle_size']),
+                gravity = (0, 0, 0),
+            )
+        )
+
+        flower = scene.add_entity(
+            material = gs.materials.MPM.Elastic(
+                E = 8e7,
+                nu = 0.001,
+                rho = 2000.0
+            ),
+            morph = gs.morphs.Mesh(file="3d_result/flower/flower_transformed.obj"),
+        )
+        if scene_3d.round_num == 1:
+            # add wind 
+            force_field = gs.force_fields.Custom(flower_wind)
+            force_field.activate()
+            scene.add_force_field(force_field=force_field)
+        elif scene_3d.round_num == 2:
+            # add wind 
+            force_field = gs.force_fields.Custom(flower_wind_2)
+            force_field.activate()
+            scene.add_force_field(force_field=force_field)
+        elif scene_3d.round_num == 3:
+            # add wind 
+            force_field = gs.force_fields.Custom(flower_wind_3)
+            force_field.activate()
+            scene.add_force_field(force_field=force_field)
         return scene

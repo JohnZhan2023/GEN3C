@@ -403,9 +403,9 @@ class GaussianModel:
                 if emitter_representation:
                     gaussians_per_particle = self.config["simulator_config"]["entities"][entity_idx].get("gaussians_per_particle", 1)
                     anchor_points = genesis_points.cuda().repeat_interleave(gaussians_per_particle, dim=0)
-                    # self.meta_ball_size = self.config["simulator_config"]["entities"][entity_idx]['init_scale']
-                    # t_xyz = torch.randn_like(anchor_points)/100.0
-                    t_xyz = anchor_points.clone()
+                    self.meta_ball_size = self.config["simulator_config"]["entities"][entity_idx]['init_scale']
+                    t_xyz = torch.randn_like(anchor_points)/100.0
+                    # t_xyz = anchor_points.clone()
                     mask = anchor_points.norm(dim=-1) < 2
                     setattr(self, f"mask_{entity_idx}_{frame_id:03d}", mask)
                 else:
@@ -506,7 +506,7 @@ class GaussianModel:
                     # 非刚体entity，优化xyz坐标
                     optimize_params.append({
                         "params": xyz,
-                        "lr": 3e-4,
+                        "lr": 3e-5,
                         "name": f"xyz_{entity_idx}_{t_idx:03d}",
                     })
                     xyz.requires_grad_(True)
@@ -541,7 +541,7 @@ class GaussianModel:
                         },
                         {
                             "params": scaling,
-                            "lr": 0.01,
+                            "lr": 0.0,
                             "name": f"scaling_{entity_idx}_{t_idx:03d}",
                         }
                     ])
@@ -717,13 +717,8 @@ class GaussianModel:
             if hasattr(self, f"mask_{entity_idx}_{t:03d}"):
                 mask = getattr(self, f"mask_{entity_idx}_{t:03d}")
                 obj_opacity = obj_opacity[mask]
-            
-            if entity_idx == 0:
-                zero_opacity = torch.zeros_like(obj_opacity)
-                all_opacities.append(zero_opacity)
-            else:
 
-                all_opacities.append(obj_opacity)
+            all_opacities.append(obj_opacity)
         
         return torch.cat(all_opacities, dim=0)
     
