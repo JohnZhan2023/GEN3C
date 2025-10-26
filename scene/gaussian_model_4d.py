@@ -296,7 +296,6 @@ class GaussianModel:
                         initial_means = first_frame_gs_raw[f"anchor_points_{entity_idx}"].cuda()
                     else:
                         initial_means = self.physic_initial_points_list[entity_idx].cuda()
-                    
                     t_xyz = initial_means + genesis_points.cuda() - self.physic_initial_points_list[entity_idx].cuda()
                     anchor_points = t_xyz.clone().detach().cuda()
                     anchor_points.requires_grad_(False)
@@ -412,7 +411,7 @@ class GaussianModel:
                     setattr(self, f"mask_{entity_idx}_{frame_id:03d}", mask)
                 else:
                     t_xyz = xyzs + genesis_points.cuda() - initial_points.cuda()
-                    anchor_points = xyzs.clone().detach().cuda()
+                    anchor_points = t_xyz.clone().detach().cuda()
                 
                 setattr(self, f"t_xyz_{entity_idx}_{frame_id:03d}", nn.Parameter(t_xyz.clone().detach(), requires_grad=True))
                 setattr(self, f"anchor_points_{entity_idx}_{frame_id:03d}", anchor_points)
@@ -613,7 +612,6 @@ class GaussianModel:
                 anchor_points = getattr(self, f"anchor_points_{entity_idx}_{t:03d}")
                 xyz = anchor_points + torch.tanh(xyz) * self.meta_ball_size
             
-            # 如果是刚体entity，应用刚体变换
             if self.entity_is_rigid[entity_idx]:
                 xyz = self.apply_rigid_transform(xyz, entity_idx, t)
             
@@ -675,7 +673,7 @@ class GaussianModel:
         """获取指定帧的anchor points，遍历所有entity"""
         all_anchor_points = []
         for entity_idx in range(self.num_entities):
-            anchor_points = getattr(self, f"anchor_points_{entity_idx}_{t:03d}")
+            anchor_points = getattr(self, f"anchor_points_{entity_idx}_{t:03d}")#getattr(self, f"anchor_points_0_000")
             if hasattr(self, f"mask_{entity_idx}_{t:03d}"):
                 mask = getattr(self, f"mask_{entity_idx}_{t:03d}")
                 anchor_points = anchor_points[mask]
@@ -898,7 +896,8 @@ class GaussianModel:
             foreground_gs = torch.load(foreground_gs_dir)['splats']
             
             # 合并背景和前景的位置
-            bg_xyz = background_gs['means'].cuda()
+            for frame_id in range(49):
+                setattr(self, f"t_xyz_bg_{frame_id:03d}", background_gs[f'frame_{frame_id:03d}']['means'].cuda())
             fg_xyz = foreground_gs['means'].cuda()
             
             # 根据z值筛选前景点
@@ -919,10 +918,12 @@ class GaussianModel:
                 mask = z_values < z_quarter
             
             fg_xyz = fg_xyz[mask]
-            combined_xyz = torch.cat([bg_xyz, fg_xyz], dim=0)
+            for frame in range(49):
+                setattr(self, f"combined_xyz_{frame:03d}", torch.cat([background_gs[f'frame_{frame:03d}']['means'].cuda(), fg_xyz], dim=0))
             
             # 记录原始背景高斯球的数量
-            self._original_bg_count = bg_xyz.shape[0]
+            self._original_bg_count = background_gs['scales'].shape[0]
+            num_bg_gaussians = background_gs['scales'].shape[0]
             
             # 合并其他属性
             bg_shs = background_gs['sh0'].cuda()
@@ -937,25 +938,28 @@ class GaussianModel:
             fg_rotations = foreground_gs['quats'].cuda()[mask]
             combined_rotations = torch.cat([bg_rotations, fg_rotations], dim=0)
             
-            bg_opacities = background_gs['opacities'].cuda().unsqueeze(1)
+            bg_opacities = background_gs['opacities'].cuda()
             fg_opacities = foreground_gs['opacities'].cuda().unsqueeze(1)[mask]
             combined_opacities = torch.cat([bg_opacities, fg_opacities], dim=0)
             
             # 设置时间参数
-            num_bg_gaussians = bg_xyz.shape[0]
             num_fg_gaussians = fg_xyz.shape[0]
             
-            bg_t0 = torch.ones(num_bg_gaussians, dtype=torch.float32, device=bg_xyz.device) * 24
-            fg_t0 = torch.ones(num_fg_gaussians, dtype=torch.float32, device=fg_xyz.device) * 24
+            bg_t0 = torch.ones(num_bg_gaussians, dtype=torch.float32, device="cuda") * 24
+            fg_t0 = torch.ones(num_fg_gaussians, dtype=torch.float32, device="cuda") * 24
             combined_t0 = torch.cat([bg_t0, fg_t0], dim=0)
             
-            bg_duration = torch.full((num_bg_gaussians,), 49.0, dtype=torch.float32, device=bg_xyz.device)
-            fg_duration = torch.full((num_fg_gaussians,), 49.0, dtype=torch.float32, device=fg_xyz.device)
+            bg_duration = torch.full((num_bg_gaussians,), 49.0, dtype=torch.float32, device="cuda")
+            fg_duration = torch.full((num_fg_gaussians,), 49.0, dtype=torch.float32, device="cuda")
             combined_duration = torch.cat([bg_duration, fg_duration], dim=0)
             
             # 设置属性
-            for frame_id in range(49):
-                setattr(self, f"t_xyz_bg_{frame_id:03d}", combined_xyz)
+            if "means" in background_gs:
+                for frame_id in range(49):
+                    setattr(self, f"t_xyz_bg_{frame_id:03d}", background_gs['means'].cuda())
+            else:
+                for frame_id in range(49):
+                    setattr(self, f"t_xyz_bg_{frame_id:03d}", getattr(self, f"combined_xyz_{frame_id:03d}"))
             self._shs_bg = combined_shs
             self._scaling_bg = combined_scales
             self._rotation_bg = combined_rotations
@@ -967,16 +971,20 @@ class GaussianModel:
             print(f"Foreground gaussians: {num_fg_gaussians}")
         else:
             # 只加载背景数据
-            for frame_id in range(49):
-                setattr(self, f"t_xyz_bg_{frame_id:03d}", background_gs['means'].cuda())
+            if "means" in background_gs:
+                for frame_id in range(49):
+                    setattr(self, f"t_xyz_bg_{frame_id:03d}", background_gs['means'].cuda())
+            else:
+                for frame_id in range(49):
+                    setattr(self, f"t_xyz_bg_{frame_id:03d}", background_gs[f'frame_{frame_id:03d}']['means'].cuda())
             self._shs_bg = background_gs['sh0'].cuda()
             self._scaling_bg = background_gs['scales'].cuda()
             self._rotation_bg = background_gs['quats'].cuda()
-            self._opacity_bg = background_gs['opacities'].cuda().unsqueeze(1)
+            self._opacity_bg = background_gs['opacities'].cuda()
             
-            num_bg_gaussians = self._xyz_bg.shape[0]
-            self._t0_bg = torch.ones(num_bg_gaussians, dtype=torch.float32, device=self._xyz_bg.device) * 24
-            self._duration_bg = torch.full((num_bg_gaussians,), 49.0, dtype=torch.float32, device=self._xyz_bg.device)
+            num_bg_gaussians = background_gs['scales'].shape[0]
+            self._t0_bg = torch.ones(num_bg_gaussians, dtype=torch.float32, device="cuda") * 24
+            self._duration_bg = torch.full((num_bg_gaussians,), 49.0, dtype=torch.float32, device="cuda")
             
             print(f"Background gaussians: {num_bg_gaussians}")
     # DEBUG
@@ -990,6 +998,7 @@ class GaussianModel:
         
         entities_data = torch.load(simulation_path)
         self.num_entities = len(entities_data)
+        self.entity_is_rigid = [False] * self.num_entities
         
         # 为每个entity创建高斯点
         for entity_idx, entity_data in enumerate(entities_data):
@@ -1057,66 +1066,3 @@ class GaussianModel:
         # 保存数据
         save_path = os.path.join(save_dir, "background.pt")
         torch.save(background_data, save_path)
-
-    def apply_transform_to_gaussian(self, gaussian_data, transform):
-        """
-        对高斯模型应用变换矩阵
-        
-        Args:
-            gaussian_data (dict): 包含高斯模型数据的字典
-            transform (torch.Tensor): 4x4 变换矩阵（这里实际上不使用）
-            
-        Returns:
-            dict: 变换后的高斯模型数据
-        """
-        import torch
-        import math
-        
-        # 复制输入以避免修改原始数据
-        transformed_data = {k: v.clone() if isinstance(v, torch.Tensor) else v 
-                          for k, v in gaussian_data.items()}
-        
-        # 缩放means到1/7
-        means = transformed_data['means']  # [N, 3]
-        transformed_data['means'] = means / 7.0
-        
-        # 旋转90度（绕z轴）
-        angle_rad = torch.tensor(90.0 * math.pi / 180.0)
-        
-        # 构建旋转矩阵
-        cos_theta = torch.cos(angle_rad)
-        sin_theta = torch.sin(angle_rad)
-        R = torch.tensor([
-            [cos_theta, -sin_theta, 0],
-            [sin_theta, cos_theta, 0],
-            [0, 0, 1]
-        ], dtype=torch.float32)
-        
-        # 旋转位置
-        means = transformed_data['means']  # [N, 3]
-        means = torch.matmul(means, R.T)  # [N, 3]
-        transformed_data['means'] = means
-        
-        # 旋转方向（四元数）
-        quats = transformed_data['quats']  # [N, 4] [w, x, y, z]
-        z_quat = torch.tensor([
-            torch.cos(angle_rad/2),  # w
-            0,                       # x
-            0,                       # y
-            torch.sin(angle_rad/2)   # z
-        ])
-        
-        # 四元数乘法
-        w1, x1, y1, z1 = quats[:, 0], quats[:, 1], quats[:, 2], quats[:, 3]
-        w2, x2, y2, z2 = z_quat[0], z_quat[1], z_quat[2], z_quat[3]
-        
-        # 计算四元数乘法
-        w = w1*w2 - x1*x2 - y1*y2 - z1*z2
-        x = w1*x2 + x1*w2 + y1*z2 - z1*y2
-        y = w1*y2 - x1*z2 + y1*w2 + z1*x2
-        z = w1*z2 + x1*y2 - y1*x2 + z1*w2
-        
-        new_quats = torch.stack([w, x, y, z], dim=1)
-        transformed_data['quats'] = new_quats
-        
-        return transformed_data

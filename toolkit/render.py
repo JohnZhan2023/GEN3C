@@ -408,7 +408,7 @@ def render_concat_gs(cam, foreground_data=None, background_data=None, background
         all_means.append(background_data['means'].float().to(cam.device))
         all_quats.append(background_data['quats'].float().to(cam.device))
         all_scales.append(background_data['scales'].float().to(cam.device))
-        all_opacities.append(background_data['opacities'].float().to(cam.device))
+        all_opacities.append(background_data['opacities'].float().to(cam.device).squeeze())
         all_colors.append(background_data['colors'].float().to(cam.device))
 
     # 3. 如果没有任何数据，返回纯色背景

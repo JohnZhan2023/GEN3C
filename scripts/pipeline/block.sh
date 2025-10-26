@@ -23,4 +23,4 @@ python render_particle_dynamics.py --config examples/configs/block.yaml
 
 python run_video_model_v2.py --config examples/configs/block.yaml
 
-python run_optim_4d_v2.py --config examples/configs/block.yaml
+python run_optim_4d_v2.py --config examples/configs/block.yaml --round_num 1 --semi_round True

@@ -6,7 +6,7 @@ seed: 22
 sub-gaussian: 0
 
 
-optimize_bg_dynamics: False
+optimize_bg_dynamics: True
 
 
 rate: -0.99
@@ -43,7 +43,7 @@ simulator_config:
   substeps: 10
   grid_density: 32
   T: 392
-  camera_list: [159,83]
+  camera_list: [83, 121, 159]
   camera_pos: [-3.0,-6.0, 1.0]
 
   simulation_entity_id: [0]
