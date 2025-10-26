@@ -373,6 +373,8 @@ def run(args):
                 img_dir = render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
             if args.semi_round:
                 render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None)
+                optimization_render_dir = os.path.join(output_dir, f"optimization_render")
+                render_complete_traj(scene_3d, gaussians, optimization_render_dir, round_num=args.round_num)
         # 用于记录当前迭代的平均loss
         avg_visual_loss = 0
         avg_opacity_loss = 0
@@ -624,6 +626,81 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
     
     # 保存视频
     imageio.mimsave(os.path.join(output_dir, f"render_video_{iter_idx:04d}_{fix_camera}.mp4"), images, fps=24)
+    return img_dir
+
+
+def render_complete_traj(scene_3d, gaussians, output_dir, round_num = 1):
+    img_dir = os.path.join(output_dir, f"render_video_{round_num}")
+    os.makedirs(img_dir, exist_ok=True)
+    T = 49
+
+    for tid in range(T):
+        cams = scene_3d.interpolate_camera_params(inter_num=74)
+        # redundancy = (len(cams) - T)//2
+        tid_offset = tid + (round_num - 1) * T
+        cam = cams[tid_offset]
+            
+
+        # 获取前景高斯数据
+        fg_means = gaussians.get_xyz(tid)
+        fg_quats = gaussians.get_rotation(tid)
+        fg_scales = gaussians.get_scaling(tid)
+        fg_opacities = gaussians.get_opacity(tid)
+        fg_colors = gaussians.get_features(tid)
+    
+        foreground_data = {
+            'means': fg_means,
+            'quats': fg_quats,
+            'scales': fg_scales,
+            'opacities': fg_opacities,
+            'colors': fg_colors
+        }
+        
+        # 获取背景高斯数据
+        bg_means = gaussians.get_xyz_bg(tid)
+        bg_quats = gaussians.get_rotation_bg(tid)
+        bg_scales = gaussians.get_scaling_bg(tid)
+        bg_opacities = gaussians.get_opacity_bg(tid)  # 传入时间参数
+        bg_colors = gaussians.get_features_bg(tid)
+        
+        background_data = {
+            'means': bg_means,
+            'quats': bg_quats,
+            'scales': bg_scales,
+            'opacities': bg_opacities,
+            'colors': bg_colors
+        }
+        
+        # 使用混合渲染：前景3DGS + 背景2DGS
+        if gaussians.config["scene_name"] == "venice":
+            render_image, render_alpha = render_2d_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+        else:
+            render_image, render_alpha = render_concat_gs(cam, foreground_data, background_data, background_color)  # [1, H, W, 3]
+    
+        
+        render_image = render_image[..., :3]
+
+        render_image = render_image.squeeze(0)  # [H, W, 3]
+    
+        render_image = render_image.detach().cpu().numpy()  # 转换为numpy数组
+        render_image = (render_image * 255).clip(0, 255).astype(np.uint8)  # 转换到0-255范围
+        
+        # 确保图像维度是[H, W, 3]
+        if render_image.shape[0] == 3:  # 如果维度是[3, H, W]
+            render_image = render_image.transpose(1, 2, 0)
+        
+        # 保存为PNG图像
+        imageio.imsave(os.path.join(img_dir, f"{tid:04d}.png"), render_image)
+    
+    # 如果需要，可以把所有PNG合成为视频
+    images = []
+    for tid in range(T):
+        img_path = os.path.join(img_dir, f"{tid:04d}.png")
+        images.append(imageio.imread(img_path))
+        # rm the image
+    
+    # 保存视频
+    imageio.mimsave(os.path.join(output_dir, f"render_video_{round_num}.mp4"), images, fps=24)
     return img_dir
 
 def start_server():

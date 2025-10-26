@@ -2,7 +2,7 @@ scene_name: castle
 work_dir: "3d_result/castle"
 data_path: "examples/imgs/castle"
 prompt: "castle on the sand"
-seed: 22
+seed: 49
 sub-gaussian: 0
 
 
@@ -41,12 +41,12 @@ simulator_config:
     depth_trunc: 10
     fill_holes: True
   vis_frequency: 8
-  dt: 4e-3
+  dt: 2e-3
   substeps: 10
   grid_density: 32
   T: 392
-  camera_list: [83, 121, 159]
-  camera_pos: [2.0, -4.0, -1.0]
+  camera_list: [83, 159]
+  camera_pos: [2.0, 1.0, 5.0]
 
   simulation_entity_id: [0 , 1]
   
@@ -75,7 +75,7 @@ simulator_config:
 
 
 video_config:
-  sdedit_strengths: [0.55, 0.47]
+  sdedit_strengths: [0.45, 0.55]
   output_folder: "3d_result/castle/go_with_flow"
 
 
@@ -92,22 +92,22 @@ optimization_config:
   front_ssim_loss_weight: 2
   other_l1_loss_weight: 0.5
   other_ssim_loss_weight: 0.5
-  sim_loss_weight: 100
+  sim_loss_weight: 0
 
   round_config:
     - round: 1
-      sdedit_strength: [0.55, 0.45, 0.55]
-      num_inference_steps_bg: [0.55,  0.45,  0.55]
+      sdedit_strength: [0.45, 0.55, 0.45]
+      num_inference_steps_bg: [0.45,  0.55,  0.45]
       prompt: "A yellow shovel rotate above a sand castle."
     - round: 2
-      sdedit_strength: [0.6, 0.69, 0.50]
-      num_inference_steps_bg: [0.6,  0.69,  0.50]
-      prompt: "A light yellow wooden rolling pin presses and glides linearly over dough on a floured wooden surface, moved by an unseen force. Static background."
+      sdedit_strength: [0.35, 0.4, 0.30]
+      num_inference_steps_bg: [0.35,  0.4,  0.30]
+      prompt: "A small yellow shovel was inserted into a sandcastle."
 
     - round: 3
-      sdedit_strength: [0.45, 0.66, 0.35]
-      num_inference_steps_bg: [0.45,  0.66,  0.35]
-      prompt: "A wooden rolling pin, non-rotating, is vertically inserted into white dough. Crucially, the dough's surface and texture must remain absolutely original, unchanged, and perfectly smooth, strictly avoiding any inflated, fermented, bubbly, or cracked appearance. The dough's shape is permitted to be modified, but its whiteness should not intensify, and it should appear almost static."
+      sdedit_strength: [0.45, 0.65, 0.45]
+      num_inference_steps_bg: [0.45,  0.65,  0.45]
+      prompt: "A yellow shovel with its handle exposed pushed over the sandcastle."
 
 
 

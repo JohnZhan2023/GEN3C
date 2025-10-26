@@ -6,7 +6,7 @@ seed: 22
 sub-gaussian: 0
 
 
-optimize_bg_dynamics: True
+optimize_bg_dynamics: False
 
 
 rate: -0.99

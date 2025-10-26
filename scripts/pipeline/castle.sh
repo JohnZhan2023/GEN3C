@@ -27,4 +27,4 @@ python render_particle_dynamics.py --config examples/configs/castle.yaml
 
 python run_video_model_v2.py --config examples/configs/castle.yaml
 
-python run_optim_4d_v2.py --config examples/configs/castle.yaml
+python run_optim_4d_v2.py --config examples/configs/castle.yaml --round_num 2 --semi_round True

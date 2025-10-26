@@ -86,14 +86,16 @@ def main(config_path, round_num):
 
             if not config["simulator_config"]["entities"][i]["is_rigid_body"]:
                 print(f"current entity {i} is not rigid body")
-                xyz = generative_simulation_i['xyz']
+                xyz = generative_simulation_i['all_frames_xyz']
+                if type(xyz) == list:
+                    xyz = xyz[-1]
                 # 设置位置和速度
                 if config["simulator_config"]["entities"][i]["type"] == "emitter":
                     continue
                 elif config["simulator_config"]["entities"][i]["type"] == "fire":
                     entities[i].activate()  # 激活实体
                     # 使用批量设置位置的方法
-                    new_pos = generative_simulation_i['xyz'] + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda")
+                    new_pos = xyz + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda")
                     new_pos = new_pos.cpu().numpy()  # 转换为numpy数组
                     new_pos = np.ascontiguousarray(new_pos)  # 确保数据是连续的
                     entities[i].solver.set_particles_positions(
@@ -105,7 +107,7 @@ def main(config_path, round_num):
                     entities[i].set_velocity(particles_info[i][1])
                 else:
                     entities[i].activate()  # 激活实体
-                    entities[i].set_position(generative_simulation_i['xyz'] + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
+                    entities[i].set_position(xyz + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
                     # entities[i].set_velocity(generative_simulation_i['velocity'])
                     entities[i].set_velocity(particles_info[i][1])
             else:
@@ -114,11 +116,9 @@ def main(config_path, round_num):
                 result = np.load(os.path.join(phys_dir, f"entity_{i}", "qpos.npy"))
                 qpos_initial = result[:7]
                 vel_6d = result[7:]
-
-                # 2. 从你的生成模型中获取额外的变换
-                p_add = generative_simulation_i['rigid_translation'].cpu().detach().numpy()
+                p_add = generative_simulation_i['rigid_translations'][-1].cpu().detach().numpy()
                 # 假设你的四元数格式是 [w, x, y, z]，而scipy需要 [x, y, z, w]
-                q_add_wxyz = generative_simulation_i['rigid_rotation'].cpu().detach().numpy()
+                q_add_wxyz = generative_simulation_i['rigid_rotations'][-1].cpu().detach().numpy()
                 q_add_xyzw = q_add_wxyz[[1, 2, 3, 0]]
 
                 # 3. 分解初始的 qpos
@@ -146,7 +146,9 @@ def main(config_path, round_num):
 
                 # 7. 设定实体的最终状态
                 entities[i].set_qpos(qpos_final)
-                # entities[i].set_dofs_velocity(vel_6d)
+                # vel_6d = np.array([2, -1.75, -3.75, 0.3, -0.3, 0])
+                vel_6d = np.array([0, 0, -1, 0, 0, 0])
+                entities[i].set_dofs_velocity(vel_6d)
         scene.step()
 
     if config['scene_name'] == "cloth":
@@ -277,8 +279,26 @@ def main(config_path, round_num):
         
         elif config['scene_name'] == "castle" and round_num == 1:
             entity = entities[1]
-            target_dofs = np.array([1, 2, 3.0, 1.5, 1.0, 1.0])
+            target_dofs = np.array([0, 2.0, 2.0, 1.9, 0.0, 1.0])
             entity.control_dofs_position(target_dofs, None)
+
+        elif config['scene_name'] == "castle" and round_num == 2:
+            entity = entities[1]
+            target_dofs = np.array([ 0.0416,  2.1365,  1.2008,  1.5731, -0.1056,  0.4238])
+            # target_dofs = np.array([ 300.0416,  2.1365,  -1000.2008,  2.5731, -0.1056,  0.4238])
+            entity.set_COM_shift(torch.tensor([[0, 0, -2.0]]), None)
+            # target_vel = np.array([1, 2.0, -20.0, 2.5731, 0.556,  0.4238])
+            target_vel = np.array([2, 2.0, -5.0, 2.5731, 0.556,  0.4238])
+            entity.control_dofs_position(target_vel, None)
+            # entity.control_dofs_velocity(target_vel, None)
+        elif config['scene_name'] == "castle" and round_num == 3:
+            entity = entities[1]
+            # import ipdb; 
+            # entity.set_COM_shift(torch.tensor([[0.0, 0.0, -1.0]]), None)
+            # target_dofs = np.array([ 0.5946,  0.9139,  -200000.9334,  -1.5775, 2.2282, -0.3859])
+            # entity.control_dofs_position(target_dofs, None)
+            target_force = np.array([50, 30, -10, 2, 0, 40])
+            entity.control_dofs_force(target_force, None)
 
 
 

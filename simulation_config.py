@@ -1326,7 +1326,7 @@ def config_scene_3d(config, scene_3d):
             sim_options=gs.options.SimOptions(
                 dt = float(sim_config['dt']),
                 substeps = int(sim_config['substeps']),
-                gravity = (0, 0, 0),
+                gravity = (0.0, 0, -1.0),
             ),
             vis_options = gs.options.VisOptions(
                 show_world_frame = True,
@@ -1342,7 +1342,7 @@ def config_scene_3d(config, scene_3d):
                 upper_bound = max_bound,
                 grid_density = int(sim_config['grid_density']),
                 particle_size = float(sim_config['particle_size']),
-                gravity = (0, 0, 0),
+                gravity = (0.0, 0, -1.0),
             )
         )
         castle = scene.add_entity(
@@ -1357,12 +1357,22 @@ def config_scene_3d(config, scene_3d):
         )
 
 
-        # plane = scene.add_entity(
-        #     material = gs.materials.Rigid(),
-        #     morph = gs.morphs.Plane(
-        #         pos = (0, 0, 0.0),
-        #     ),
-        # )
+        plane = scene.add_entity(
+            material = gs.materials.Rigid(),
+            morph = gs.morphs.Plane(
+                pos = (0, 0, 0.0),
+            ),
+        )
+        if scene_3d.round_num == 3:
+            # add wind 
+            force_field = gs.force_fields.Wind(
+                direction = (1, 0, 0),
+                strength = 1.0,
+                radius = 1.0,
+                center = (1, 0, 0),
+            )
+            force_field.activate()
+            scene.add_force_field(force_field = force_field)
 
         
         
@@ -1376,7 +1386,7 @@ def config_scene_3d(config, scene_3d):
             sim_options=gs.options.SimOptions(
                 dt = float(sim_config['dt']),
                 substeps = int(sim_config['substeps']),
-                gravity = (0, 0, 0),
+                gravity = (0.8, 0, -0.8),
             ),
             vis_options = gs.options.VisOptions(
                 show_world_frame = True,
@@ -1392,7 +1402,7 @@ def config_scene_3d(config, scene_3d):
                 upper_bound = max_bound,
                 grid_density = int(sim_config['grid_density']),
                 particle_size = float(sim_config['particle_size']),
-                gravity = (0, 0, 0),
+                gravity = (0.8, 0, -0.8),
             )
         )
 

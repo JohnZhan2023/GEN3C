@@ -370,11 +370,13 @@ class GaussianModel:
         for entity_idx, entity_data in enumerate(entities_data):
             emitter_representation = "emitter" in self.config["simulator_config"]["entities"][entity_idx].get("type", "entity")
             scales = entity_data['scaling'].cuda()
+            scales = torch.logit(torch.ones_like(scales) * 0.01)
             rotation = F.normalize(entity_data['rotation'].cuda(), dim=-1)
-            xyzs = entity_data['xyz'].cuda()
+            xyzs = entity_data['all_frames_xyz'][-1].cuda()
             opacities = entity_data['opacities'].cuda()
-            shs = entity_data['shs'].cuda()
+            # 将所有透明度较低的点设置为不透明
             
+            shs = entity_data['shs'].cuda()     
             t0 = entity_data['t0'].cuda()
             duration = entity_data['duration'].cuda()
             offset_t0 = t0 - 49
@@ -713,7 +715,7 @@ class GaussianModel:
             t_current = torch.tensor(t, dtype=torch.float32, device=opacity.device)
             temporal_opacity = torch.exp(-0.5 * ((t_current - t0) / duration) ** 2)
             obj_opacity = spatial_opacity * temporal_opacity
-            
+
             if hasattr(self, f"mask_{entity_idx}_{t:03d}"):
                 mask = getattr(self, f"mask_{entity_idx}_{t:03d}")
                 obj_opacity = obj_opacity[mask]
@@ -798,7 +800,7 @@ class GaussianModel:
 
     def save_generative_simulation(self, round_num = 1, semi_round = True):
         """
-        按entity分开保存xyz和velocity
+        按entity分开保存所有帧的xyz和其他参数
         """
         T = self.num_frames
         os.makedirs(os.path.join(self.work_dir, "generative_simulation"), exist_ok=True)
@@ -806,26 +808,21 @@ class GaussianModel:
         # 为每个entity分别保存
         entities_data = []
         for entity_idx in range(self.num_entities):
-            # 获取该entity的xyz和velocity
-            xyz = getattr(self, f"t_xyz_{entity_idx}_{T-1:03d}").clone().detach()
-            anchor_points = getattr(self, f"anchor_points_{entity_idx}_{T-1:03d}").clone().detach()
-            
-            # 计算该entity的velocity
-            if hasattr(self, 'meta_ball_size'):
-                xyz_current = anchor_points + torch.tanh(xyz) * self.meta_ball_size
-                xyz_prev = getattr(self, f"anchor_points_{entity_idx}_{T-2:03d}")
-                xyz_prev_offset = getattr(self, f"t_xyz_{entity_idx}_{T-2:03d}")
-                xyz_prev = xyz_prev + torch.tanh(xyz_prev_offset) * self.meta_ball_size
-            else:
-                xyz_current = xyz
-                xyz_prev = getattr(self, f"t_xyz_{entity_idx}_{T-2:03d}")
-            
-            # 如果是刚体，应用变换
-            if self.entity_is_rigid[entity_idx]:
-                xyz_current = self.apply_rigid_transform(xyz_current, entity_idx, T-1)
-                xyz_prev = self.apply_rigid_transform(xyz_prev, entity_idx, T-2)
-            
-            velocity = (xyz_current - xyz_prev) / self.dt
+            # 收集所有帧的xyz
+            all_frames_xyz = []
+            for frame_id in range(T):
+                xyz = getattr(self, f"t_xyz_{entity_idx}_{frame_id:03d}").clone().detach()
+                if hasattr(self, 'meta_ball_size'):
+                    anchor_points = getattr(self, f"anchor_points_{entity_idx}_{frame_id:03d}").clone().detach()
+                    xyz_current = anchor_points + torch.tanh(xyz) * self.meta_ball_size
+                else:
+                    xyz_current = xyz
+                
+                # 如果是刚体，应用变换
+                if self.entity_is_rigid[entity_idx]:
+                    xyz_current = self.apply_rigid_transform(xyz_current, entity_idx, frame_id)
+                
+                all_frames_xyz.append(xyz_current)
             
             # 获取原始参数
             raw_opacity = getattr(self, f"opacity_{entity_idx}_{0:03d}").clone().detach()
@@ -842,8 +839,7 @@ class GaussianModel:
             combined_opacity = spatial_opacity * temporal_opacity
             
             entity_data = {
-                'xyz': xyz_current,
-                'velocity': velocity,
+                'all_frames_xyz': all_frames_xyz,  # 包含所有帧的xyz列表
                 'opacities': raw_opacity,
                 'scaling': raw_scaling,
                 'rotation': raw_rotation,
@@ -855,16 +851,168 @@ class GaussianModel:
             
             # 如果是刚体，保存变换参数
             if self.entity_is_rigid[entity_idx]:
-                rigid_rotation = getattr(self, f"rigid_rotation_{entity_idx}_{T-1:03d}").clone().detach()
-                rigid_translation = getattr(self, f"rigid_translation_{entity_idx}_{T-1:03d}").clone().detach()
-                entity_data['rigid_rotation'] = rigid_rotation
-                entity_data['rigid_translation'] = rigid_translation
+                rigid_rotations = []
+                rigid_translations = []
+                for frame_id in range(T):
+                    rigid_rotation = getattr(self, f"rigid_rotation_{entity_idx}_{frame_id:03d}").clone().detach()
+                    rigid_translation = getattr(self, f"rigid_translation_{entity_idx}_{frame_id:03d}").clone().detach()
+                    rigid_rotations.append(rigid_rotation)
+                    rigid_translations.append(rigid_translation)
+                entity_data['rigid_rotations'] = rigid_rotations
+                entity_data['rigid_translations'] = rigid_translations
             
             entities_data.append(entity_data)
         
         # 保存所有entity的数据
         torch.save(entities_data, os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
         print("save generative simulation to ", os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
+    #DEBUG
+    def load_background(self, round_num, add_foreground=True):
+
+
+        """
+        加载背景数据，优先加载特定round的背景，如果不存在则加载默认背景
+        Args:
+            round_num: 轮次编号
+            add_foreground: 是否添加前景高斯点
+        """
+        # 尝试加载特定round的背景
+        round_background_path = os.path.join(self.work_dir, "optimized_background", f"round_{round_num}", "background.pt")
+        default_background_path = os.path.join(self.work_dir, "background", "background.pt")
+        
+        if os.path.exists(round_background_path):
+            background_path = round_background_path
+            print(f"使用round_{round_num}的背景数据")
+        elif os.path.exists(default_background_path):
+            background_path = default_background_path
+            print("使用默认背景数据")
+        else:
+            raise FileNotFoundError(f"找不到任何背景数据文件")
+        
+        background_gs = torch.load(background_path)['splats']
+        
+        # 加载前景数据（如果需要）
+        if add_foreground:
+            foreground_gs_dir = os.path.join(self.work_dir, "foreground", "foreground.pt")
+            foreground_gs = torch.load(foreground_gs_dir)['splats']
+            
+            # 合并背景和前景的位置
+            bg_xyz = background_gs['means'].cuda()
+            fg_xyz = foreground_gs['means'].cuda()
+            
+            # 根据z值筛选前景点
+            rate = self.config['rate']
+            z_values = fg_xyz[:, 2]
+            sorted_z, _ = torch.sort(z_values)
+            if rate < 0:
+                rate_ = 1 + rate
+            else:
+                rate_ = rate
+            idx = int(len(sorted_z) * rate_)
+            z_quarter = sorted_z[idx].item()
+            if rate > 0:
+                mask = z_values > z_quarter
+            elif rate == 0:
+                mask = z_values >= 10000.0
+            else:
+                mask = z_values < z_quarter
+            
+            fg_xyz = fg_xyz[mask]
+            combined_xyz = torch.cat([bg_xyz, fg_xyz], dim=0)
+            
+            # 记录原始背景高斯球的数量
+            self._original_bg_count = bg_xyz.shape[0]
+            
+            # 合并其他属性
+            bg_shs = background_gs['sh0'].cuda()
+            fg_shs = foreground_gs['sh0'].cuda()[mask]
+            combined_shs = torch.cat([bg_shs, fg_shs], dim=0)
+            
+            bg_scales = background_gs['scales'].cuda()
+            fg_scales = foreground_gs['scales'].cuda()[mask]
+            combined_scales = torch.cat([bg_scales, fg_scales], dim=0)
+            
+            bg_rotations = background_gs['quats'].cuda()
+            fg_rotations = foreground_gs['quats'].cuda()[mask]
+            combined_rotations = torch.cat([bg_rotations, fg_rotations], dim=0)
+            
+            bg_opacities = background_gs['opacities'].cuda().unsqueeze(1)
+            fg_opacities = foreground_gs['opacities'].cuda().unsqueeze(1)[mask]
+            combined_opacities = torch.cat([bg_opacities, fg_opacities], dim=0)
+            
+            # 设置时间参数
+            num_bg_gaussians = bg_xyz.shape[0]
+            num_fg_gaussians = fg_xyz.shape[0]
+            
+            bg_t0 = torch.ones(num_bg_gaussians, dtype=torch.float32, device=bg_xyz.device) * 24
+            fg_t0 = torch.ones(num_fg_gaussians, dtype=torch.float32, device=fg_xyz.device) * 24
+            combined_t0 = torch.cat([bg_t0, fg_t0], dim=0)
+            
+            bg_duration = torch.full((num_bg_gaussians,), 49.0, dtype=torch.float32, device=bg_xyz.device)
+            fg_duration = torch.full((num_fg_gaussians,), 49.0, dtype=torch.float32, device=fg_xyz.device)
+            combined_duration = torch.cat([bg_duration, fg_duration], dim=0)
+            
+            # 设置属性
+            self._xyz_bg = combined_xyz
+            self._shs_bg = combined_shs
+            self._scaling_bg = combined_scales
+            self._rotation_bg = combined_rotations
+            self._opacity_bg = combined_opacities
+            self._t0_bg = combined_t0
+            self._duration_bg = combined_duration
+            
+            print(f"Background gaussians: {num_bg_gaussians}")
+            print(f"Foreground gaussians: {num_fg_gaussians}")
+        else:
+            # 只加载背景数据
+            self._xyz_bg = background_gs['means'].cuda()
+            self._shs_bg = background_gs['sh0'].cuda()
+            self._scaling_bg = background_gs['scales'].cuda()
+            self._rotation_bg = background_gs['quats'].cuda()
+            self._opacity_bg = background_gs['opacities'].cuda().unsqueeze(1)
+            
+            num_bg_gaussians = self._xyz_bg.shape[0]
+            self._t0_bg = torch.ones(num_bg_gaussians, dtype=torch.float32, device=self._xyz_bg.device) * 24
+            self._duration_bg = torch.full((num_bg_gaussians,), 49.0, dtype=torch.float32, device=self._xyz_bg.device)
+            
+            print(f"Background gaussians: {num_bg_gaussians}")
+    # DEBUG
+    def load_simulation(self, round_num):
+        """
+        直接从round_{round_num}.pt加载模拟数据并创建高斯点
+        """
+        simulation_path = os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt")
+        if not os.path.exists(simulation_path):
+            raise FileNotFoundError(f"找不到模拟数据文件: {simulation_path}")
+        
+        entities_data = torch.load(simulation_path)
+        self.num_entities = len(entities_data)
+        
+        # 为每个entity创建高斯点
+        for entity_idx, entity_data in enumerate(entities_data):
+            # 设置每一帧的xyz
+            for frame_id, frame_xyz in enumerate(entity_data['all_frames_xyz']):
+                setattr(self, f"t_xyz_{entity_idx}_{frame_id:03d}", frame_xyz)
+            
+            # 设置其他基本属性
+            setattr(self, f"opacity_{entity_idx}_000", entity_data['opacities'])
+            setattr(self, f"scaling_{entity_idx}_000", entity_data['scaling'])
+            setattr(self, f"t_rotation_{entity_idx}_000", entity_data['rotation'])
+            setattr(self, f"sh0_{entity_idx}_000", entity_data['shs'])
+            setattr(self, f"t0_{entity_idx}_000", entity_data['t0'])
+            setattr(self, f"duration_{entity_idx}_000", entity_data['duration'])
+            
+            # 如果是刚体，设置每一帧的变换参数
+            if 'rigid_rotations' in entity_data:
+                if not hasattr(self, 'entity_is_rigid'):
+                    self.entity_is_rigid = [False] * self.num_entities
+                self.entity_is_rigid[entity_idx] = True
+                
+                for frame_id in range(len(entity_data['rigid_rotations'])):
+                    setattr(self, f"rigid_rotation_{entity_idx}_{frame_id:03d}", entity_data['rigid_rotations'][frame_id])
+                    setattr(self, f"rigid_translation_{entity_idx}_{frame_id:03d}", entity_data['rigid_translations'][frame_id])
+        
+        print(f"成功加载round_{round_num}的模拟数据")
 
     def get_velocity(self):
         """
