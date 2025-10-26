@@ -22,7 +22,7 @@ def initialize_scene(work_dir, config, camera_list):
 
 def get_camera_sequence(scene_3d):
     """获取完整的相机序列，生成147帧"""
-    cameras = scene_3d.interpolate_camera_params(inter_num=48)  # 生成147帧
+    cameras = scene_3d.interpolate_camera_params(inter_num=74)  # 生成147帧
     return cameras
 
 def load_round_data(work_dir, round_num, config):
@@ -36,7 +36,11 @@ def load_round_data(work_dir, round_num, config):
     )
     
     # 加载特定round的背景数据
-    gaussians.load_background(round_num)
+    if config["rate"] == 0:
+        add_foreground = False
+    else:
+        add_foreground = True
+    gaussians.load_background(work_dir, round_num, add_foreground)
     
     # 加载特定round的模拟数据
     gaussians.load_simulation(round_num)

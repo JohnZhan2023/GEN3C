@@ -867,7 +867,7 @@ class GaussianModel:
         torch.save(entities_data, os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
         print("save generative simulation to ", os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
     #DEBUG
-    def load_background(self, round_num, add_foreground=True):
+    def load_background(self, work_dir, round_num, add_foreground=True):
 
 
         """
@@ -876,6 +876,7 @@ class GaussianModel:
             round_num: 轮次编号
             add_foreground: 是否添加前景高斯点
         """
+        self.work_dir = work_dir
         # 尝试加载特定round的背景
         round_background_path = os.path.join(self.work_dir, "optimized_background", f"round_{round_num}", "background.pt")
         default_background_path = os.path.join(self.work_dir, "background", "background.pt")
@@ -953,7 +954,8 @@ class GaussianModel:
             combined_duration = torch.cat([bg_duration, fg_duration], dim=0)
             
             # 设置属性
-            self._xyz_bg = combined_xyz
+            for frame_id in range(49):
+                setattr(self, f"t_xyz_bg_{frame_id:03d}", combined_xyz)
             self._shs_bg = combined_shs
             self._scaling_bg = combined_scales
             self._rotation_bg = combined_rotations
@@ -965,7 +967,8 @@ class GaussianModel:
             print(f"Foreground gaussians: {num_fg_gaussians}")
         else:
             # 只加载背景数据
-            self._xyz_bg = background_gs['means'].cuda()
+            for frame_id in range(49):
+                setattr(self, f"t_xyz_bg_{frame_id:03d}", background_gs['means'].cuda())
             self._shs_bg = background_gs['sh0'].cuda()
             self._scaling_bg = background_gs['scales'].cuda()
             self._rotation_bg = background_gs['quats'].cuda()
