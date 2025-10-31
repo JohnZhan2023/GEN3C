@@ -384,13 +384,13 @@ class GaussianModel:
             # 把sh0靠近纯白的，设置为[2.252, 2.113, 1.807]
             # 注意：白色的sh0应接近 1/Y00 = 1 / 0.2820947918 ≈ 3.5449077
 
-            WHITE_SH0 = 3.5449077
-            threshold = 0.9 * WHITE_SH0
-            target_flesh_sh0 = torch.tensor([2.252, 2.113, 1.807], device=shs.device, dtype=shs.dtype)
-            sh0_rgb = shs.squeeze(1) if shs.ndim == 3 and shs.shape[1] == 1 else shs
-            near_white_mask = (sh0_rgb[..., 0] > threshold) & (sh0_rgb[..., 1] > threshold) & (sh0_rgb[..., 2] > threshold)
-            if near_white_mask.any():
-                shs[near_white_mask, 0, :] = target_flesh_sh0
+            # WHITE_SH0 = 3.5449077
+            # threshold = 0.9 * WHITE_SH0
+            # target_flesh_sh0 = torch.tensor([2.252, 2.113, 1.807], device=shs.device, dtype=shs.dtype)
+            # sh0_rgb = shs.squeeze(1) if shs.ndim == 3 and shs.shape[1] == 1 else shs
+            # near_white_mask = (sh0_rgb[..., 0] > threshold) & (sh0_rgb[..., 1] > threshold) & (sh0_rgb[..., 2] > threshold)
+            # if near_white_mask.any():
+            #     shs[near_white_mask, 0, :] = target_flesh_sh0
         
             # 如果是刚体，初始化变换参数
             if self.entity_is_rigid[entity_idx]:

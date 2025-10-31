@@ -99,8 +99,8 @@ optimization_config:
       prompt: "A light yellow wooden rolling pin presses and glides linearly over dough on a floured wooden surface, moved by an unseen force. Static background."
 
     - round: 3
-      sdedit_strength: [0.45, 0.66, 0.35]
-      num_inference_steps_bg: [0.45,  0.66,  0.35]
+      sdedit_strength: [0.6, 0.66, 0.6]
+      num_inference_steps_bg: [0.6,  0.66,  0.6]
       prompt: "A wooden rolling pin, non-rotating, presses backward into white dough. Crucially, the dough's surface and texture must remain absolutely original, unchanged, and perfectly smooth, strictly avoiding any inflated, fermented, bubbly, or cracked appearance. "
 
 
