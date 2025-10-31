@@ -7,7 +7,7 @@ seed: 23
 sub-gaussian: 0
 
 
-optimize_bg_dynamics: False
+optimize_bg_dynamics: True
 enable_move: False
 
 rate: -0.95
@@ -43,7 +43,7 @@ simulator_config:
   substeps: 10
   grid_density: 32
   T: 392
-  camera_list: [83]
+  camera_list: [83, 159]
   camera_pos: [-2.0, 0.0, 1.0]
 
   simulation_entity_id: [0]
@@ -54,11 +54,14 @@ simulator_config:
   bottom_threshold: -0.30
   lift_height: -0.23
   tilt_angle: 10
-  
+  particle_size: 0.005
   # 实体配置列表
   entities:
     - type: "jam"
       particle_size: 0.005
+      is_rigid_body: False
+      enable_move: False
+      init_scale: 0.005
       material:
         type: "MPM"
         # 高黏度液体参数（模拟果酱摊开）
@@ -74,16 +77,8 @@ simulator_config:
       visual:
         color: [0.8, 0.4, 0.2, 0.8]  # 果酱的橙红色
 
-    - type: "spoon"
-      gsplats_path: "3d_result/jam_2/tool/tool.pt"
-      transform: 
-        - [-6.2445e-09, -1.4286e-01,  0.0000e+00, -5.2454e-08]
-        - [ 1.4286e-01, -6.2445e-09,  0.0000e+00,  1.2000e+00]
-        - [ 0.0000e+00,  0.0000e+00,  1.4286e-01,  0.0000e+00]
-        - [ 0.0000e+00,  0.0000e+00,  0.0000e+00,  1.0000e+00]
-
 video_config:
-  sdedit_strengths: [0.65]
+  sdedit_strengths: [0.55]
   output_folder: "3d_result/jam_2/go_with_flow"
 
 
@@ -94,7 +89,7 @@ optimization_config:
   num_inference_steps_semi_round: 201
   camera_list: [83, 121, 159]
   video_with_flow: 3d_result/jam_2/go_with_flow
-  sam_prompt: [[[426, 352]], [[640, 352]], [[854, 352]]]
+  sam_prompt: [[[426, 352]], [[640, 452]], [[854, 352]]]
 
   front_l1_loss_weight: 2
   front_ssim_loss_weight: 2
@@ -108,13 +103,13 @@ optimization_config:
       num_inference_steps_bg: [0.55,  0.75,  0.55]
       prompt: "Jam spreading on the table"
     - round: 2
-      sdedit_strength: [0.65, 0.75, 0.55]
-      num_inference_steps_bg: [0.55,  0.75,  0.55]
+      sdedit_strength: [0.65, 0.65, 0.65]
+      num_inference_steps_bg: [0.65,  0.65,  0.65]
       prompt: "jam is pushed to the left on the table"
 
     - round: 3
-      sdedit_strength: [0.65, 0.65, 0.55]
-      num_inference_steps_bg: [0.65,  0.65,  0.55]
+      sdedit_strength: [0.55, 0.55, 0.55]
+      num_inference_steps_bg: [0.55,  0.55,  0.55]
       prompt: "red jam is pushed to the right on the table. less reflected light"
 
 

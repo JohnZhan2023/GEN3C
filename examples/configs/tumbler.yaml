@@ -9,7 +9,7 @@ sub-gaussian: 0
 optimize_bg_dynamics: True
 
 
-rate: -0.99
+rate: -0.999
 
 
 
@@ -39,11 +39,13 @@ simulator_config:
     depth_trunc: 20.0
     fill_holes: True
   vis_frequency: 8
-  dt: 12e-3
+  # dt: 5e-3
+  # dt: 6e-3
+  dt: 4e-3
   substeps: 10
   grid_density: 32
   T: 392
-  camera_list: [83, 121, 159]
+  camera_list: [83, 159]
   camera_pos: [-3.0,-6.0, 1.0]
 
   simulation_entity_id: [0]
@@ -64,7 +66,7 @@ simulator_config:
       is_rigid_body: True
 
 video_config:
-  sdedit_strengths: [0.60, 0.65, 0.70]
+  sdedit_strengths: [0.45, 0.55]
   output_folder: "3d_result/tumbler/go_with_flow"
 
 
@@ -85,17 +87,17 @@ optimization_config:
 
   round_config:
     - round: 1
-      sdedit_strength: [0.55, 0.65, 0.45]
-      num_inference_steps_bg: [0.55,  0.65,  0.45]
+      sdedit_strength: [0.45, 0.65, 0.45]
+      num_inference_steps_bg: [0.45,  0.65,  0.45]
       prompt: "A chinchilla-shaped roly-poly, with its dark gray base tightly clinging to the tabletop, wobbles slightly, its shadow shifting, while the background—an array of figurines—remains still."
     - round: 2
-      sdedit_strength: [0.4, 0.55, 0.40]
-      num_inference_steps_bg: [0.4,  0.55,  0.40]
+      sdedit_strength: [0.55, 0.55, 0.55]
+      num_inference_steps_bg: [0.55,  0.55,  0.55]
       prompt: "A gray chinchilla-shaped roly-poly, with its dark gray base tightly clinging to the tabletop, wobbles slightly, its shadow shifting, while the background—an array of figurines—remains still."
 
     - round: 3
-      sdedit_strength: [0.50, 0.6, 0.6]
-      num_inference_steps_bg: [0.50,  0.6,  0.6]
+      sdedit_strength: [0.55, 0.55, 0.45]
+      num_inference_steps_bg: [0.55,  0.55,  0.45]
       prompt: "A gray chinchilla-shaped roly-poly, with its dark gray base tightly clinging to the tabletop, wobbles slightly, its shadow shifting, while the background—an array of figurines—remains still."
 
 

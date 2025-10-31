@@ -309,7 +309,8 @@ if __name__ == "__main__":
             import yaml
             config = yaml.safe_load(f)
         args.work_dir = config["work_dir"]
-        args.camera_list = config["simulator_config"]["camera_list"]
+        # args.camera_list = config["simulator_config"]["camera_list"]
+        args.camera_list = [83, 121, 159]
         args.sub_gaussian = config["sub-gaussian"]
         args.init_scale = config["simulator_config"]["particle_size"]
         args.simulation_id = config["simulator_config"]["simulation_entity_id"]

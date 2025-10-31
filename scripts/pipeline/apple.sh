@@ -26,4 +26,6 @@ python render_particle_dynamics.py --config examples/configs/apple.yaml
 
 python run_video_model_v2.py --config examples/configs/apple.yaml
 
-python run_optim_4d_v2.py --config examples/configs/apple.yaml
+python run_optim_4d_v2.py --config examples/configs/apple.yaml --semi_round False --round_num 1
+python run_optim_4d_v2.py --config examples/configs/apple.yaml --round_num 2 --semi_round True
+python run_optim_4d_v2.py --config examples/configs/apple.yaml --semi_round True --round_num 3

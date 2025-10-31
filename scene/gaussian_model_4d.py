@@ -289,7 +289,6 @@ class GaussianModel:
             for frame_id in range(self.num_frames):
                 genesis_points_list = load_physical_params(physical_params_dir, frame_id*self.config['simulator_config']['vis_frequency'])
                 genesis_points = genesis_points_list[entity_idx][0]  # [N, 3]
-                
                 if not emitter_representation:
                     # 获取初始means
                     if f"anchor_points_{entity_idx}" in first_frame_gs_raw:
@@ -355,6 +354,8 @@ class GaussianModel:
         entities_data = torch.load(os.path.join(work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
         
         self.num_entities = len(self.config["simulator_config"]["entities"])
+        # TEMPORAL FOR CAKE
+        # self.num_entities = 1
         self.entity_is_rigid = [entity.get("is_rigid_body", False) for entity in self.config["simulator_config"]["entities"]]
         
         # 加载所有帧的physical params
@@ -369,7 +370,7 @@ class GaussianModel:
         for entity_idx, entity_data in enumerate(entities_data):
             emitter_representation = "emitter" in self.config["simulator_config"]["entities"][entity_idx].get("type", "entity")
             scales = entity_data['scaling'].cuda()
-            scales = torch.logit(torch.ones_like(scales) * 0.01)
+            # scales = torch.logit(torch.ones_like(scales) * self.config["simulator_config"]["entities"][entity_idx]['init_scale'])
             rotation = F.normalize(entity_data['rotation'].cuda(), dim=-1)
             xyzs = entity_data['all_frames_xyz'][-1].cuda()
             opacities = entity_data['opacities'].cuda()
@@ -379,7 +380,18 @@ class GaussianModel:
             t0 = entity_data['t0'].cuda()
             duration = entity_data['duration'].cuda()
             offset_t0 = t0 - 49
-            
+
+            # 把sh0靠近纯白的，设置为[2.252, 2.113, 1.807]
+            # 注意：白色的sh0应接近 1/Y00 = 1 / 0.2820947918 ≈ 3.5449077
+
+            WHITE_SH0 = 3.5449077
+            threshold = 0.9 * WHITE_SH0
+            target_flesh_sh0 = torch.tensor([2.252, 2.113, 1.807], device=shs.device, dtype=shs.dtype)
+            sh0_rgb = shs.squeeze(1) if shs.ndim == 3 and shs.shape[1] == 1 else shs
+            near_white_mask = (sh0_rgb[..., 0] > threshold) & (sh0_rgb[..., 1] > threshold) & (sh0_rgb[..., 2] > threshold)
+            if near_white_mask.any():
+                shs[near_white_mask, 0, :] = target_flesh_sh0
+        
             # 如果是刚体，初始化变换参数
             if self.entity_is_rigid[entity_idx]:
                 for frame_id in range(self.num_frames):
@@ -542,7 +554,7 @@ class GaussianModel:
                         },
                         {
                             "params": scaling,
-                            "lr": 0.0,
+                            "lr": 0,
                             "name": f"scaling_{entity_idx}_{t_idx:03d}",
                         }
                     ])
@@ -782,7 +794,7 @@ class GaussianModel:
             torch.Tensor: 最终的不透明度，由空间不透明度和时间不透明度相乘得到
         """
         # 空间不透明度
-        spatial_opacity = torch.sigmoid(self._opacity_bg.squeeze(1)).float()
+        spatial_opacity = torch.sigmoid(self._opacity_bg.squeeze()).float()
         
         # 时间不透明度：σ(t) = exp(-0.5 * ((t - μt) / s)^2)
         t_current = torch.tensor(t, dtype=torch.float32, device=self._opacity_bg.device)

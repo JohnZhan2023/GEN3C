@@ -24,3 +24,5 @@ python render_particle_dynamics.py --config examples/configs/cloth.yaml
 python run_video_model_v2.py --config examples/configs/cloth.yaml
 
 python run_optim_4d_v2.py --config examples/configs/cloth.yaml
+
+CUDA_HOME=$CONDA_PREFIX PYTHONPATH=$(pwd) python cosmos_predict1/diffusion/inference/gen3c_baseline.py --config_path ../../examples/configs/cloth.yaml

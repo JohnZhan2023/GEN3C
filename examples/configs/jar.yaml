@@ -1,7 +1,7 @@
 scene_name: jar  
 work_dir: "3d_result/jar"
 data_path: "examples/imgs/jar"
-prompt: "A stationary glass jar of strawberry jam is tilted, with thick red jam pouring directly from its mouth onto a slice of white bread below. The camera is completely static. Clean, static background."
+prompt: "Jam drips from a tilted jam jar onto toast."
 seed: 33
 sub-gaussian: 0
 optimize_bg_dynamics: False
@@ -15,7 +15,7 @@ gen3c_config:
   y_radius: 0.05
   z_radius: -0.3
   radius: 60
-  trajectory: "spin_left"
+  trajectory: "spin_right"
   tilt_angle: 0
   arc_scale: 0.3
 

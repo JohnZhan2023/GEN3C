@@ -46,7 +46,7 @@ simulator_config:
   camera_list: [83, 159]
   camera_pos: [-2.0, 0.0, 1.0]
 
-  simulation_entity_id: [0, 1]
+  simulation_entity_id: [1]
   
   # 场景配置
   min_bound: [-2.000, -2.588, -4.288]
@@ -58,14 +58,6 @@ simulator_config:
   
   # 实体配置列表
   entities:
-    - type: "fire"
-      enable_move: True
-      init_scale: 0.005
-      is_rigid_body: False
-      material:
-        type: "PBD"
-        rho: 5
-        bending_compliance: 1e-5
     - type: "emitter"
       # emit_source: [-0.0976, -0.125, 0.0115]
       enable_move: False
@@ -77,6 +69,16 @@ simulator_config:
       # emit_source_2: [-0.0, 0.0, -0.0]
       gaussians_per_particle: 2000
       sh0: [3.5449, 3.5449, 3.5449]
+
+    - type: "fire"
+      enable_move: True
+      init_scale: 0.005
+      is_rigid_body: False
+      material:
+        type: "PBD"
+        rho: 5
+        bending_compliance: 1e-5
+
 
       
 

@@ -28,4 +28,6 @@ python render_particle_dynamics.py --config examples/configs/cake.yaml
 
 python run_video_model_v2.py --config examples/configs/cake.yaml
 
-python run_optim_4d_v2.py --config examples/configs/cake.yaml
+python run_optim_4d_v2.py --config examples/configs/cake.yaml --semi_round True --round_num 1
+python run_optim_4d_v2.py --config examples/configs/cake.yaml --semi_round True --round_num 2
+python run_optim_4d_v2.py --config examples/configs/cake.yaml --semi_round True --round_num 3

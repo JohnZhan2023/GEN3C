@@ -1,7 +1,7 @@
 scene_name: venice
 work_dir: "3d_result/venice"
 data_path: "examples/imgs/venice"
-prompt: "On a Venetian canal, a boat is moving, creating ripples on the water, while the background buildings are completely static."
+prompt: "On a Venetian canal, a boat is moving forward."
 seed: 93
 sub-gaussian: 0
 optimize_bg_dynamics: True
@@ -14,8 +14,8 @@ gen3c_config:
   x_radius: 1.0
   y_radius: 0.05
   z_radius: -0.3
-  radius: 40
-  trajectory: "spin_right"
+  radius: 15
+  trajectory: "spin_left"
   tilt_angle: 0
   arc_scale: 0.08
 

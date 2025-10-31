@@ -543,7 +543,7 @@ def config_scene_3d(config, scene_3d):
                 sim_options=gs.options.SimOptions(
                     dt = float(sim_config['dt']),
                     substeps = int(sim_config['substeps']),
-                    gravity = (8, 4, 6),
+                    gravity = (6, 6, 6),
                 ),
                 vis_options = gs.options.VisOptions(
                     show_world_frame = True,
@@ -598,7 +598,7 @@ def config_scene_3d(config, scene_3d):
             material = gs.materials.Rigid(
                 coup_friction = 0.1,
                 coup_softness = 0.002,
-                friction = 0.5
+                friction = 0.9
             ),
             morph = gs.morphs.Mesh(
                 file="3d_result/apple/segment.obj", 
@@ -615,7 +615,7 @@ def config_scene_3d(config, scene_3d):
         # 添加地面平面（刚体）
         plane = scene.add_entity(
             material = gs.materials.Rigid(
-                friction = 0.4,  # 地面摩擦系数
+                friction = 0.6,  # 地面摩擦系数
                 coup_friction = 0.1,
                 coup_softness = 0.6,
             ),
@@ -961,13 +961,27 @@ def config_scene_3d(config, scene_3d):
                 ),            
             )
 
+        # dough = scene.add_entity(
+        #     material = gs.materials.MPM.Liquid(
+        #         E = 1e5,
+        #         nu = 0.49,
+        #         rho = 1000.0,
+        #         viscous = True,
+        #         mu = 100000.0,
+        #     ),
+        #     morph = gs.morphs.Mesh(
+        #         file = "3d_result/dumpling/dough.obj",
+        #     )
+        # )
+
+
         dough = scene.add_entity(
             material = gs.materials.MPM.Liquid(
                 E = 1e5,
                 nu = 0.49,
                 rho = 1000.0,
                 viscous = True,
-                mu = 100000.0,
+                mu = 1000000.0,
             ),
             morph = gs.morphs.Mesh(
                 file = "3d_result/dumpling/dough.obj",
@@ -1052,6 +1066,7 @@ def config_scene_3d(config, scene_3d):
             morph = gs.morphs.Mesh(
                 file = "3d_result/tumbler/tumbler_transformed.obj",
             )
+
         )
         plane = scene.add_entity(
             material = gs.materials.Rigid(),
@@ -1200,8 +1215,10 @@ def config_scene_3d(config, scene_3d):
         max_bound = tuple(float(x) for x in sim_config['max_bound'])
         if scene_3d.round_num == 3:
             gravity = (0, 0, -0.3)
-        else:
+        elif scene_3d.round_num == 2:
             gravity = (0, 40, 0)
+        else:
+            gravity = (0, 0.3, 0)
         scene = gs.Scene(
             show_viewer = False,
             sim_options=gs.options.SimOptions(

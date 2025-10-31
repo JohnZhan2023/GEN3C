@@ -109,7 +109,7 @@ def main(config_path, round_num):
                     entities[i].activate()  # 激活实体
                     entities[i].set_position(xyz + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
                     # entities[i].set_velocity(generative_simulation_i['velocity'])
-                    entities[i].set_velocity(particles_info[i][1])
+                    # entities[i].set_velocity(particles_info[i][1])
             else:
                 print(f"current entity {i} is rigid body")
                 # 1. 载入初始状态
@@ -147,7 +147,7 @@ def main(config_path, round_num):
                 # 7. 设定实体的最终状态
                 entities[i].set_qpos(qpos_final)
                 # vel_6d = np.array([2, -1.75, -3.75, 0.3, -0.3, 0])
-                vel_6d = np.array([0, 0, -1, 0, 0, 0])
+                # vel_6d = np.array([0, 0, -1, 0, 0, 0])
                 entities[i].set_dofs_velocity(vel_6d)
         scene.step()
 
@@ -223,45 +223,60 @@ def main(config_path, round_num):
                 entity.control_dofs_position(target_dofs, None)
         elif config['scene_name'] == "dumpling" and round_num == 3:
             entity = entities[1]
-            if i <=100:
-                target_dofs = np.array([-0.10287115,  0.16661935,  1.2546217 , -1.5099689 ,  1.2659553 , -2.2289896 ])
-                entity.control_dofs_position(target_dofs, None)
-            else:
-                target_dofs = np.array([-0.10287115,  0.16661935,  -2.2546217 , -1.5099689 ,  1.2659553 , -2.2289896 ])
-                entity.control_dofs_position(target_dofs, None)
+            # [-0.2311,  0.1556,  0.1407,  2.9732,  1.2594, -2.2172]
+            # if i <=100:
+            #     # [-0.2311,  0.1556,  0.1407,  2.9732,  1.2594, -2.2172]
+            #     target_dofs = np.array([-0.10287115,  0.16661935,  1.2546217 , -1.5099689 ,  1.2659553 , -2.2289896 ])
+            #     entity.control_dofs_position(target_dofs, None)
+            # else:
+            #     target_dofs = np.array([-0.10287115,  0.16661935,  -2.2546217 , -1.5099689 ,  1.2659553 , -2.2289896 ])
+            #     entity.control_dofs_position(target_dofs, None)
+            # if i<= 100:
+            target_dofs = np.array([1.0311,  -0.1056,  -1.0407,  2.9732,  1.2594, -2.2172])
+            entity.control_dofs_position(target_dofs, None)
+            # else:
+            #     target_dofs = np.array([2.2311,  0.1556,  -1.8593,  2.2732,  1.2594, 1.2172])
+            #     entity.control_dofs_position(target_dofs, None)
+
         elif config['scene_name'] == "tumbler" and round_num == 3:
             entity = entities[0]
-            if i <400:
-                # 使用正弦函数来创建周期性的左右摆动
-                period =50  # 摆动周期
-                amplitude = 0.04  # 摆动幅度
-                phase = i / period * 2 * np.pi + np.pi/2.0 # 当前相位
-                x_offset = amplitude * np.sin(phase)  # 左右偏移量
+            # if i <400:
+            #     # 使用正弦函数来创建周期性的左右摆动
+            #     period =50  # 摆动周期
+            #     amplitude = 0.02  # 摆动幅度
+            #     phase = i / period * 2 * np.pi  # 当前相位
+            #     x_offset = amplitude * np.sin(phase)  # 左右偏移量
                 
-                # 设置COM偏移，x方向周期变化，z方向保持稳定的向下偏移
-                com_shift = torch.tensor([[-0.32-8*x_offset, -0.02-x_offset, -1.5]])
-                entity.set_COM_shift(com_shift, None)
+            #     # 设置COM偏移，x方向周期变化，z方向保持稳定的向下偏移
+            #     com_shift = torch.tensor([[-0.32-8*x_offset, -0.02-x_offset, -1.5]])
+            #     entity.set_COM_shift(com_shift, None)
+            # else:
+            #     # 前100帧保持稳定
+            if i < 200:
+                entity.set_COM_shift(torch.tensor([[-0.09, -0.09, -0.2]]), None)
             else:
-                # 前100帧保持稳定
-                entity.set_COM_shift(torch.tensor([[-0.03, -0.03, -0.2]]), None)
+                entity.set_COM_shift(torch.tensor([[-0.18, -0.18, -0.5]]), None)
         elif config['scene_name'] == "tumbler" and round_num == 1:
             entity = entities[0]
             if i <200:
                 # 使用正弦函数来创建周期性的左右摆动
                 period = 200  # 摆动周期
-                amplitude = 0.04  # 摆动幅度
-                phase = i / period * 2 * np.pi + np.pi/2.0 # 当前相位
+                amplitude = 0.02  # 摆动幅度
+                phase = i / period * 2 * np.pi  # 当前相位
                 x_offset = amplitude * np.sin(phase)  # 左右偏移量
                 
                 # 设置COM偏移，x方向周期变化，z方向保持稳定的向下偏移
-                com_shift = torch.tensor([[-0.02-x_offset, -0.03+0.2*x_offset, -0.7]])
+                com_shift = torch.tensor([[-0.02-x_offset, -0.03+x_offset, -0.3]])
                 entity.set_COM_shift(com_shift, None)
             else:
                 # 前100帧保持稳定
                 entity.set_COM_shift(torch.tensor([[0, -0.06, -1.0]]), None)
         elif config['scene_name'] == "tumbler" and round_num == 2:
             entity = entities[0]
-            entity.set_COM_shift(torch.tensor([[0,0, -4.0]]), None)
+            if i< 500:
+                entity.set_COM_shift(torch.tensor([[0.2, -0.1, -0.9]]), None)
+            # else:
+            #     entity.set_COM_shift(torch.tensor([[0,0, -1.0]]), None)
         elif config['scene_name'] == "block" and round_num == 3:
             entity = entities[0]
             if i < 300:

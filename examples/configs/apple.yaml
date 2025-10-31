@@ -41,17 +41,22 @@ simulator_config:
   lift_height: 0
   tilt_angle: 0
   camera_pos: [-1.5, 0.0, -0.8]
-
-  dt: 8e-4
+  # dt: 16e-4
+  # dt: 16e-4
+  dt: 6e-4
   substeps: 10
   simulation_entity_id: [0]
   T: 392
   bottom_threshold: -100.0
   camera_list: [83, 159]
 
+  particle_size: 0.002
+
   entities:
     - type: "apple"
-      particle_size: 0.002
+      init_scale: 0.0016
+      enable_move: True
+      is_rigid_body: True
       material:
         type: "PBD"
         rho: 2000.0            # 密度
@@ -61,7 +66,7 @@ simulator_config:
 
 
 video_config:
-  sdedit_strengths: [0.45, 0.55]
+  sdedit_strengths: [0.3, 0.4]
   output_folder: "3d_result/apple/go_with_flow"
 
 
@@ -82,17 +87,17 @@ optimization_config:
 
   round_config:
     - round: 1
-      sdedit_strength: [0.45, 0.5, 0.45]
-      bg_sdedit_strength: [0.45,  0.5,  0.45]
+      sdedit_strength: [0.4, 0.5, 0.4]
+      bg_sdedit_strength: [0.4,  0.5,  0.4]
       prompt: "An apple falls on the desk"
     - round: 2
-      sdedit_strength: [0.45, 0.35, 0.45]
-      bg_sdedit_strength: [0.45,  0.35,  0.45]
+      sdedit_strength: [0.35, 0.6, 0.35]
+      bg_sdedit_strength: [0.35,  0.6,  0.35]
       prompt: "An apple is rolling on the table."
 
     - round: 3
-      sdedit_strength: [0.55, 0.75, 0.45]
-      bg_sdedit_strength: [0.55,  0.75,  0.45]
+      sdedit_strength: [0.40, 0.60, 0.40]
+      bg_sdedit_strength: [0.40,  0.60,  0.40]
       prompt: "An red apple is pushed forward on the table."
 
 
