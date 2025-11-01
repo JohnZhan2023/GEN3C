@@ -140,7 +140,7 @@ class GaussianModel:
         else:
             rate_ = rate
         idx = int(len(sorted_z) * rate_)
-        z_quarter = sorted_z[idx].item()
+        z_quarter = sorted_z[idx-1].item()
         if rate>0:
             mask = z_values > z_quarter
         elif rate == 0:
@@ -247,13 +247,16 @@ class GaussianModel:
 
 
     def load_from_work_dir(self, work_dir):
-        if self.config['scene_name'] in "venice":
+        if self.config['scene_name'] in ["venice"]:
             gs_representation = True
         else:
             gs_representation = False
 
         self.work_dir = work_dir
-        if not gs_representation:
+        if self.config['scene_name'] in ["jar"]:
+            first_frame_gs_raw = []
+            self.num_entities = 1
+        elif not gs_representation:
             gs_dir = os.path.join(work_dir, "3d", "ckpts")
             first_frame_gs_raw = torch.load(os.path.join(gs_dir, "ckpt_9999_rank0.pt"))['splats']
             self.num_entities = len(self.config["simulator_config"]["entities"])
@@ -293,9 +296,13 @@ class GaussianModel:
                     # 获取初始means
                     if f"anchor_points_{entity_idx}" in first_frame_gs_raw:
                         initial_means = first_frame_gs_raw[f"anchor_points_{entity_idx}"].cuda()
+                    elif gs_representation:
+                        initial_means = first_frame_gs_raw["means"].cuda()
                     else:
                         initial_means = self.physic_initial_points_list[entity_idx].cuda()
+                    
                     t_xyz = initial_means + genesis_points.cuda() - self.physic_initial_points_list[entity_idx].cuda()
+                    # t_xyz = initial_means
                     anchor_points = t_xyz.clone().detach().cuda()
                     anchor_points.requires_grad_(False)
                 else:
@@ -320,6 +327,12 @@ class GaussianModel:
                         setattr(self, f"t_rotation_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw[f"quats_{entity_idx}"].cuda(), requires_grad=True))
                         num_gaussians = first_frame_gs_raw[f"opacities_{entity_idx}"].shape[0]
                         setattr(self, f"opacity_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw[f"opacities_{entity_idx}"].clone().cuda().unsqueeze(1), requires_grad=True))
+                    elif gs_representation:
+                        setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw["scales"].cuda(), requires_grad=True))
+                        setattr(self, f"sh0_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw["sh0"].cuda(), requires_grad=True))
+                        setattr(self, f"t_rotation_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw["quats"].cuda(), requires_grad=True))
+                        setattr(self, f"opacity_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw["opacities"].clone().cuda().unsqueeze(1), requires_grad=True))
+                        num_gaussians = first_frame_gs_raw["means"].shape[0]
                     else:
                         # emitter的初始化逻辑
                         num_particles = self.physic_initial_points_list[entity_idx].shape[0]
@@ -519,7 +532,8 @@ class GaussianModel:
                     # 非刚体entity，优化xyz坐标
                     optimize_params.append({
                         "params": xyz,
-                        "lr": 3e-5,
+                        # "lr": 3e-5,
+                        "lr": 1.0,
                         "name": f"xyz_{entity_idx}_{t_idx:03d}",
                     })
                     xyz.requires_grad_(True)
@@ -554,7 +568,7 @@ class GaussianModel:
                         },
                         {
                             "params": scaling,
-                            "lr": 0,
+                            "lr": 1e-3,
                             "name": f"scaling_{entity_idx}_{t_idx:03d}",
                         }
                     ])

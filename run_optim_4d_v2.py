@@ -308,6 +308,8 @@ def run(args):
                     gt_image = frames_this_traj[tid].cuda()
                     mask_np = masks_list.get(tid)
                     mask_tensor = torch.from_numpy(mask_np).to(render_image.device)/255.0
+                    if args.config["scene_name"] == "venice":
+                        mask_tensor = 1 - mask_tensor
                     render_image = render_image * (1-mask_tensor)
                     gt_image = gt_image * (1-mask_tensor)
                     l1_loss_val = F.l1_loss(render_image, gt_image)* 20
@@ -371,6 +373,7 @@ def run(args):
         if iter_idx % record_step == 0:
             for i, camera_id in enumerate(args.camera_list):
                 img_dir = render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
+                render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None)
             if args.semi_round:
                 render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None)
                 optimization_render_dir = os.path.join(output_dir, f"optimization_render")
@@ -453,7 +456,7 @@ def run(args):
                 # gt_image = gt_image * (mask_tensor)
 
                 # 主视角（camera_id=2）使用L1和SSIM
-                if i == front_view_id:  # 主视角
+                if i == 10:  # 主视角
                     l1_loss_val = F.l1_loss(render_image, gt_image) * args.front_l1_loss_weight
                     ssim_loss_val = (1 - ssim(render_image.unsqueeze(0), gt_image.unsqueeze(0))) * args.front_ssim_loss_weight  # SSIM loss
                     visual_loss = l1_loss_val + ssim_loss_val
@@ -550,6 +553,16 @@ def render_final_result(scene_3d, gaussians, output_dir, iter_idx, fix_camera=No
             cams = scene_3d.interpolate_camera_params(inter_num=25)
             redundancy = (len(cams) - T)//2
             cam = cams[tid+redundancy]
+
+            # left
+            # cams = scene_3d.interpolate_camera_params(inter_num=49)
+            # cams = cams[:T]
+            # cams = cams[::-1]
+            # cam = cams[tid]
+            # right
+            # cams = scene_3d.interpolate_camera_params(inter_num=49)
+            # cams = cams[-T:]
+            # cam = cams[tid]
             
         if not is_bg:
             # 获取前景高斯数据

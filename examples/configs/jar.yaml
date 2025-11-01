@@ -50,14 +50,16 @@ simulator_config:
   max_bound: [0.4, 0.8, 0.8]
   bottom_threshold: -100.0
   lift_height: 0.0
+  particle_size: 0.01
   
   # 实体配置列表
   entities:
 
     # MPM.Snow配置
-    - type: "jar"
+    - type: "emitter"
       particle_size: 0.01
       emit_source: [-0.12, 0.164, 0.66]
+      gaussians_per_particle: 100
       sh0: [-0.1321, -1.3554, -1.6751]
       material:
         type: "MPM"
@@ -86,10 +88,6 @@ optimization_config:
   camera_list: [83, 121, 159]
   video_with_flow: 3d_result/jar/go_with_flow
 
-
-  sdedit_strength: [0.45,  0.75,  0.45]  # 添加一个值使长度匹配
-  # sdedit_strength: [0.70, 0.55, 0.75, 0.65, 0.65]  # 添加一个值使长度匹配
-  bg_sdedit_strength: [0.45, 0.75, 0.45]  # 添加一个值使长度匹配
   # camera_list: [83, 99, 113, 121, 129, 145, 159]
   sam_prompt: [[[629, 71]], [[747, 88]], [[875, 70]]]
 
@@ -100,6 +98,12 @@ optimization_config:
   other_l1_loss_weight: 5
   other_ssim_loss_weight: 5
   sim_loss_weight: 0
+
+  round_config:
+    - round: 1
+      sdedit_strength: [0.45,  0.75,  0.45]
+      num_inference_steps_bg: [0.45, 0.75, 0.45]
+      prompt: "Jam drips from a tilted jam jar onto toast."
 
 
 

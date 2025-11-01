@@ -48,7 +48,7 @@ simulator_config:
   simulation_entity_id: [0]
   T: 392
   bottom_threshold: -100.0
-  camera_list: [83, 159]
+  camera_list: [121]
 
   particle_size: 0.002
 
@@ -66,7 +66,7 @@ simulator_config:
 
 
 video_config:
-  sdedit_strengths: [0.3, 0.4]
+  sdedit_strengths: [0.75]
   output_folder: "3d_result/apple/go_with_flow"
 
 
@@ -87,9 +87,11 @@ optimization_config:
 
   round_config:
     - round: 1
-      sdedit_strength: [0.4, 0.5, 0.4]
-      bg_sdedit_strength: [0.4,  0.5,  0.4]
-      prompt: "An apple falls on the desk"
+      # sdedit_strength: [0.4, 0.5, 0.4]
+      # bg_sdedit_strength: [0.4,  0.5,  0.4]
+      sdedit_strength: [0.65, 0.65, 0.65]
+      bg_sdedit_strength: [0.65,  0.65,  0.65]
+      prompt: "A rotating apple falls on the desk"
     - round: 2
       sdedit_strength: [0.35, 0.6, 0.35]
       bg_sdedit_strength: [0.35,  0.6,  0.35]
