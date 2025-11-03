@@ -1004,6 +1004,26 @@ def config_scene_3d(config, scene_3d):
                 euler = (0, 0, 0),
             )
         )
+
+        wind_force_center = (
+            -1, 0, 0,
+        )
+        wind_force_radius = 1.0
+        wind_force_direction = (
+            0,
+            0,
+            -1
+        )
+        force_field = gs.force_fields.Wind(
+            direction = wind_force_direction,
+            strength = 10.0,
+            radius = wind_force_radius,
+            center = wind_force_center,
+        )
+        force_field.activate()
+        scene.add_force_field(
+            force_field = force_field
+        )
         return scene
 
     elif config["scene_name"] == "rag":

@@ -232,11 +232,12 @@ def main(config_path, round_num):
             #     target_dofs = np.array([-0.10287115,  0.16661935,  -2.2546217 , -1.5099689 ,  1.2659553 , -2.2289896 ])
             #     entity.control_dofs_position(target_dofs, None)
             # if i<= 100:
-            target_dofs = np.array([1.0311,  -0.1056,  -1.0407,  2.9732,  1.2594, -2.2172])
+            target_dofs = np.array([2.0311,  -0.1556,  -0.5407,  2.9732,  1.2594, -2.2172])
             entity.control_dofs_position(target_dofs, None)
-            # else:
-            #     target_dofs = np.array([2.2311,  0.1556,  -1.8593,  2.2732,  1.2594, 1.2172])
-            #     entity.control_dofs_position(target_dofs, None)
+            # target_vel = np.array([3, -0.4, -0.5, 0, 0, 0.0])
+            # entity.control_dofs_velocity(target_vel, None)
+            # target_force = np.array([4, -0.2, 0.5, 0, 0, 0])
+            # entity.control_dofs_force(target_force, None)
 
         elif config['scene_name'] == "tumbler" and round_num == 3:
             entity = entities[0]

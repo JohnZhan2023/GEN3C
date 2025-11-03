@@ -376,8 +376,8 @@ def run(args):
                 render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None)
             if args.semi_round:
                 render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None)
-                optimization_render_dir = os.path.join(output_dir, f"optimization_render")
-                render_complete_traj(scene_3d, gaussians, optimization_render_dir, round_num=args.round_num)
+            optimization_render_dir = os.path.join(output_dir, f"optimization_render")
+            render_complete_traj(scene_3d, gaussians, optimization_render_dir, round_num=args.round_num)
         # 用于记录当前迭代的平均loss
         avg_visual_loss = 0
         avg_opacity_loss = 0
@@ -456,7 +456,7 @@ def run(args):
                 # gt_image = gt_image * (mask_tensor)
 
                 # 主视角（camera_id=2）使用L1和SSIM
-                if i == 10:  # 主视角
+                if i == 1 or i == 2:  # 主视角
                     l1_loss_val = F.l1_loss(render_image, gt_image) * args.front_l1_loss_weight
                     ssim_loss_val = (1 - ssim(render_image.unsqueeze(0), gt_image.unsqueeze(0))) * args.front_ssim_loss_weight  # SSIM loss
                     visual_loss = l1_loss_val + ssim_loss_val

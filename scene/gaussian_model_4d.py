@@ -29,6 +29,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import cv2
 from typing import List
+from scipy.spatial.distance import cdist
 
 def load_physical_params(phys_dir: str, frame_id: int) -> List[torch.Tensor]:
     """
@@ -247,7 +248,7 @@ class GaussianModel:
 
 
     def load_from_work_dir(self, work_dir):
-        if self.config['scene_name'] in ["venice"]:
+        if self.config['scene_name'] in ["venice, teapot"]:
             gs_representation = True
         else:
             gs_representation = False
@@ -360,6 +361,157 @@ class GaussianModel:
 
         return True
 
+
+    # def load_from_work_dir(self, work_dir):
+    #     if self.config['scene_name'] in ["venice, jam_2"]:
+    #         gs_representation = True
+    #     else:
+    #         gs_representation = False
+
+    #     self.work_dir = work_dir
+    #     if self.config['scene_name'] in ["jar"]:
+    #         first_frame_gs_raw = []
+    #         self.num_entities = 1
+    #     elif not gs_representation:
+    #         gs_dir = os.path.join(work_dir, "3d", "ckpts")
+    #         first_frame_gs_raw = torch.load(os.path.join(gs_dir, "ckpt_9999_rank0.pt"))['splats']
+    #         self.num_entities = len(self.config["simulator_config"]["entities"])
+    #     else:
+    #         gs_dir = os.path.join(work_dir, "foreground", "foreground.pt")
+    #         first_frame_gs_raw = torch.load(gs_dir)['splats']
+    #         self.num_entities = 1
+
+    #     physical_params_dir = os.path.join(work_dir, "physical_params", f"round_1")
+    #     self.num_frames = 49
+        
+    #     # 加载每个entity的初始物理参数
+    #     physic_initial_points_list = load_physical_params(physical_params_dir, 0)  # List of [2, N, 3]
+    #     self.physic_initial_points_list = [params[0] for params in physic_initial_points_list]  # List of [N, 3]
+    #     self.entity_is_rigid = [entity.get("is_rigid_body", False) for entity in self.config["simulator_config"]["entities"]]
+    #     # 为每个entity初始化参数
+    #     for entity_idx in range(self.num_entities):
+    #         print("process entity ", entity_idx)
+    #         gaussians_per_particle = self.config["simulator_config"]["entities"][entity_idx].get("gaussians_per_particle", 1)
+    #         name = self.config["simulator_config"]["entities"][entity_idx].get("type", "entity")
+    #         emitter_representation = "emitter" in name
+    #         # 为刚体entity添加变换参数
+    #         if self.entity_is_rigid[entity_idx]:
+    #             for frame_id in range(self.num_frames):
+    #                 setattr(self, f"rigid_rotation_{entity_idx}_{frame_id:03d}", nn.Parameter(
+    #                     torch.tensor([1.0, 0.0, 0.0, 0.0], device="cuda"), requires_grad=True
+    #                 ))
+    #                 setattr(self, f"rigid_translation_{entity_idx}_{frame_id:03d}", nn.Parameter(
+    #                     torch.zeros(3, device="cuda"), requires_grad=True
+    #                 ))
+            
+    #         # 在第一帧进行匹配：从genesis_points中随机选取1万个点，只匹配一次
+    #         if not emitter_representation:
+    #             # 获取初始means
+    #             if f"anchor_points_{entity_idx}" in first_frame_gs_raw:
+    #                 initial_means = first_frame_gs_raw[f"anchor_points_{entity_idx}"].cuda()
+    #             elif gs_representation:
+    #                 initial_means = first_frame_gs_raw["means"].cuda()
+    #             else:
+    #                 initial_means = self.physic_initial_points_list[entity_idx].cuda()
+                
+    #             # 加载第一帧的genesis_points用于匹配
+    #             genesis_points_list_frame0 = load_physical_params(physical_params_dir, 0)
+    #             genesis_points_frame0 = genesis_points_list_frame0[entity_idx][0]  # [M, 3]
+                
+    #             # 从genesis_points中随机选取1万个点进行匹配
+    #             num_sample = 10000
+    #             if genesis_points_frame0.shape[0] > num_sample:
+    #                 np.random.seed(42)  # 固定随机种子
+    #                 sample_indices = np.random.choice(genesis_points_frame0.shape[0], num_sample, replace=False)
+    #                 sampled_genesis = genesis_points_frame0[sample_indices].cpu().numpy()
+    #             else:
+    #                 sampled_genesis = genesis_points_frame0.cpu().numpy()
+                
+    #             # 使用sklearn的NearestNeighbors进行最近邻搜索
+    #             # 参考gaussian2mesh.py的实现方式，使用ball_tree/kd_tree加速大型点云的搜索
+    #             initial_means_cpu = initial_means.detach().cpu().numpy()
+    #             # 构建NearestNeighbors树（algorithm='auto'会自动选择最优算法）
+    #             physic_tree = NearestNeighbors(n_neighbors=1, algorithm='auto').fit(sampled_genesis)
+    #             # 查询最近邻
+    #             _, nearest_indices_array = physic_tree.kneighbors(initial_means_cpu)
+    #             nearest_indices = nearest_indices_array.flatten().astype(np.int64)  # [N]
+    #             # 如果采样了，需要映射回原始索引
+    #             if genesis_points_frame0.shape[0] > num_sample:
+    #                 nearest_indices = sample_indices[nearest_indices]
+    #             nearest_indices_cpu = torch.from_numpy(nearest_indices)
+                
+    #             print(f"Entity {entity_idx}: 完成匹配，使用 {min(num_sample, genesis_points_frame0.shape[0])} 个采样点")
+            
+    #         # 为每一帧初始化anchor_points和xyz
+    #         for frame_id in range(self.num_frames):
+    #             genesis_points_list = load_physical_params(physical_params_dir, frame_id*self.config['simulator_config']['vis_frequency'])
+    #             genesis_points = genesis_points_list[entity_idx][0]  # [N, 3]
+    #             if not emitter_representation:
+    #                 # 使用预先匹配好的nearest_indices（所有帧复用）
+    #                 genesis_points = genesis_points.cuda()
+    #                 # 使用最近邻对应的genesis_points来更新位置
+    #                 matched_genesis = genesis_points[nearest_indices_cpu]  # [N, 3]
+    #                 physic_initial = self.physic_initial_points_list[entity_idx].cuda()  # [M, 3]
+    #                 # 获取匹配到的原始物理点的初始位置
+    #                 matched_physic_initial = physic_initial[nearest_indices_cpu]  # [N, 3]
+    #                 t_xyz = initial_means + matched_genesis - matched_physic_initial
+    #                 # t_xyz = initial_means
+    #                 anchor_points = t_xyz.clone().detach().cuda()
+    #                 anchor_points.requires_grad_(False)
+    #             else:
+    #                 # emitter的处理逻辑保持不变
+    #                 t_xyz = genesis_points.cuda().repeat_interleave(gaussians_per_particle, dim=0)
+    #                 torch.manual_seed(42)
+    #                 self.meta_ball_size = self.config["simulator_config"]['particle_size']
+    #                 random_offsets = torch.randn_like(t_xyz)
+    #                 t_xyz = random_offsets
+    #                 anchor_points = genesis_points.clone().detach().cuda().repeat_interleave(gaussians_per_particle, dim=0)
+    #                 mask = anchor_points.norm(dim=-1) < 100
+    #                 setattr(self, f"mask_{entity_idx}_{frame_id:03d}", mask)
+                
+    #             setattr(self, f"t_xyz_{entity_idx}_{frame_id:03d}", nn.Parameter(t_xyz.clone().detach(), requires_grad=True))
+    #             setattr(self, f"anchor_points_{entity_idx}_{frame_id:03d}", anchor_points)
+                
+    #             # 只在第一帧初始化共享参数
+    #             if frame_id == 0:
+    #                 if not emitter_representation and f"sh0_{entity_idx}" in first_frame_gs_raw:
+    #                     setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw[f"scales_{entity_idx}"].cuda(), requires_grad=True))
+    #                     setattr(self, f"sh0_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw[f"sh0_{entity_idx}"].cuda(), requires_grad=True))
+    #                     setattr(self, f"t_rotation_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw[f"quats_{entity_idx}"].cuda(), requires_grad=True))
+    #                     num_gaussians = first_frame_gs_raw[f"opacities_{entity_idx}"].shape[0]
+    #                     setattr(self, f"opacity_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw[f"opacities_{entity_idx}"].clone().cuda().unsqueeze(1), requires_grad=True))
+    #                 elif gs_representation:
+    #                     setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw["scales"].cuda(), requires_grad=True))
+    #                     setattr(self, f"sh0_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw["sh0"].cuda(), requires_grad=True))
+    #                     setattr(self, f"t_rotation_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw["quats"].cuda(), requires_grad=True))
+    #                     setattr(self, f"opacity_{entity_idx}_{frame_id:03d}", nn.Parameter(first_frame_gs_raw["opacities"].clone().cuda().unsqueeze(1), requires_grad=True))
+    #                     num_gaussians = first_frame_gs_raw["means"].shape[0]
+    #                 else:
+    #                     # emitter的初始化逻辑
+    #                     num_particles = self.physic_initial_points_list[entity_idx].shape[0]
+    #                     total_gaussians = num_particles * gaussians_per_particle
+    #                     base_scaling = torch.logit(torch.ones(total_gaussians, 3, device="cuda") * self.config["simulator_config"]['particle_size']/2.0)
+    #                     setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", nn.Parameter(base_scaling, requires_grad=True))
+                        
+    #                     sh0 = torch.zeros(total_gaussians, 1, 3, device="cuda")
+    #                     preset_sh0 = self.config["simulator_config"]['entities'][entity_idx]['sh0']
+    #                     sh0[..., 0] = preset_sh0[0]
+    #                     sh0[..., 1] = preset_sh0[1]
+    #                     sh0[..., 2] = preset_sh0[2]
+    #                     setattr(self, f"sh0_{entity_idx}_{frame_id:03d}", nn.Parameter(sh0, requires_grad=True))
+                        
+    #                     quats = torch.zeros(total_gaussians, 4, device="cuda")
+    #                     quats[..., 0] = 1.0
+    #                     setattr(self, f"t_rotation_{entity_idx}_{frame_id:03d}", nn.Parameter(quats, requires_grad=True))
+                        
+    #                     opacities = torch.logit(torch.ones(total_gaussians, 1, device="cuda") * 0.99)
+    #                     setattr(self, f"opacity_{entity_idx}_{frame_id:03d}", nn.Parameter(opacities, requires_grad=True))
+    #                     num_gaussians = total_gaussians
+                    
+    #                 setattr(self, f"t0_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(torch.ones(num_gaussians, dtype=torch.float32, device="cuda")*24, requires_grad=True))
+    #                 setattr(self, f"duration_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(torch.full((num_gaussians,), 49.0, dtype=torch.float32, device="cuda"), requires_grad=True))
+
+    #     return True
     def load_from_work_dir_further(self, work_dir, round_num = 1):
         self.work_dir = work_dir
         # 加载上一轮的generative simulation结果
@@ -396,14 +548,21 @@ class GaussianModel:
 
             # 把sh0靠近纯白的，设置为[2.252, 2.113, 1.807]
             # 注意：白色的sh0应接近 1/Y00 = 1 / 0.2820947918 ≈ 3.5449077
-
-            # WHITE_SH0 = 3.5449077
-            # threshold = 0.9 * WHITE_SH0
-            # target_flesh_sh0 = torch.tensor([2.252, 2.113, 1.807], device=shs.device, dtype=shs.dtype)
-            # sh0_rgb = shs.squeeze(1) if shs.ndim == 3 and shs.shape[1] == 1 else shs
-            # near_white_mask = (sh0_rgb[..., 0] > threshold) & (sh0_rgb[..., 1] > threshold) & (sh0_rgb[..., 2] > threshold)
-            # if near_white_mask.any():
-            #     shs[near_white_mask, 0, :] = target_flesh_sh0
+            if entity_idx == 0:
+                WHITE_SH0 = 3.5449077
+                threshold = 0.9 * WHITE_SH0
+                target_flesh_sh0 = torch.tensor([2.252, 2.113, 1.807], device=shs.device, dtype=shs.dtype) * 0.8
+                sh0_rgb = shs.squeeze(1) if shs.ndim == 3 and shs.shape[1] == 1 else shs
+                near_white_mask = (sh0_rgb[..., 0] > threshold) & (sh0_rgb[..., 1] > threshold) & (sh0_rgb[..., 2] > threshold)
+                if near_white_mask.any():
+                    shs[near_white_mask, 0, :] = target_flesh_sh0
+                
+            #     # 把x轴比较小的1/4也设置为这个颜色
+            #     x_coords = xyzs[:, 0]
+            #     x_quantile_25 = torch.quantile(x_coords, 0.2)
+            #     small_x_mask = x_coords < x_quantile_25
+            #     if small_x_mask.any():
+            #         shs[small_x_mask, 0, :] = target_flesh_sh0
         
             # 如果是刚体，初始化变换参数
             if self.entity_is_rigid[entity_idx]:
@@ -532,8 +691,8 @@ class GaussianModel:
                     # 非刚体entity，优化xyz坐标
                     optimize_params.append({
                         "params": xyz,
-                        # "lr": 3e-5,
-                        "lr": 1.0,
+                        "lr": 3e-5,
+                        # "lr": 1.0,
                         "name": f"xyz_{entity_idx}_{t_idx:03d}",
                     })
                     xyz.requires_grad_(True)
@@ -923,7 +1082,10 @@ class GaussianModel:
             
             # 合并背景和前景的位置
             for frame_id in range(49):
-                setattr(self, f"t_xyz_bg_{frame_id:03d}", background_gs[f'frame_{frame_id:03d}']['means'].cuda())
+                if "frame_" + str(frame_id) in background_gs:
+                    setattr(self, f"t_xyz_bg_{frame_id:03d}", background_gs[f'frame_{frame_id:03d}']['means'].cuda())
+                else:
+                    setattr(self, f"t_xyz_bg_{frame_id:03d}", background_gs['means'].cuda())
             fg_xyz = foreground_gs['means'].cuda()
             
             # 根据z值筛选前景点
@@ -945,7 +1107,10 @@ class GaussianModel:
             
             fg_xyz = fg_xyz[mask]
             for frame in range(49):
-                setattr(self, f"combined_xyz_{frame:03d}", torch.cat([background_gs[f'frame_{frame:03d}']['means'].cuda(), fg_xyz], dim=0))
+                if "frame_" + str(frame) in background_gs:
+                    setattr(self, f"combined_xyz_{frame:03d}", torch.cat([background_gs[f'frame_{frame:03d}']['means'].cuda(), fg_xyz], dim=0))
+                else:
+                    setattr(self, f"combined_xyz_{frame:03d}", torch.cat([background_gs['means'].cuda(), fg_xyz], dim=0))
             
             # 记录原始背景高斯球的数量
             self._original_bg_count = background_gs['scales'].shape[0]
@@ -964,9 +1129,9 @@ class GaussianModel:
             fg_rotations = foreground_gs['quats'].cuda()[mask]
             combined_rotations = torch.cat([bg_rotations, fg_rotations], dim=0)
             
-            bg_opacities = background_gs['opacities'].cuda()
-            fg_opacities = foreground_gs['opacities'].cuda().unsqueeze(1)[mask]
-            combined_opacities = torch.cat([bg_opacities, fg_opacities], dim=0)
+            bg_opacities = background_gs['opacities'].cuda().squeeze()
+            fg_opacities = foreground_gs['opacities'].cuda()[mask]
+            combined_opacities = torch.cat([bg_opacities, fg_opacities], dim=0).unsqueeze(1)
             
             # 设置时间参数
             num_fg_gaussians = fg_xyz.shape[0]

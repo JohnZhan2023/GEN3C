@@ -77,16 +77,16 @@ class Scene_3d:
         foreground_gs = None
         foreground_gs = torch.load(self.foreground_path)
         foreground_gs = foreground_gs['splats']
-        mesh, _ = tsdf_reconstruction_from_saved_data(
-            work_dir=self.work_dir,
-            output_dir=self.mesh_dir,
-            bottom_threshold=self.bottom_threshold,
-            voxel_length=self.config['simulator_config']['mesh_config']['voxel_length'],
-            sdf_trunc_factor=self.config['simulator_config']['mesh_config']['sdf_trunc_factor'],
-            depth_trunc=self.config['simulator_config']['mesh_config']['depth_trunc'],
-            fill_holes=self.config['simulator_config']['mesh_config']['fill_holes'],
-        )
-        self.mesh = mesh
+        # mesh, _ = tsdf_reconstruction_from_saved_data(
+        #     work_dir=self.work_dir,
+        #     output_dir=self.mesh_dir,
+        #     bottom_threshold=self.bottom_threshold,
+        #     voxel_length=self.config['simulator_config']['mesh_config']['voxel_length'],
+        #     sdf_trunc_factor=self.config['simulator_config']['mesh_config']['sdf_trunc_factor'],
+        #     depth_trunc=self.config['simulator_config']['mesh_config']['depth_trunc'],
+        #     fill_holes=self.config['simulator_config']['mesh_config']['fill_holes'],
+        # )
+        # self.mesh = mesh
 
         # 2. get the mapping
         if foreground_gs is None:

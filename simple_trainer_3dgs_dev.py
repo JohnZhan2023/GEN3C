@@ -319,10 +319,10 @@ def create_splats_with_optimizers(
             quats = torch.rand((len(points), 4))
             opacities = torch.logit(torch.full((len(points),), init_opacity))
             # 初始化为灰色 (RGB: 0.5, 0.5, 0.5)
-            rgbs = torch.full((len(points), 3), 1.0) #255, 192, 203
-            rgbs[:, 0] = 255/255.0
-            rgbs[:, 1] = 0/255.0
-            rgbs[:, 2] = 0/255.0
+            rgbs = torch.full((len(points), 3), 1.0) #164,156,140
+            rgbs[:, 0] = 164/255.0
+            rgbs[:, 1] = 156/255.0
+            rgbs[:, 2] = 140/255.0
             
             colors = torch.zeros((len(points), (sh_degree + 1) ** 2, 3))
             colors[:, 0, :] = rgb_to_sh(rgbs)

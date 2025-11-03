@@ -27,4 +27,4 @@ python render_particle_dynamics.py --config examples/configs/dumpling.yaml
 
 python run_video_model_v2.py --config examples/configs/dumpling.yaml
 
-python run_optim_4d_v2.py --config examples/configs/dumpling.yaml
+python run_optim_4d_v2.py --config examples/configs/dumpling.yaml --round_num 3 --semi_round True
