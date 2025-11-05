@@ -101,6 +101,8 @@ optimization_config:
       num_inference_steps_bg: [0.55,  0.55,  0.55]
       prompt: "A flower bud is moving smoothly."
 
+  wan_prompt: "A flower bud is swaying to the right while camera moving left. The flower bud is swaying to the right smoothly while camera moving right. The flower bud is moving smoothly down while camera moving right."
+
 
 
 

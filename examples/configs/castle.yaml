@@ -109,6 +109,8 @@ optimization_config:
       num_inference_steps_bg: [0.45,  0.65,  0.45]
       prompt: "A yellow shovel with its handle exposed pushed over the sandcastle."
 
+  wan_prompt: "A yellow shovel rotate above a sand castle while camera moving left. The shovel is pushed on the top of the sand castle while camera moving right. The shovel is pushed into the sand castle with camera moving right. "
+
 
 
 

@@ -98,6 +98,6 @@ optimization_config:
       num_inference_steps_bg: [0.45,  0.45,  0.45]
       prompt: "A cylinder block with a circular groove in the middle is toppling onto a frustum. The block's shape is consistent during the process"
 
-
+  wan_prompt: "A block fall on the frustum. The block is pushed to the left on the frustum while camere moving left. The block is pushed to the left on the frustum with camera moving right. The block is tilted down on the frustum while camera moving right."
 
 

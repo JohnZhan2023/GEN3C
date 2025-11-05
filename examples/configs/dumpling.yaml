@@ -103,6 +103,8 @@ optimization_config:
       num_inference_steps_bg: [0.5,  0.57,  0.6]
       prompt: "A rolling pin presses down on the dough."
 
+  wan_prompt: "A rolling pin falls on the dough on the table while camera moving left. The rolling pin presses forward on the dough while camera moving right. The rolling pin is pushed into the dough while camera moving right."
+
 
 
 

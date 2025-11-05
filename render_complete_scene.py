@@ -22,7 +22,7 @@ def initialize_scene(work_dir, config, camera_list):
 
 def get_camera_sequence(scene_3d):
     """获取完整的相机序列，生成147帧"""
-    cameras = scene_3d.interpolate_camera_params(inter_num=74)  # 生成147帧
+    cameras = scene_3d.interpolate_camera_params(inter_num=49)  # 生成147帧
     return cameras
 
 def load_round_data(work_dir, round_num, config):
@@ -127,26 +127,43 @@ def run(args):
     all_cameras = get_camera_sequence(scene_3d)
     
     # 渲染三段序列
-    frames_per_round = 49
+    # 规则：
+    # round 1: 从 49 到 0（包含）
+    # round 2: 从 0 到 49（包含）
+    # round 3: 从 49 到 97（包含）
+    sequences = {
+        1: list(range(49, -1, -1)),
+        2: list(range(0, 50)),
+        3: list(range(49, 98)),
+    }
+
+    start_frame = 0
+    total_rendered = 0
     for round_num in range(1, 4):
         print(f"Processing round {round_num}...")
-        
+
         # 加载对应轮次的模型
         gaussians = load_round_data(work_dir, round_num, config)
-        
-        # 获取当前轮次对应的相机序列
-        start_idx = (round_num - 1) * frames_per_round
-        end_idx = start_idx + frames_per_round
-        current_cameras = all_cameras[start_idx:end_idx]
-        
+
+        # 选择当前轮次的相机序列
+        indices = sequences[round_num]
+        # 限制每个round渲染49帧
+        indices = indices[:49]
+        current_cameras = [all_cameras[i] for i in indices]
+
         # 渲染当前序列
-        render_sequence(gaussians, current_cameras, output_dir, start_idx)
-        
+        render_sequence(gaussians, current_cameras, output_dir, start_frame)
+
+        # 更新起始帧与统计
+        rendered_this_round = len(current_cameras)
+        start_frame += rendered_this_round
+        total_rendered += rendered_this_round
+
         # 清理内存
         empty_cache()
-    
-    # 生成最终视频
-    create_video(output_dir, total_frames=147, fps=24)
+
+    # 生成最终视频（使用实际渲染帧数）
+    create_video(output_dir, total_frames=total_rendered, fps=24)
 
 if __name__ == "__main__":
     parser = ArgumentParser()

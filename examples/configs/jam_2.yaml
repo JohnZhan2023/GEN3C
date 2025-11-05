@@ -112,6 +112,8 @@ optimization_config:
       num_inference_steps_bg: [0.55,  0.55,  0.55]
       prompt: "red jam is pushed to the right on the table. less reflected light"
 
+  wan_prompt: "Jam falls down due to the gravity while camera moving left. Jam is pushed to the left on the table while camera moving right. Red jam is pushed to the right on the table while camera moving right."
+
 
 
 

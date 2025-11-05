@@ -9,6 +9,7 @@ from typing import Optional
 import subprocess
 
 import requests
+import yaml
 
 
 API_BASE = "https://api.siliconflow.cn"
@@ -144,33 +145,68 @@ def extract_frames_to_dir(video_path: str, frames_dir: str) -> int:
             return 0
 
 
+def load_config(config_path: str) -> dict:
+    """加载YAML配置文件"""
+    with open(config_path, 'r', encoding='utf-8') as f:
+        config = yaml.safe_load(f)
+    return config
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Submit SiliconFlow Wan video job and save the result")
-    parser.add_argument("--prompt", required=True, help="Prompt string for generation")
-    parser.add_argument("--image", required=False, help="Image input: local file path, https URL, or data URL")
-    parser.add_argument("--image-size", default="1280x720", help="Video resolution, e.g. 1280x720")
-    parser.add_argument("--output-dir", required=True, help="Directory to save the resulting video")
+    parser.add_argument("--config", required=True, help="Path to YAML config file (e.g. examples/configs/apple.yaml)")
     parser.add_argument("--max-wait-seconds", type=int, default=900, help="Max seconds to wait for task completion")
 
     args = parser.parse_args()
 
+    # 加载配置文件
+    if not os.path.exists(args.config):
+        print(f"Error: Config file not found: {args.config}", file=sys.stderr)
+        sys.exit(1)
+    
+    config = load_config(args.config)
+    
+    # 从配置中提取scene_name
+    scene_name = config.get("scene_name")
+    if not scene_name:
+        print(f"Error: 'scene_name' not found in config file.", file=sys.stderr)
+        sys.exit(1)
+    
+    # 从配置中提取wan_prompt
+    optimization_config = config.get("optimization_config", {})
+    wan_prompt = optimization_config.get("wan_prompt")
+    if not wan_prompt:
+        print(f"Error: 'optimization_config.wan_prompt' not found in config file.", file=sys.stderr)
+        sys.exit(1)
+    
+    # 构建图片路径：examples/imgs/{scene_name}/{scene_name}.png
+    image_path = os.path.join("examples", "imgs", scene_name, f"{scene_name}.png")
+    if not os.path.exists(image_path):
+        print(f"Error: Image file not found: {image_path}", file=sys.stderr)
+        sys.exit(1)
+    
+    # 输出路径：3d_result/{scene_name}/
+    output_dir = os.path.join("3d_result", scene_name)
+
     api_key = API_KEY
 
-    prompt = read_prompt_from_cli(args.prompt)
-
-    image_value = normalize_image_arg(args.image)
+    prompt = wan_prompt.strip()
+    image_value = normalize_image_arg(image_path)
     model = DEFAULT_MODEL
 
     if model in MODELS_REQUIRE_IMAGE and not image_value:
-        print(f"Error: Model {model} requires --image to be provided.", file=sys.stderr)
+        print(f"Error: Model {model} requires image to be provided.", file=sys.stderr)
         sys.exit(2)
 
-    os.makedirs(args.output_dir, exist_ok=True)
+    os.makedirs(output_dir, exist_ok=True)
 
+    # 固定尺寸为1280x704
+    image_size = "1280x704"
+    
     payload: dict = {
         "model": model,
         "prompt": prompt,
-        "image_size": args.image_size,
+        "image_size": image_size,
     }
 
     # The API documentation indicates `image` is required for I2V models and accepts either a data URL or an http(s) URL
@@ -203,7 +239,7 @@ def main() -> None:
     filename = os.path.basename(video_url.split("?")[0]) or f"{request_id}.mp4"
     if not os.path.splitext(filename)[1]:
         filename = f"{filename}.mp4"
-    asset_dir = os.path.join(args.output_dir, os.path.splitext(filename)[0])
+    asset_dir = os.path.join(output_dir, os.path.splitext(filename)[0])
     os.makedirs(asset_dir, exist_ok=True)
     output_path = os.path.join(asset_dir, filename)
     download_file(video_url, output_path)

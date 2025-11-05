@@ -100,6 +100,6 @@ optimization_config:
       num_inference_steps_bg: [0.55,  0.55,  0.45]
       prompt: "A gray chinchilla-shaped roly-poly, with its dark gray base tightly clinging to the tabletop, wobbles slightly, its shadow shifting, while the background—an array of figurines—remains still."
 
-
+  wan_prompt: "A chinchilla-shaped roly-poly wobbles on the table while camera moving left. The roly-poly is pushed forward on the table while camera moving right. The roly-poly is pushed left on the table while camera moving right."
 
 

@@ -108,6 +108,8 @@ optimization_config:
       num_inference_steps_bg: [0.55,  0.76,  0.55]
       prompt: "A fine wisp of vapor was blown up."
 
+  wan_prompt: "Smoke rises from the tea pot's mouth while camera moving left. The smoke is blown to the right on the table while camera moving right. The smoke is blown to the left on the table while camera moving right."
+
 
 
 
