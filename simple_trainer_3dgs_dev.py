@@ -143,7 +143,7 @@ class Config:
     # LR for Gaussian scale factors
     scales_lr: float = 5e-3
     # LR for alpha blending weights
-    opacities_lr: float = 1e-2  # 降低学习率，使学习更稳定
+    opacities_lr: float = 5e-2  # 降低学习率，使学习更稳定
     # LR for orientation (quaternions)
     quats_lr: float = 1e-3
     # LR for SH band 0 (brightness)
@@ -319,10 +319,17 @@ def create_splats_with_optimizers(
             quats = torch.rand((len(points), 4))
             opacities = torch.logit(torch.full((len(points),), init_opacity))
             # 初始化为灰色 (RGB: 0.5, 0.5, 0.5)
-            rgbs = torch.full((len(points), 3), 1.0) #164,156,140
-            rgbs[:, 0] = 164/255.0
-            rgbs[:, 1] = 156/255.0
-            rgbs[:, 2] = 140/255.0
+            if entity_idx == 1:
+                rgbs = torch.full((len(points), 3), 1.0) #(170,150,120)
+                rgbs[:, 0] = 170/255.0
+                rgbs[:, 1] = 150/255.0
+                rgbs[:, 2] = 120/255.0
+            else:
+                #(161,127,99)
+                rgbs = torch.full((len(points), 3), 1.0)
+                rgbs[:, 0] = 161/255.0
+                rgbs[:, 1] = 127/255.0
+                rgbs[:, 2] = 99/255.0
             
             colors = torch.zeros((len(points), (sh_degree + 1) ** 2, 3))
             colors[:, 0, :] = rgb_to_sh(rgbs)

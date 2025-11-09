@@ -109,7 +109,7 @@ def main(config_path, round_num):
                     entities[i].activate()  # 激活实体
                     entities[i].set_position(xyz + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
                     # entities[i].set_velocity(generative_simulation_i['velocity'])
-                    # entities[i].set_velocity(particles_info[i][1])
+                    entities[i].set_velocity(particles_info[i][1])
             else:
                 print(f"current entity {i} is rigid body")
                 # 1. 载入初始状态
@@ -210,29 +210,24 @@ def main(config_path, round_num):
             # 每帧发射液体
             scene.emitter.emit(**scene.emitter_config)
         elif config['scene_name'] == "dumpling" and round_num == 2:
-            # current dof: [-0.10287115,  0.16661935,  0.2546217 , -2.9099689 ,  1.2659553 , -2.2289896 ]
+            # current dof: [ 0.1168, -0.3334, -0.0077, -0.6911, -0.2164, -0.2139]
             entity = entities[1]
             if i <= 60:
-                target_dofs = np.array([-0.10287115,  0.16661935,  0.3546217 , -3.3099689 ,  1.2659553 , -2.2289896 ])
+                target_dofs = np.array([ 0.1168, -3.3334, -0.0077, -0.9911, -0.2164, -0.2139])
                 entity.control_dofs_position(target_dofs, None)
-            elif i <= 120:
-                target_dofs = np.array([6.60287115,  0.16661935,  0.2546217 , -3.3099689 ,  1.2659553 , -2.2289896 ])
+            elif i >= 60:
+                target_dofs = np.array([ 3.1168, -0.5334, -3.0077, -1.3911, -0.2164, -0.2139])
                 entity.control_dofs_position(target_dofs, None)
-            elif i >= 120:
-                target_dofs = np.array([-4.60287115,  0.16661935,  -1.3546217 , -3.3099689 ,  1.2659553 , -2.2289896 ])
-                entity.control_dofs_position(target_dofs, None)
+            # elif i >= 200:
+            #     target_dofs = np.array([ -30.1168, -0.3334, -5.0077, -0.9911, -0.2164, -0.2139])
+            #     entity.control_dofs_position(target_dofs, None)
         elif config['scene_name'] == "dumpling" and round_num == 3:
             entity = entities[1]
-            # [-0.2311,  0.1556,  0.1407,  2.9732,  1.2594, -2.2172]
-            # if i <=100:
-            #     # [-0.2311,  0.1556,  0.1407,  2.9732,  1.2594, -2.2172]
-            #     target_dofs = np.array([-0.10287115,  0.16661935,  1.2546217 , -1.5099689 ,  1.2659553 , -2.2289896 ])
-            #     entity.control_dofs_position(target_dofs, None)
+            # [ 0.5399, -0.4318, -0.0670, -0.7890, -0.5069,  0.1069]
+            # if i <= 100:
+            #     target_dofs = np.array([ 1.5399, -0.4318, -1.0670, -1.3890, -0.5069,  0.1069])
             # else:
-            #     target_dofs = np.array([-0.10287115,  0.16661935,  -2.2546217 , -1.5099689 ,  1.2659553 , -2.2289896 ])
-            #     entity.control_dofs_position(target_dofs, None)
-            # if i<= 100:
-            target_dofs = np.array([2.0311,  -0.1556,  -0.5407,  2.9732,  1.2594, -2.2172])
+            target_dofs = np.array([ -5.5399, -0.7318, -5.0670, -1.5890, -0.5069,  -0.4069])
             entity.control_dofs_position(target_dofs, None)
             # target_vel = np.array([3, -0.4, -0.5, 0, 0, 0.0])
             # entity.control_dofs_velocity(target_vel, None)

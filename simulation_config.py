@@ -961,27 +961,14 @@ def config_scene_3d(config, scene_3d):
                 ),            
             )
 
-        # dough = scene.add_entity(
-        #     material = gs.materials.MPM.Liquid(
-        #         E = 1e5,
-        #         nu = 0.49,
-        #         rho = 1000.0,
-        #         viscous = True,
-        #         mu = 100000.0,
-        #     ),
-        #     morph = gs.morphs.Mesh(
-        #         file = "3d_result/dumpling/dough.obj",
-        #     )
-        # )
 
 
         dough = scene.add_entity(
-            material = gs.materials.MPM.Liquid(
-                E = 1e5,
-                nu = 0.49,
-                rho = 1000.0,
-                viscous = True,
-                mu = 1000000.0,
+            material = gs.materials.MPM.Elastic(
+                E = 8e3,      # 弹性模量：比默认值3e5小，让面团更软，容易被擀面杖压扁
+                nu = 0.45,      # 泊松比：接近不可压缩（面团几乎不可压缩），但保持一定可变形性
+                rho = 1000.0,   # 密度：接近水的密度（面团密度约为水的密度）
+                model = "corotation",  # 使用corotation模型，适合软体变形
             ),
             morph = gs.morphs.Mesh(
                 file = "3d_result/dumpling/dough.obj",
@@ -991,16 +978,17 @@ def config_scene_3d(config, scene_3d):
         rolling_pin = scene.add_entity(
             material = gs.materials.Rigid(),
             morph = gs.morphs.Mesh(
-                file = "3d_result/dumpling/rolling_pin.obj",
-                scale = (0.267, 0.267, 0.267),
-                pos = (-0.1, 0.1, 0.7),
-                euler = (90, -20, 90),
+                # file = "3d_result/dumpling/rolling_pin.obj",
+                # scale = (0.267, 0.267, 0.267),
+                # pos = (-0.1, 0.1, 0.7),
+                # euler = (90, -20, 90),
+                file = "3d_result/dumpling/Untitled_transformed.obj"
             )
         )
         plane = scene.add_entity(
             material = gs.materials.Rigid(),
             morph = gs.morphs.Plane(
-                pos = (0, 0, -0.0),
+                pos = (0, 0, 0.0),
                 euler = (0, 0, 0),
             )
         )
@@ -1060,13 +1048,6 @@ def config_scene_3d(config, scene_3d):
                 file = "3d_result/rag/rag_transformed.obj",
             )
         )
-        # plane = scene.add_entity(
-        #     material = gs.materials.Rigid(),
-        #     morph = gs.morphs.Plane(
-        #         pos = (0, 0, -1.0),
-        #         euler = (0, -2, 0),
-        #     )
-        # )
         return scene
     elif config["scene_name"] == "tumbler":
         sim_config = config['simulator_config']
