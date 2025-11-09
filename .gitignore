@@ -14,6 +14,7 @@ tmp/
 !gsplat/examples/simple_trainer_2dgs.py
 video_models/lora_models
 model_cache/
+Genesis
 
 __pycache__/
 *.pyc
