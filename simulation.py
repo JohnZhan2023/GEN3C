@@ -148,7 +148,7 @@ def main(config_path, round_num):
                 entities[i].set_qpos(qpos_final)
                 # vel_6d = np.array([2, -1.75, -3.75, 0.3, -0.3, 0])
                 # vel_6d = np.array([0, 0, -1, 0, 0, 0])
-                entities[i].set_dofs_velocity(vel_6d)
+                # entities[i].set_dofs_velocity(vel_6d)
         scene.step()
 
     if config['scene_name'] == "cloth":
@@ -310,6 +310,24 @@ def main(config_path, round_num):
             # entity.control_dofs_position(target_dofs, None)
             target_force = np.array([50, 30, -10, 2, 0, 40])
             entity.control_dofs_force(target_force, None)
+        elif config['scene_name'] == "hockey" and round_num == 2:
+            entity = entities[0]
+            # [ 0.1380,  0.2003, -0.1393, -0.6816,  0.3460,  0.1914]
+            if i < 100:
+                target_dofs = np.array([ 0.2980,  0.2003, -0.1393, -0.6816,  0.3460,  0.1914])
+            else:
+                target_dofs = np.array([ 0.2980,  -0.3903, -0.1393, -0.6816,  0.3460,  0.1914])
+            entity.control_dofs_position(target_dofs, None)
+
+        elif config['scene_name'] == "hockey" and round_num == 3:
+            entity = entities[1] # [-4.9247e-04, -4.9065e-05,  2.8191e-05, -0.0000e+00,  0.0000e+00, -0.0000e+00]
+            if i < 100:
+                target_dofs = np.array([-0.5, -0.2,  -0.4, 0,  0.0000e+00, 1.0])
+            elif i < 150:
+                target_dofs = np.array([-0.4, 0.1,  -2.0, 0,  0, 1.0])
+            else:
+                target_dofs = np.array([-4.9247e-04, -4.9065e-05,  2.8191e-05, -0.0000e+00,  0.0000e+00, -0.0000e+00])
+            entity.control_dofs_position(target_dofs, None)
 
 
 

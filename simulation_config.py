@@ -1448,3 +1448,60 @@ def config_scene_3d(config, scene_3d):
             force_field.activate()
             scene.add_force_field(force_field=force_field)
         return scene
+
+    elif config["scene_name"] == "hockey":
+        sim_config = config['simulator_config']
+        min_bound = tuple(float(x) for x in sim_config['min_bound'])
+        max_bound = tuple(float(x) for x in sim_config['max_bound'])
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt = float(sim_config['dt']),
+                substeps = int(sim_config['substeps']),
+                gravity = (0, 1, -9.8),
+            ),
+            vis_options = gs.options.VisOptions(
+                show_world_frame = True,
+                world_frame_size = 1.0,
+                show_link_frame  = False,
+                show_cameras     = False,
+                plane_reflection = True,
+                ambient_light    = (0.1, 0.1, 0.1),
+            ),
+            renderer=gs.renderers.Rasterizer(),
+            mpm_options = gs.options.MPMOptions(
+                lower_bound = min_bound,
+                upper_bound = max_bound,
+                grid_density = int(sim_config['grid_density']),
+                particle_size = float(sim_config['particle_size']),
+                gravity = (0, 1, -9.8),
+            )
+        )
+        hockey = scene.add_entity(
+            material = gs.materials.Rigid(
+                rho = 500.0,
+                friction = 0.1,
+                # gravity_compensation=1.0,
+            ),
+            morph = gs.morphs.Mesh(file="3d_result/hockey/ball_4_transformed.obj"),
+        )
+        bar = scene.add_entity(
+            material = gs.materials.Rigid(
+                gravity_compensation=1.0,
+                friction = 1e-2,
+            ),
+            morph = gs.morphs.Mesh(file="3d_result/hockey/bar_4_transformed.obj"),
+        )
+        plane = scene.add_entity(
+            material = gs.materials.Rigid(
+                # zeor friction
+                friction = 1e-2,
+            ),
+            morph = gs.morphs.Plane(
+                euler = (5, 0, 0),
+                pos = (0, 0, -0.45),
+            ),
+        )
+
+
+        return scene

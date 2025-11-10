@@ -605,10 +605,10 @@ class GaussianModel:
         
         # 添加共享的参数
         optimize_params.extend([
-            {"params": self._shs_bg, "lr": 3e-3, "name": "shs_bg"},
-            {"params": self._scaling_bg, "lr": 1e-3, "name": "scaling_bg"},
-            {"params": self._rotation_bg, "lr": 1e-3, "name": "rotation_bg"},
-            {"params": self._opacity_bg, "lr": 1e-3, "name": "opacity_bg"},
+            {"params": self._shs_bg, "lr": 3e-4, "name": "shs_bg"},
+            {"params": self._scaling_bg, "lr": 1e-4, "name": "scaling_bg"},
+            {"params": self._rotation_bg, "lr": 1e-4, "name": "rotation_bg"},
+            {"params": self._opacity_bg, "lr": 1e-4, "name": "opacity_bg"},
             {"params": self._t0_bg, "lr": 0.5, "name": "t0_bg"},
             {"params": self._duration_bg, "lr": 0.5, "name": "duration_bg"},
         ])

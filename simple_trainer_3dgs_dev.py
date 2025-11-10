@@ -325,11 +325,11 @@ def create_splats_with_optimizers(
                 rgbs[:, 1] = 150/255.0
                 rgbs[:, 2] = 120/255.0
             else:
-                #(161,127,99)
+                # 初始化为天蓝色 (RGB: 135, 206, 235)
                 rgbs = torch.full((len(points), 3), 1.0)
-                rgbs[:, 0] = 161/255.0
-                rgbs[:, 1] = 127/255.0
-                rgbs[:, 2] = 99/255.0
+                rgbs[:, 0] = 135/255.0
+                rgbs[:, 1] = 206/255.0
+                rgbs[:, 2] = 235/255.0
             
             colors = torch.zeros((len(points), (sh_degree + 1) ** 2, 3))
             colors[:, 0, :] = rgb_to_sh(rgbs)

@@ -6,7 +6,7 @@ seed: 23
 sub-gaussian: 0
 
 
-optimize_bg_dynamics: True
+optimize_bg_dynamics: False
 
 
 rate: -0.999
@@ -19,15 +19,16 @@ gen3c_config:
   x_radius: 0.0
   y_radius: 0.0
   z_radius: 0.0
-  radius: 40
-  trajectory: "spin_right"
+  radius: 30
+  trajectory: "spin_left"
   tilt_angle: 0.0
-  arc_scale: 0.4
+  arc_scale: -0.1
 
 
 segment_config:
   video_path: "3d_result/hockey/merged_video.mp4"
-  points: [[949, 312]]
+  points: [[428, 356], [804, 365], [634, 341]]
+  # points: [[804, 365], [634, 341]]
   # negative_points: [[689, 563]]
 
 simulator_config:
@@ -39,16 +40,17 @@ simulator_config:
     depth_trunc: 20.0
     fill_holes: True
   vis_frequency: 8
-  # dt: 5e-3
-  # dt: 6e-3
-  dt: 4e-3
+
+  # dt: 4e-3
+  # dt: 35e-4
+  dt: 5e-3
   substeps: 10
   grid_density: 32
   T: 392
   camera_list: [83, 159]
-  camera_pos: [-3.0,-6.0, 1.0]
+  camera_pos: [-2.0,0.0, 1.0]
 
-  simulation_entity_id: [0]
+  simulation_entity_id: [0, 1]
   
   # 场景配置
   min_bound: [-1.000, -0.588, -0.288]
@@ -60,9 +62,13 @@ simulator_config:
   
   # 实体配置列表
   entities:
-    - type: "tumbler"
+    - type: "ball"
       enable_move: True
-      init_scale: 0.001
+      init_scale: 0.003
+      is_rigid_body: True
+    - type: "bar"
+      enable_move: True
+      init_scale: 0.005
       is_rigid_body: True
 
 video_config:
@@ -77,7 +83,8 @@ optimization_config:
   num_inference_steps_semi_round: 201
   camera_list: [83, 121, 159]
   video_with_flow: 3d_result/hockey/go_with_flow
-  sam_prompt: [[[434, 543]], [[626, 332], [684, 549]], [[836, 505]]]
+  # sam_prompt: [[[426, 407], [962, 379]], [[550, 420], [1076, 377]], [[622, 402], [874, 350], [1203, 388]]]
+  sam_prompt: [[[749, 432], [963, 373]], [[810, 434], [1065, 372]], [[959, 434], [1210, 398]]]
 
   front_l1_loss_weight: 2
   front_ssim_loss_weight: 2
@@ -87,18 +94,20 @@ optimization_config:
 
   round_config:
     - round: 1
-      sdedit_strength: [0.45, 0.65, 0.45]
-      num_inference_steps_bg: [0.45,  0.65,  0.45]
+      sdedit_strength: [0.35, 0.45, 0.35]
+      num_inference_steps_bg: [0.35,  0.45,  0.35]
       prompt: "A chinchilla-shaped roly-poly, with its dark gray base tightly clinging to the tabletop, wobbles slightly, its shadow shifting, while the background—an array of figurines—remains still."
     - round: 2
-      sdedit_strength: [0.55, 0.55, 0.55]
-      num_inference_steps_bg: [0.55,  0.55,  0.55]
+      sdedit_strength: [0.4, 0.45, 0.45]
+      num_inference_steps_bg: [0.4,  0.45,  0.45]
       prompt: "A gray chinchilla-shaped roly-poly, with its dark gray base tightly clinging to the tabletop, wobbles slightly, its shadow shifting, while the background—an array of figurines—remains still."
 
     - round: 3
-      sdedit_strength: [0.55, 0.55, 0.45]
-      num_inference_steps_bg: [0.55,  0.55,  0.45]
-      prompt: "A gray chinchilla-shaped roly-poly, with its dark gray base tightly clinging to the tabletop, wobbles slightly, its shadow shifting, while the background—an array of figurines—remains still."
+      sdedit_strength: [0.55, 0.35, 0.45]
+      num_inference_steps_bg: [0.55,  0.35,  0.45]
+      prompt: "a hockey ball is pushed forward on the table."
+
+  wan_prompt: "A hockey ball fall on the ground while camera moving left. The hockey ball is pushed forward on the table while camera moving right. The hockey ball is kicked forward on the table while camera moving right."
 
 
 

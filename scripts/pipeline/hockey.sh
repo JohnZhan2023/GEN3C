@@ -25,6 +25,6 @@ python simple_trainer_3dgs_dev.py --config examples/configs/hockey.yaml
 conda activate /svl/u/zzli/conda/envs/wpenv
 python render_particle_dynamics.py --config examples/configs/hockey.yaml
 
-python run_video_model_v2.py --config examples/configs/hockey.yaml
+python run_video_model_v2.py --config examples/configs/hockey.yaml --round_num 3
 
-python run_optim_4d_v2.py --config examples/configs/hockey.yaml --round_num 1 --semi_round True 
+python run_optim_4d_v2.py --config examples/configs/hockey.yaml --round_num 3 --semi_round True 
