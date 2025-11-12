@@ -9,7 +9,7 @@ sub-gaussian: 0
 optimize_bg_dynamics: False
 
 
-rate: -0.999
+rate: 0
 
 
 
