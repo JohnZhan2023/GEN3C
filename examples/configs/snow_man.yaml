@@ -46,6 +46,7 @@ simulator_config:
   max_bound: [1.0, 8.0, 8.0]
   bottom_threshold: -100.0
   lift_height: 0.0
+  particle_size: 0.005
   
   # 实体配置列表
   entities:
@@ -92,7 +93,13 @@ optimization_config:
   front_ssim_loss_weight: 20
   other_l1_loss_weight: 5
   other_ssim_loss_weight: 5
-  sim_loss_weight: 5000
+  sim_loss_weight: 0
+
+  round_config:
+    - round: 1
+      sdedit_strength: [0.67, 0.79, 0.45]
+      num_inference_steps_bg: [0.67, 0.79, 0.45]
+      prompt: "The white snow man collapses. The background is static."
 
 
 

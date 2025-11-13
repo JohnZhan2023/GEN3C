@@ -373,11 +373,10 @@ def run(args):
         if iter_idx % record_step == 0:
             for i, camera_id in enumerate(args.camera_list):
                 img_dir = render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=i)
-                render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None)
             if args.semi_round:
                 render_final_result(scene_3d, gaussians, render_dir, iter_idx, fix_camera=None)
-            optimization_render_dir = os.path.join(output_dir, f"optimization_render")
-            render_complete_traj(scene_3d, gaussians, optimization_render_dir, round_num=args.round_num)
+            # optimization_render_dir = os.path.join(output_dir, f"optimization_render")
+            # render_complete_traj(scene_3d, gaussians, optimization_render_dir, round_num=args.round_num)
         # 用于记录当前迭代的平均loss
         avg_visual_loss = 0
         avg_opacity_loss = 0

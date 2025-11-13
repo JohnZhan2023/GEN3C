@@ -41,17 +41,20 @@ simulator_config:
     depth_trunc: 10
     fill_holes: True
   vis_frequency: 8
+  # dt: 2e-3
+
+  # round4
   dt: 2e-3
   substeps: 10
   grid_density: 32
   T: 392
-  camera_list: [83, 159]
+  camera_list: [159]
   camera_pos: [2.0, 1.0, 5.0]
 
   simulation_entity_id: [0 , 1]
   
   # 场景配置
-  min_bound: [-2.00, -1.0, -0.988]
+  min_bound: [-2.00, -2.0, -0.988]
   max_bound: [1.1, 2.181, 2.094]
   bottom_threshold: 0
   lift_height: 0
@@ -92,7 +95,7 @@ optimization_config:
   front_ssim_loss_weight: 2
   other_l1_loss_weight: 0.5
   other_ssim_loss_weight: 0.5
-  sim_loss_weight: 0
+  sim_loss_weight: 10
 
   round_config:
     - round: 1
@@ -108,6 +111,11 @@ optimization_config:
       sdedit_strength: [0.45, 0.65, 0.45]
       num_inference_steps_bg: [0.45,  0.65,  0.45]
       prompt: "A yellow shovel with its handle exposed pushed over the sandcastle."
+    
+    - round: 4
+      sdedit_strength: [0.55, 0.48, 0.55]
+      num_inference_steps_bg: [0.55,  0.48,  0.55]
+      prompt: "The wind blows the sandcastle down and the yellow shovel also tilt down."
 
   wan_prompt: "A yellow shovel rotate above a sand castle while camera moving left. The shovel is pushed on the top of the sand castle while camera moving right. The shovel is pushed into the sand castle with camera moving right. "
 

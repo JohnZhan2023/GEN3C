@@ -1344,7 +1344,7 @@ def config_scene_3d(config, scene_3d):
             sim_options=gs.options.SimOptions(
                 dt = float(sim_config['dt']),
                 substeps = int(sim_config['substeps']),
-                gravity = (0.0, 0, -1.0),
+                gravity = (0.0, 0, -10.0),
             ),
             vis_options = gs.options.VisOptions(
                 show_world_frame = True,
@@ -1360,17 +1360,18 @@ def config_scene_3d(config, scene_3d):
                 upper_bound = max_bound,
                 grid_density = int(sim_config['grid_density']),
                 particle_size = float(sim_config['particle_size']),
-                gravity = (0.0, 0, -1.0),
+                gravity = (0.0, 0, -10.0),
             )
         )
         castle = scene.add_entity(
             material = gs.materials.MPM.Sand(
-                sampler = "pbs-32"
+                sampler = "pbs-32",
             ),
             morph = gs.morphs.Mesh(file="3d_result/castle/castle_transformed.obj"),
         )
         shovel = scene.add_entity(
-            material = gs.materials.Rigid(),
+            material = gs.materials.Rigid(
+            ),
             morph = gs.morphs.Mesh(file="3d_result/castle/Shovel_transformed.obj"),
         )
 
@@ -1391,7 +1392,25 @@ def config_scene_3d(config, scene_3d):
             )
             force_field.activate()
             scene.add_force_field(force_field = force_field)
+        # if scene_3d.round_num == 4:
+        #     # add wind 
+        #     force_field = gs.force_fields.Wind(
+        #         direction = (-0.4, -1, 0),
+        #         strength = 1.0,
+        #         radius = 0.8,
+        #         center = (0, 0, 1),
+        #     )
+        #     force_field.activate()
+        #     scene.add_force_field(force_field = force_field)
 
+            # force_field_ = gs.force_fields.Wind(
+            #     direction = (0, -1, -1),
+            #     strength = 10.0,
+            #     radius = 0.5,
+            #     center = (0, 0, 1),
+            # )
+            # force_field_.activate()
+            # scene.add_force_field(force_field = force_field_)
         
         
         return scene

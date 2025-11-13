@@ -109,7 +109,7 @@ def main(config_path, round_num):
                     entities[i].activate()  # 激活实体
                     entities[i].set_position(xyz + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
                     # entities[i].set_velocity(generative_simulation_i['velocity'])
-                    entities[i].set_velocity(particles_info[i][1])
+                    # entities[i].set_velocity(particles_info[i][1])
             else:
                 print(f"current entity {i} is rigid body")
                 # 1. 载入初始状态
@@ -308,8 +308,21 @@ def main(config_path, round_num):
             # entity.set_COM_shift(torch.tensor([[0.0, 0.0, -1.0]]), None)
             # target_dofs = np.array([ 0.5946,  0.9139,  -200000.9334,  -1.5775, 2.2282, -0.3859])
             # entity.control_dofs_position(target_dofs, None)
-            target_force = np.array([50, 30, -10, 2, 0, 40])
-            entity.control_dofs_force(target_force, None)
+            # target_force = np.array([50, 30, -10, 2, 0, 40])
+            # entity.control_dofs_force(target_force, None)
+        elif config['scene_name'] == "castle" and round_num == 4:
+            entity = entities[1]
+            # import ipdb; 
+            # entity.set_COM_shift(torch.tensor([[0.0, 0.0, -1.0]]), None)
+            # target_dofs = np.array([ 0.5946,  0.9139,  -200000.9334,  -1.5775, 2.2282, -0.3859])
+            # entity.control_dofs_position(target_dofs, None)
+            # target_dofs = np.array([ 1.1297,  1.6027,  0.8607,  1.6488, -1.44126,  0.4410])
+            # entity.control_dofs_position(target_dofs, None)
+            # target_force = np.array([0, 0, 10, -10, 0, 0])
+            # entity.control_dofs_force(target_force, None)
+            # target_dofs = np.array([2.0, -2.0, -0.0, 0, 0, 0])
+            # entity.control_dofs_position(target_dofs, None)
+            # entity.set_COM_shift(torch.tensor([[-3.0, 0.0, 0.0]]), None)
         elif config['scene_name'] == "hockey" and round_num == 2:
             entity = entities[0]
             # [ 0.1380,  0.2003, -0.1393, -0.6816,  0.3460,  0.1914]
@@ -328,6 +341,8 @@ def main(config_path, round_num):
             else:
                 target_dofs = np.array([-4.9247e-04, -4.9065e-05,  2.8191e-05, -0.0000e+00,  0.0000e+00, -0.0000e+00])
             entity.control_dofs_position(target_dofs, None)
+
+        
 
 
 

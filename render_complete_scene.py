@@ -22,7 +22,7 @@ def initialize_scene(work_dir, config, camera_list):
 
 def get_camera_sequence(scene_3d):
     """获取完整的相机序列，生成147帧"""
-    cameras = scene_3d.interpolate_camera_params(inter_num=49)  # 生成147帧
+    cameras = scene_3d.interpolate_camera_params(inter_num=98 )  # 生成147帧
     return cameras
 
 def load_round_data(work_dir, round_num, config):
@@ -131,11 +131,17 @@ def run(args):
     # round 1: 从 49 到 0（包含）
     # round 2: 从 0 到 49（包含）
     # round 3: 从 49 到 97（包含）
+    # sequences = {
+    #     1: list(range(49, -1, -1)),
+    #     2: list(range(0, 50)),
+    #     3: list(range(49, 98)),
+    # }
     sequences = {
-        1: list(range(49, -1, -1)),
-        2: list(range(0, 50)),
-        3: list(range(49, 98)),
-    }
+        1: list(range(0, 49)),
+        2: list(range(49, 98)),
+        3: list(range(98, 147)),
+        # 4: list(range(147, 196)),
+    }   
 
     start_frame = 0
     total_rendered = 0

@@ -248,7 +248,7 @@ class GaussianModel:
 
 
     def load_from_work_dir(self, work_dir):
-        if self.config['scene_name'] in ["venice, teapot"]:
+        if self.config['scene_name'] in ["snow_man"]:
             gs_representation = True
         else:
             gs_representation = False
