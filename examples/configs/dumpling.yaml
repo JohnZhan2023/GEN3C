@@ -40,12 +40,12 @@ simulator_config:
     fill_holes: True
   vis_frequency: 8
   # dt: 7e-4
-  # dt: 0.0008
-  dt: 0.0007
+  dt: 0.0005
+  # dt: 0.0007
   substeps: 10
   grid_density: 32
   T: 392
-  camera_list: [83, 159]
+  camera_list: [121]
   camera_pos: [-2.0, 0.0, 1.0]
 
   simulation_entity_id: [0, 1]
@@ -56,13 +56,13 @@ simulator_config:
   bottom_threshold: 0
   lift_height: 0
   tilt_angle: 0
-  particle_size: 0.004
+  particle_size: 0.008
   
   # 实体配置列表
   entities:
     - type: "dough"
       enable_move: False
-      init_scale: 0.004
+      init_scale: 0.008
       is_rigid_body: False
 
     - type: "rolling pin"
@@ -71,7 +71,7 @@ simulator_config:
       is_rigid_body: True
 
 video_config:
-  sdedit_strengths: [0.55, 0.6]
+  sdedit_strengths: [0.55, 0.65, 0.45]
   output_folder: "3d_result/dumpling/go_with_flow"
 
 
@@ -92,17 +92,17 @@ optimization_config:
 
   round_config:
     - round: 1
-      sdedit_strength: [0.45, 0.45, 0.45]
-      num_inference_steps_bg: [0.45,  0.45,  0.45]
+      sdedit_strength: [0.4, 0.55, 0.45]
+      num_inference_steps_bg: [0.4,  0.55,  0.45]
       prompt: "A rolling pin without rotating falls on the dough on the table, and the dough is indented."
     - round: 2
-      sdedit_strength: [0.55, 0.55, 0.55]
-      num_inference_steps_bg: [0.55,  0.55,  0.55]
+      sdedit_strength: [0.55, 0.6, 0.45]
+      num_inference_steps_bg: [0.55,  0.6,  0.45]
       prompt: "A light yellow wooden rolling pin presses and glides linearly over dough on a floured wooden surface, moved by an unseen force. Static background."
 
     - round: 3
-      sdedit_strength: [0.6, 0.65, 0.55]
-      num_inference_steps_bg: [0.6,  0.65,  0.55]
+      sdedit_strength: [0.55, 0.45, 0.55]
+      num_inference_steps_bg: [0.55,  0.45,  0.55]
       prompt: "A rolling pin presses down on the dough. Rolling pin is in front of the glass."
 
   wan_prompt: "A rolling pin falls on the dough on the table while camera moving left. The rolling pin presses forward on the dough while camera moving right. The rolling pin is pushed into the dough while camera moving right."

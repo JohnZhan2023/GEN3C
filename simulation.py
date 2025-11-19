@@ -109,7 +109,7 @@ def main(config_path, round_num):
                     entities[i].activate()  # 激活实体
                     entities[i].set_position(xyz + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
                     # entities[i].set_velocity(generative_simulation_i['velocity'])
-                    # entities[i].set_velocity(particles_info[i][1])
+                    entities[i].set_velocity(particles_info[i][1])
             else:
                 print(f"current entity {i} is rigid body")
                 # 1. 载入初始状态
@@ -148,7 +148,7 @@ def main(config_path, round_num):
                 entities[i].set_qpos(qpos_final)
                 # vel_6d = np.array([2, -1.75, -3.75, 0.3, -0.3, 0])
                 # vel_6d = np.array([0, 0, -1, 0, 0, 0])
-                # entities[i].set_dofs_velocity(vel_6d)
+                entities[i].set_dofs_velocity(vel_6d)
         scene.step()
 
     if config['scene_name'] == "cloth":

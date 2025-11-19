@@ -18,7 +18,7 @@ python segment_gaussians.py --config_path examples/configs/dumpling.yaml
 python demo.py --image_path 3d_result/dumpling/segment.png
 
 conda activate genesis
-python simulation.py --config examples/configs/dumpling.yaml --round_num 3
+python simulation.py --config examples/configs/dumpling.yaml --round_num 2
 
 python simple_trainer_3dgs_dev.py --config examples/configs/dumpling.yaml 
 

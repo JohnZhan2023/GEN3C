@@ -2,7 +2,7 @@ scene_name: flower
 work_dir: "3d_result/flower"
 data_path: "examples/imgs/flower"
 prompt: "flower on the table"
-seed: 22
+seed: 44
 sub-gaussian: 0
 
 
@@ -44,7 +44,7 @@ simulator_config:
   substeps: 10
   grid_density: 64
   T: 392
-  camera_list: [83, 159]
+  camera_list: [121]
   camera_pos: [1.0, 1.0, 2.0]
 
   simulation_entity_id: [0]
@@ -68,7 +68,7 @@ simulator_config:
 
 
 video_config:
-  sdedit_strengths: [0.55, 0.60]
+  sdedit_strengths: [0.45, 0.55, 0.65]
   output_folder: "3d_result/flower/go_with_flow"
 
 
@@ -97,8 +97,8 @@ optimization_config:
       num_inference_steps_bg: [0.55,  0.6,  0.45]
       prompt: "A flower bud is swaying to the left smoothly."
     - round: 3
-      sdedit_strength: [0.55, 0.55, 0.55]
-      num_inference_steps_bg: [0.55,  0.55,  0.55]
+      sdedit_strength: [0.55, 0.65, 0.45]
+      num_inference_steps_bg: [0.55,  0.65,  0.45]
       prompt: "A flower bud is moving smoothly."
 
   wan_prompt: "A flower bud is swaying to the right while camera moving left. The flower bud is swaying to the right smoothly while camera moving right. The flower bud is moving smoothly down while camera moving right."

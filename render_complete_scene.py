@@ -10,6 +10,10 @@ from scene.gaussian_model_4d import GaussianModel
 from utils.Scene_3d import Scene_3d
 from toolkit.render import render_concat_gs
 
+from gsplat.exporter import export_splats
+from plyfile import PlyData, PlyElement
+
+
 def empty_cache():
     torch.cuda.empty_cache()
     gc.collect()
@@ -22,7 +26,7 @@ def initialize_scene(work_dir, config, camera_list):
 
 def get_camera_sequence(scene_3d):
     """获取完整的相机序列，生成147帧"""
-    cameras = scene_3d.interpolate_camera_params(inter_num=98 )  # 生成147帧
+    cameras = scene_3d.interpolate_camera_params(inter_num=74 )  # 生成147帧
     return cameras
 
 def load_round_data(work_dir, round_num, config):
@@ -47,7 +51,83 @@ def load_round_data(work_dir, round_num, config):
     
     return gaussians
 
-def render_sequence(gaussians, cameras, output_dir, start_frame):
+def save_frame_as_ply(foreground_data, background_data, work_dir, frame_id):
+    """
+    将前景和背景高斯数据保存为PLY格式
+    
+    Args:
+        foreground_data: 前景高斯数据字典，包含means, quats, scales, opacities, colors
+        background_data: 背景高斯数据字典，包含means, quats, scales, opacities, colors
+        work_dir: 工作目录
+        frame_id: 帧ID
+    """
+    # 创建输出目录
+    ply_output_dir = os.path.join(work_dir, "3dgs_frames_splat")
+    os.makedirs(ply_output_dir, exist_ok=True)
+    
+    # 获取前景和背景数据
+    fg_means = foreground_data['means'].detach().cpu()
+    fg_quats = foreground_data['quats'].detach().cpu()
+    fg_scales = foreground_data['scales'].detach().cpu()
+    fg_opacities = foreground_data['opacities'].detach().cpu()
+    fg_colors = foreground_data['colors'].detach().cpu()
+    
+    bg_means = background_data['means'].detach().cpu()
+    bg_quats = background_data['quats'].detach().cpu()
+    bg_scales = background_data['scales'].detach().cpu()
+    bg_opacities = background_data['opacities'].detach().cpu()
+    bg_colors = background_data['colors'].detach().cpu()
+    
+    # 合并前景和背景数据
+    # all_means = torch.cat([fg_means, bg_means], dim=0)
+    # all_quats = torch.cat([fg_quats, bg_quats], dim=0)
+    # all_scales = torch.cat([fg_scales, bg_scales], dim=0)
+    # all_opacities = torch.cat([fg_opacities, bg_opacities], dim=0)
+    # all_colors = torch.cat([fg_colors, bg_colors], dim=0)
+    all_means = fg_means
+    all_quats = fg_quats
+    all_scales = fg_scales
+    all_opacities = fg_opacities
+    all_colors = fg_colors
+    # all_means = bg_means
+    # all_quats = bg_quats
+    # all_scales = bg_scales
+    # all_opacities = bg_opacities
+    # all_colors = bg_colors
+
+    all_scales = torch.log(all_scales)
+    all_opacities = torch.logit(all_opacities)
+    
+    # 准备球谐函数数据
+    # 假设colors是(N, 3)格式，需要转换为(N, 1, 3)格式作为sh0
+    n_points = all_colors.shape[0]
+    if all_colors.ndim == 2 and all_colors.shape[1] == 3:
+        sh0 = all_colors.unsqueeze(1)  # (N, 1, 3)
+    elif all_colors.ndim == 3:
+        sh0 = all_colors[:, :1, :]  # 取第一组作为sh0
+    # 高阶球谐函数设为0（如果没有更高阶数据）
+    shN = torch.zeros(n_points, 1, 3)
+    
+    # 保存PLY文件
+    ply_path = os.path.join(ply_output_dir, f"{frame_id:03d}_dynamic.splat")
+    
+    if export_splats is not None:
+        # 使用gsplat的export_splats函数
+
+        export_splats(
+            means=all_means,
+            scales=all_scales,
+            quats=all_quats,
+            opacities=all_opacities,
+            sh0=sh0,
+            shN=shN,
+            format="splat",
+            save_to=ply_path
+        )
+    else:
+      raise NotImplementedError("export_splats is not installed")
+
+def render_sequence(gaussians, cameras, output_dir, work_dir, start_frame):
     """渲染单个序列的图像"""
     for frame_idx, cam in enumerate(cameras):
         # 获取当前帧的前景数据
@@ -80,6 +160,10 @@ def render_sequence(gaussians, cameras, output_dir, start_frame):
             'colors': bg_colors
         }
         
+        # 保存PLY文件
+        global_frame_idx = start_frame + frame_idx
+        save_frame_as_ply(foreground_data, background_data, work_dir, global_frame_idx)
+ 
         # 渲染图像
         background_color = [0, 0, 0]
         render_image, _ = render_concat_gs(
@@ -95,7 +179,6 @@ def render_sequence(gaussians, cameras, output_dir, start_frame):
         render_image = (render_image * 255).clip(0, 255).astype(np.uint8)
         
         # 保存图像
-        global_frame_idx = start_frame + frame_idx
         imageio.imsave(os.path.join(output_dir, f"{global_frame_idx:04d}.png"), render_image)
 
 def create_video(output_dir, total_frames, fps=24):
@@ -158,7 +241,7 @@ def run(args):
         current_cameras = [all_cameras[i] for i in indices]
 
         # 渲染当前序列
-        render_sequence(gaussians, current_cameras, output_dir, start_frame)
+        render_sequence(gaussians, current_cameras, output_dir, work_dir, start_frame)
 
         # 更新起始帧与统计
         rendered_this_round = len(current_cameras)

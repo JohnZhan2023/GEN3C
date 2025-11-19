@@ -120,7 +120,7 @@ def flower_wind_3(pos, vel, t, i):
         falloff = falloff * falloff  # 二次衰减
         
         # 1. 主要水平风力 - 每200个时间单位切换方向
-        wind_x_strength = 500.0  # 恒定风力强度
+        wind_x_strength = 800.0  # 恒定风力强度
         # 计算风向切换：每200个时间单位切换一次
         direction_switch = ti.floor((t) / 600.0)  # 每200个时间单位增加1
         # 根据切换次数决定风向：偶数次向右，奇数次向左
@@ -966,6 +966,7 @@ def config_scene_3d(config, scene_3d):
         dough = scene.add_entity(
             material = gs.materials.MPM.Elastic(
                 E = 8e3,      # 弹性模量：比默认值3e5小，让面团更软，容易被擀面杖压扁
+                # E = 3e4,
                 nu = 0.45,      # 泊松比：接近不可压缩（面团几乎不可压缩），但保持一定可变形性
                 rho = 1000.0,   # 密度：接近水的密度（面团密度约为水的密度）
                 model = "corotation",  # 使用corotation模型，适合软体变形
@@ -978,11 +979,11 @@ def config_scene_3d(config, scene_3d):
         rolling_pin = scene.add_entity(
             material = gs.materials.Rigid(),
             morph = gs.morphs.Mesh(
-                # file = "3d_result/dumpling/rolling_pin.obj",
+                file = "3d_result/dumpling/sparse_rolling_transformed.obj",
                 # scale = (0.267, 0.267, 0.267),
                 # pos = (-0.1, 0.1, 0.7),
                 # euler = (90, -20, 90),
-                file = "3d_result/dumpling/Untitled_transformed.obj"
+                # file = "3d_result/dumpling/Untitled_transformed.obj"
             )
         )
         plane = scene.add_entity(
