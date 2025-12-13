@@ -1,0 +1,111 @@
+scene_name: clay
+work_dir: "3d_result/clay"
+data_path: "examples/imgs/clay"
+prompt: "A clay"
+seed: 23
+sub-gaussian: 0
+
+optimize_bg_dynamics: False
+enable_move: True
+
+rate: 0
+
+
+gen3c_config:
+  center_depth: 1.0
+  center_depth_y: 0.00
+  x_radius: 1.0
+  y_radius: 0.05
+  z_radius: -0.3
+  radius: 50
+  trajectory: "spin_right"
+  tilt_angle: 0
+  arc_scale: 0.0
+
+
+segment_config:
+  video_path: "3d_result/clay/stage1_reconstruction/merged_video.mp4"
+  points: [[640, 352]]
+  # negative_points: [[680, 552]]
+
+
+simulator_config:
+  vis_frequency: 8
+  mesh_config:
+    voxel_length: 0.005
+    sdf_trunc_factor: 2.0
+    depth_trunc: 20.0
+    fill_holes: True
+  min_bound: [-1.000, -3.0, -1.2]
+  max_bound: [1.0, 3.0, 3.0]
+  lift_height: 0
+  tilt_angle: 0
+  camera_pos: [-1.5, 0.0, -0.8]
+  # dt: 16e-4
+  # dt: 16e-4
+  dt: 6e-4
+  substeps: 10
+  simulation_entity_id: [0]
+  T: 392
+  bottom_threshold: -100.0
+  camera_list: [121]
+
+  particle_size: 0.002
+
+  entities:
+    - type: "clay"
+      init_scale: 0.0016
+      enable_move: True
+      is_rigid_body: True
+      material:
+        type: "PBD"
+        rho: 2000.0            # 密度
+        density_relaxation: 0.01    # 密度松弛参数
+        viscosity_relaxation: 0.4   # 粘度松弛参数
+
+
+
+video_config:
+  sdedit_strengths: [0.75]
+  output_folder: "3d_result/clay/go_with_flow"
+
+
+
+optimization_config:
+  num_inference_steps: 201
+  num_inference_steps_bg: 201
+  num_inference_steps_semi_round: 201
+  camera_list: [83, 121, 159]
+  video_with_flow: 3d_result/clay/go_with_flow
+  sam_prompt: [[[640, 692]], [[640, 692]], [[640, 692]]]
+
+  front_l1_loss_weight: 2
+  front_ssim_loss_weight: 2
+  other_l1_loss_weight: 0.5
+  other_ssim_loss_weight: 0.5
+  sim_loss_weight: 100
+
+  round_config:
+    - round: 1
+      sdedit_strength: [0.4, 0.5, 0.4]
+      bg_sdedit_strength: [0.4,  0.5,  0.4]
+      # sdedit_strength: [0.65, 0.75, 0.65]
+      # bg_sdedit_strength: [0.65,  0.75,  0.65]
+      prompt: "A rotating clay falls on the desk"
+    - round: 2
+      sdedit_strength: [0.35, 0.6, 0.35]
+      bg_sdedit_strength: [0.35,  0.6,  0.35]
+      prompt: "An clay is rolling on the table."
+
+    - round: 3
+      sdedit_strength: [0.40, 0.60, 0.40]
+      bg_sdedit_strength: [0.40,  0.60,  0.40]
+      prompt: "An red clay is pushed forward on the table."
+
+  wan_prompt: "A rotating clay falls on the desk while camera moving left. Then the clay is pushed forward on the table while camera moving right. Finally, the clay is pulled backward on the table while camera moving left while camera moving right."
+
+
+
+
+
+

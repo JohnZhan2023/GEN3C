@@ -5,7 +5,12 @@ stable-virtual-camera/
 threestudio/
 runs/
 tmp_mesh/
-submodules/
+submodules/checkpoint
+submodules/Depth-Anything
+submodules/depth-diff-gaussian-rasterization-min
+submodules/diff-gaussian-rasterization-main
+submodules/Hunyuan3D-2
+submodules/LightGlue
 pytorch3d/
 Genesis/
 xml/
@@ -15,6 +20,10 @@ tmp/
 video_models/lora_models
 model_cache/
 Genesis
+
+render_complete_scene.py
+render_particle_dynamics.py
+render_scene_with_moving_cam.py
 
 __pycache__/
 *.pyc
