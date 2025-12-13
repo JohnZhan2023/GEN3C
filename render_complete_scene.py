@@ -21,13 +21,14 @@ def empty_cache():
 def initialize_scene(work_dir, config, camera_list):
     """初始化Scene_3d对象并设置相机参数"""
     scene_3d = Scene_3d(work_dir, config=config)
-    scene_3d.load_camera_params([83, 121, 159])
+    scene_3d.load_camera_params([159])  # 只加载159位置的相机
     return scene_3d
 
-def get_camera_sequence(scene_3d):
-    """获取完整的相机序列，生成147帧"""
-    cameras = scene_3d.interpolate_camera_params(inter_num=74 )  # 生成147帧
-    return cameras
+def get_fixed_camera(scene_3d):
+    """获取固定在159位置的相机"""
+    # 返回固定相机，所有帧都使用同一个相机
+    fixed_camera = scene_3d.camera_list[0]  # 159位置的相机
+    return fixed_camera
 
 def load_round_data(work_dir, round_num, config):
     """加载特定轮次的模型数据"""
@@ -111,25 +112,25 @@ def save_frame_as_ply(foreground_data, background_data, work_dir, frame_id):
     # 保存PLY文件
     ply_path = os.path.join(ply_output_dir, f"{frame_id:03d}_dynamic.splat")
     
-    if export_splats is not None:
-        # 使用gsplat的export_splats函数
+    # if export_splats is not None:
+    #     # 使用gsplat的export_splats函数
 
-        export_splats(
-            means=all_means,
-            scales=all_scales,
-            quats=all_quats,
-            opacities=all_opacities,
-            sh0=sh0,
-            shN=shN,
-            format="splat",
-            save_to=ply_path
-        )
-    else:
-      raise NotImplementedError("export_splats is not installed")
+    #     export_splats(
+    #         means=all_means,
+    #         scales=all_scales,
+    #         quats=all_quats,
+    #         opacities=all_opacities,
+    #         sh0=sh0,
+    #         shN=shN,
+    #         format="splat",
+    #         save_to=ply_path
+    #     )
+    # else:
+    #   raise NotImplementedError("export_splats is not installed")
 
-def render_sequence(gaussians, cameras, output_dir, work_dir, start_frame):
-    """渲染单个序列的图像"""
-    for frame_idx, cam in enumerate(cameras):
+def render_sequence(gaussians, fixed_camera, num_frames, output_dir, work_dir, start_frame):
+    """渲染单个序列的图像，使用固定的相机"""
+    for frame_idx in range(num_frames):
         # 获取当前帧的前景数据
         fg_means = gaussians.get_xyz(frame_idx)
         fg_quats = gaussians.get_rotation(frame_idx)
@@ -162,12 +163,12 @@ def render_sequence(gaussians, cameras, output_dir, work_dir, start_frame):
         
         # 保存PLY文件
         global_frame_idx = start_frame + frame_idx
-        save_frame_as_ply(foreground_data, background_data, work_dir, global_frame_idx)
+        # save_frame_as_ply(foreground_data, background_data, work_dir, global_frame_idx)
  
-        # 渲染图像
+        # 渲染图像（使用固定的相机）
         background_color = [0, 0, 0]
         render_image, _ = render_concat_gs(
-            cam, 
+            fixed_camera, 
             foreground_data, 
             background_data=background_data, 
             background_color=background_color
@@ -199,31 +200,22 @@ def run(args):
         config = yaml.safe_load(f)
     
     work_dir = config["work_dir"]
-    camera_list = [83, 121, 159]  # 指定的相机位置
+    camera_id = 159  # 固定在159位置的相机
     
     # 创建输出目录
     output_dir = os.path.join(work_dir, "render_complete_scene")
     os.makedirs(output_dir, exist_ok=True)
     
-    # 初始化场景和相机
-    scene_3d = initialize_scene(work_dir, config, camera_list)
-    all_cameras = get_camera_sequence(scene_3d)
+    # 初始化场景和固定相机
+    scene_3d = initialize_scene(work_dir, config, [camera_id])
+    fixed_camera = get_fixed_camera(scene_3d)
+    print(f"使用固定在{camera_id}位置的相机进行拍摄")
     
-    # 渲染三段序列
-    # 规则：
-    # round 1: 从 49 到 0（包含）
-    # round 2: 从 0 到 49（包含）
-    # round 3: 从 49 到 97（包含）
-    # sequences = {
-    #     1: list(range(49, -1, -1)),
-    #     2: list(range(0, 50)),
-    #     3: list(range(49, 98)),
-    # }
+    # 渲染三段序列，每段49帧
     sequences = {
-        1: list(range(0, 49)),
-        2: list(range(49, 98)),
-        3: list(range(98, 147)),
-        # 4: list(range(147, 196)),
+        1: 49,  # round 1渲染49帧
+        2: 49,  # round 2渲染49帧
+        3: 49,  # round 3渲染49帧
     }   
 
     start_frame = 0
@@ -234,19 +226,13 @@ def run(args):
         # 加载对应轮次的模型
         gaussians = load_round_data(work_dir, round_num, config)
 
-        # 选择当前轮次的相机序列
-        indices = sequences[round_num]
-        # 限制每个round渲染49帧
-        indices = indices[:49]
-        current_cameras = [all_cameras[i] for i in indices]
-
-        # 渲染当前序列
-        render_sequence(gaussians, current_cameras, output_dir, work_dir, start_frame)
+        # 渲染当前序列，使用固定相机
+        num_frames = sequences[round_num]
+        render_sequence(gaussians, fixed_camera, num_frames, output_dir, work_dir, start_frame)
 
         # 更新起始帧与统计
-        rendered_this_round = len(current_cameras)
-        start_frame += rendered_this_round
-        total_rendered += rendered_this_round
+        start_frame += num_frames
+        total_rendered += num_frames
 
         # 清理内存
         empty_cache()

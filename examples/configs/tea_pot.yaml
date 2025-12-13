@@ -43,7 +43,7 @@ simulator_config:
   substeps: 10
   grid_density: 32
   T: 392
-  camera_list: [83, 159]
+  camera_list: [121]
   camera_pos: [-2.0, 0.0, 1.0]
 
   simulation_entity_id: [0]
@@ -74,7 +74,7 @@ simulator_config:
 
 
 video_config:
-  sdedit_strengths: [0.55, 0.65]
+  sdedit_strengths: [0.45, 0.55]
   output_folder: "3d_result/tea_pot/go_with_flow"
 
 
