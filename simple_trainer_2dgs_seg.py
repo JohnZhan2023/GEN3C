@@ -9,7 +9,6 @@ from pathlib import Path
 import cv2
 import sys
 sys.path.append("gsplat/examples")
-# 去掉当前目录
 sys.path.remove(os.getcwd())
 
 import imageio
@@ -223,30 +222,24 @@ def create_splats_with_optimizers(
     else:
         raise ValueError("Please specify a correct init_type: sfm or random")
 
-    # 添加天空高斯点
     if sky_gaussians:
         print("Initializing sky gaussians...")
-        # 计算相机位置的平均值作为天空高斯点的中心方向
         camera_centers = []
         for camtoworld in parser.camtoworlds:
-            camera_center = camtoworld[:3, 3]  # 相机位置
+            camera_center = camtoworld[:3, 3]
             camera_centers.append(camera_center)
         camera_centers = np.array(camera_centers)
         avg_camera_center = np.mean(camera_centers, axis=0)
         
-        # 在相机前方很远的地方初始化天空高斯点
-        sky_distance = (scene_scale+ 10.0)  * 10.0  # 距离相机很远
-        sky_center = avg_camera_center + np.array([0, 0, sky_distance])  # 在相机前方
+        sky_distance = (scene_scale+ 10.0)  * 10.0
+        sky_center = avg_camera_center + np.array([0, 0, sky_distance])
         
-        # 在天空中心周围随机分布天空高斯点
         sky_points = torch.from_numpy(sky_center).float() + scene_scale * 5.0 * (torch.rand((sky_num_pts, 3)) * 2 - 1)
-        # 天空颜色初始化为蓝色，带一些随机变化
         sky_rgbs = torch.zeros((sky_num_pts, 3))
-        sky_rgbs[:, 2] = 0.8 + torch.rand(sky_num_pts) * 0.2  # 蓝色通道 0.8-1.0
-        sky_rgbs[:, 0] = 0.1 + torch.rand(sky_num_pts) * 0.2  # 红色通道 0.1-0.3
-        sky_rgbs[:, 1] = 0.3 + torch.rand(sky_num_pts) * 0.3  # 绿色通道 0.3-0.6
+        sky_rgbs[:, 2] = 0.8 + torch.rand(sky_num_pts) * 0.2
+        sky_rgbs[:, 0] = 0.1 + torch.rand(sky_num_pts) * 0.2
+        sky_rgbs[:, 1] = 0.3 + torch.rand(sky_num_pts) * 0.3
         
-        # 合并天空高斯点和原始高斯点
         points = torch.cat([points, sky_points], dim=0)
         rgbs = torch.cat([rgbs, sky_rgbs], dim=0)
         print(f"Sky gaussians added. Total points: {points.shape[0]}")
@@ -350,10 +343,9 @@ class Runner:
             save_path = os.path.join(save_dir, f"camera_{img_id:04d}.npz")
             np.savez(save_path, K=K, camtoworld=camtoworld)
 
-        # 示例调用
         work_list = cfg.result_dir.split("/")[:-1]
         work_dir = "/".join(work_list)
-        cam_pose = os.path.join(work_dir, "camera_pose")
+        cam_pose = os.path.join(work_dir, "stage1_reconstruction", "camera_pose")
 
         images_order = self.parser.image_names
         unordered_camtoworlds = self.parser.camtoworlds
@@ -369,16 +361,6 @@ class Runner:
             K = self.parser.Ks_dict[1]
             save_camera_params(K, camtoworld, img_id=i, save_dir=cam_pose)
 
-        # # 修复索引匹配问题：使用正确的相机ID
-        # for i in range(len(self.trainset)):
-        #     # 获取第i张图像对应的相机ID
-        #     camera_id = self.parser.camera_ids[i]
-        #     # 使用正确的相机ID获取内参
-        #     K = self.parser.Ks_dict[camera_id]
-        #     camtoworld = self.parser.camtoworlds[i]
-        #     save_camera_params(K, camtoworld, img_id=i, save_dir=cam_pose)
-        
-        # 保存场景尺度信息
         scene_info = {
             'scene_scale': self.parser.scene_scale,
             'global_scale': cfg.global_scale,
@@ -389,7 +371,6 @@ class Runner:
         scene_info_path = os.path.join(work_dir, "scene_info.json")
         with open(scene_info_path, 'w') as f:
             json.dump(scene_info, f, indent=2)
-        #-----------------------------------------------
         self.scene_scale = self.parser.scene_scale * 1.1 * cfg.global_scale
 
         # Model
@@ -413,7 +394,6 @@ class Runner:
         print("Model initialized. Number of GS:", len(self.splats["means"]))
         self.model_type = cfg.model_type
 
-        # 分离优化器
         self.optimizers = splat_optimizers
         self.classifier_optimizer = torch.optim.Adam(self.classifier.parameters(), lr=1e-3)
 
@@ -494,14 +474,13 @@ class Runner:
                 mode="training",
             )
 
-        sky_mask_dir = os.path.join(self.cfg.work_dir, "3d/sky_masks")
+        sky_mask_dir = os.path.join(self.cfg.work_dir, "stage1_reconstruction", "3d", "sky_masks")
         if os.path.exists(sky_mask_dir):
             # load the sky mask
             self.sky_mask = []
             for mask_path in sorted(os.listdir(sky_mask_dir)):
                 mask = cv2.imread(os.path.join(sky_mask_dir, mask_path), cv2.IMREAD_GRAYSCALE)
-                # 将numpy数组转换为tensor
-                mask_tensor = torch.from_numpy(mask).float() / 255.0  # 归一化到[0,1]
+                mask_tensor = torch.from_numpy(mask).float() / 255.0
                 self.sky_mask.append(mask_tensor)
             self.sky_mask = torch.stack(self.sky_mask)
         else:
@@ -523,11 +502,9 @@ class Runner:
         scales = torch.exp(self.splats["scales"])  # [N, 3]
         opacities = torch.sigmoid(self.splats["opacities"])  # [N,]
         objects_dc = self.splats["objects_dc"]  # [N, 4]
-        # 使用线性层将16维特征映射到2维(前景/背景)
         objects_dc = objects_dc.view(-1, 3)  # [N, 4]
         objects_dc = self.classifier(objects_dc)
         objects_dc_cls = torch.softmax(objects_dc, dim=-1)  # [N, 2]
-        # 获取分类结果(0表示背景,1表示前景)
         classification = objects_dc_cls.argmax(dim=-1)  # [N]
 
         image_ids = kwargs.pop("image_ids", None)
@@ -545,14 +522,11 @@ class Runner:
 
         assert self.cfg.antialiased is False, "Antialiased is not supported for 2DGS"
 
-        # 创建mask用于筛选前景点
         if segmentation:
-            # 获取前景点和背景点的mask
-            classification_mask = (classification == 0)  # [N] 前景点mask
+            classification_mask = (classification == 0)  # [N]
             final_foreground_mask = classification_mask.clone()  # [N]
    
-            # 使用最终mask筛选前景点
-            means = means[final_foreground_mask]  # 只保留前景点
+            means = means[final_foreground_mask]
             quats = quats[final_foreground_mask]
             scales = scales[final_foreground_mask]
             opacities = opacities[final_foreground_mask]
@@ -612,7 +586,7 @@ class Runner:
             render_distort,
             render_median,
             objects_dc_cls,
-            classification,  # 返回分割图而不是原始的classification
+            classification,
             info,
         )
    
@@ -630,7 +604,6 @@ class Runner:
         scales = torch.exp(self.splats["scales"].clone().detach())  # [N, 3]
         opacities = torch.sigmoid(self.splats["opacities"].clone().detach())  # [N,]
         objects_dc = self.splats["objects_dc"]  # [N, 4]
-        # 使用线性层将16维特征映射到2维(前景/背景)
 
         image_ids = kwargs.pop("image_ids", None)
         colors = objects_dc
@@ -692,47 +665,30 @@ class Runner:
             info,
         )
     def loss_cls_3d(self, predictions, k=5, lambda_val=2.0, max_points=200000, sample_size=800):
-        """计算3D点云的邻近一致性损失
-        Args:
-            predictions: (N, C) 分类预测
-            k: 考虑的邻居数量
-            lambda_val: 损失权重
-            max_points: 最大点数，超过则下采样
-            sample_size: 随机采样点数
-        Returns:
-            损失值
-        """
-        # 获取高斯点的位置
         means = self.splats["means"]  # [N, 3]
         N = means.size(0)
 
-        # 条件下采样
         if N > max_points:
             indices = torch.randperm(N, device=means.device)[:max_points]
             means = means[indices]
             predictions = predictions[indices]
             N = max_points
 
-        # 随机采样计算损失的点
         indices = torch.randperm(N, device=means.device)[:sample_size]
         sample_means = means[indices]
         sample_preds = predictions[indices]
 
-        # 计算采样点与所有点之间的距离
         dists = torch.cdist(sample_means, means)  # [sample_size, N]
-        _, neighbor_indices = dists.topk(k, largest=False)  # 获取最近的k个点
+        _, neighbor_indices = dists.topk(k, largest=False)
 
-        # 获取邻居的预测
         neighbor_preds = predictions[neighbor_indices]  # [sample_size, k, C]
 
-        # 计算KL散度
         kl = sample_preds.unsqueeze(1) * (
             torch.log(sample_preds.unsqueeze(1) + 1e-10) - 
             torch.log(neighbor_preds + 1e-10)
         )
         loss = kl.sum(dim=-1).mean()
 
-        # 归一化损失到[0, 1]
         num_classes = predictions.size(1)
         normalized_loss = loss / num_classes
 
@@ -749,11 +705,9 @@ class Runner:
         max_steps = cfg.max_steps
         init_step = 0
 
-        # 创建视频保存目录
         video_dir = f"{cfg.result_dir}/optimization_video"
         os.makedirs(video_dir, exist_ok=True)
 
-        # 获取所有相机位姿
         all_cameras = []
         for i in range(len(self.trainset)):
             data = self.trainset[i]
@@ -792,7 +746,6 @@ class Runner:
         global_tic = time.time()
         pbar = tqdm.tqdm(range(init_step, max_steps))
         
-        # 用于存储视频帧
         frames = []
         camera_idx = 0
         
@@ -905,11 +858,10 @@ class Runner:
                 # softmax
                 cls_output = torch.softmax(cls_output, dim=-1)
                 cls_loss = F.cross_entropy(cls_output, masks_long)
-                # 添加3D邻近一致性损失
                 neighbor_loss = self.loss_cls_3d(
-                    predictions=objects_dc_cls,  # 使用softmax后的预测
-                    k=50,  # 考虑5个最近邻
-                    lambda_val=4.0,  # 权重可以调整
+                    predictions=objects_dc_cls,
+                    k=50,
+                    lambda_val=4.0,
                     max_points=100000,
                     sample_size=5000
                 )
@@ -925,48 +877,7 @@ class Runner:
             ssimloss = 1.0 - self.ssim(
                 pixels.permute(0, 3, 1, 2), colors.permute(0, 3, 1, 2)
             )
-            loss = l1loss * (1.0 - cfg.ssim_lambda) + ssimloss * cfg.ssim_lambda + cls_loss 
-
-
-            # mask loss 
-            # inside_mask = self.sky_mask[image_ids.cpu().numpy()]  # [1, H, W]
-            # inside_mask = torch.tensor(inside_mask).to(device)
-            # inside_alphas = alphas.squeeze(-1) * inside_mask  # [1, H, W]
-            # alpha_loss = inside_alphas.mean()   # 增大权重以强制mask外区域为透明
-            # loss = loss + alpha_loss * 0.0
-
-
-            # if cfg.depth_loss and step < cfg.depth_end_iter:
-            #     # depths和depths_gt已经是对齐的深度图 [1, H, W, 1]
-            #     depths = depths.squeeze(-1)  # [1, H, W]
-            #     depths_gt = depths_gt.squeeze(-1)  # [1, H, W]
-            #     assert depths.shape == depths_gt.shape, f"depths and depths_gt shape mismatch: {depths.shape} != {depths_gt.shape}"
-            #     assert depths.shape == masks.shape, f"depths and masks shape mismatch: {depths.shape} != {masks.shape}"
-                
-
-            #     # # 只在前景区域计算scale和shift
-            #     depth_masks = torch.ones_like(depths).bool()
-            #     valid_depths = depths[depth_masks]
-            #     valid_depths_gt = depths_gt[depth_masks]
-
-
-            #     # 构建最小二乘问题的矩阵
-            #     A = torch.stack([valid_depths, torch.ones_like(valid_depths)], dim=1)  # [N, 2]
-            #     b = valid_depths_gt  # [N]
-                
-            #     # 求解最小二乘问题: min ||A[scale, shift]^T - b||^2
-            #     # 使用正规方程: (A^T A) x = A^T b
-            #     ATA = A.T @ A  # [2, 2]
-            #     ATb = A.T @ b  # [2]
-            #     solution = torch.linalg.solve(ATA, ATb)  # [2]
-            #     scale, shift = solution[0], solution[1]
-
-            #     # 应用scale和shift到预测的深度图
-            #     aligned_depths = depths * scale + shift
-
-            #     # 在前景区域计算loss
-            #     depthloss = F.l1_loss(aligned_depths[masks], depths_gt[masks])
-            #     loss += depthloss * cfg.depth_lambda
+            loss = l1loss * (1.0 - cfg.ssim_lambda) + ssimloss * cfg.ssim_lambda + cls_loss
             if cfg.depth_loss:
                 points = data["points"].to(device)  # [1, M, 2]
                 depths_gt = data["depths"].to(device)  # [1, M]
@@ -1085,7 +996,6 @@ class Runner:
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
 
-            # 添加classifier优化器步骤
             self.classifier_optimizer.step()
             self.classifier_optimizer.zero_grad(set_to_none=True)
 
@@ -1117,10 +1027,9 @@ class Runner:
                 self.eval(step)
                 self.render_traj(step)
 
-            # 在训练结束时保存视频
             if step == max_steps - 1:
                 video_path = f"{video_dir}/optimization.mp4"
-                imageio.mimsave(video_path, frames, fps=10)  # 使用较低的帧率以便观察变化
+                imageio.mimsave(video_path, frames, fps=10)
                 print(f"\nSaved video to {video_path}")
 
             if not cfg.disable_viewer:
@@ -1135,54 +1044,34 @@ class Runner:
                 )
                 # Update the scene.
                 self.viewer.update(step, num_train_rays_per_step)
-                # 在最后一步，删除所有背景高斯点
-
 
     def check_points_in_mask(self, means: torch.Tensor, camtoworlds: torch.Tensor, Ks: torch.Tensor, masks: torch.Tensor, height: int, width: int) -> torch.Tensor:
-        """检查点是否在mask内
-        Args:
-            means: [N, 3] tensor of points
-            camtoworlds: [B, 4, 4] camera to world matrices
-            Ks: [B, 3, 3] intrinsic matrices
-            masks: [B, H, W] binary masks
-            height: int, image height
-            width: int, image width
-        Returns:
-            [N] boolean tensor, True if point is inside any mask
-        """
         B = camtoworlds.shape[0]
         N = means.shape[0]
         
-        # 将点转换到每个相机视图中
         viewmats = torch.linalg.inv(camtoworlds)  # [B, 4, 4]
         
-        # 扩展维度以便广播
         means = means.unsqueeze(0)  # [1, N, 3]
         viewmats = viewmats.unsqueeze(1)  # [B, 1, 4, 4]
         Ks = Ks.unsqueeze(1)  # [B, 1, 3, 3]
         
-        # 将点转换到相机空间
         ones = torch.ones(1, N, 1, device=means.device)
         points_homo = torch.cat([means, ones], dim=-1)  # [1, N, 4]
         points_cam = torch.matmul(viewmats, points_homo.unsqueeze(-1))  # [B, N, 4, 1]
         points_cam = points_cam.squeeze(-1)[..., :3]  # [B, N, 3]
         
-        # 投影到图像平面
         points_2d = torch.matmul(Ks, points_cam.transpose(-2, -1))  # [B, N, 3]
         points_2d = points_2d.transpose(-2, -1)  # [B, N, 3]
         points_2d = points_2d / (points_2d[..., 2:3] + 1e-8)  # [B, N, 3]
         
-        # 转换到像素坐标
         pixel_coords = points_2d[..., :2]  # [B, N, 2]
         pixel_x = ((pixel_coords[..., 0] / width) * 2 - 1).clamp(-1, 1)
         pixel_y = ((pixel_coords[..., 1] / height) * 2 - 1).clamp(-1, 1)
         grid = torch.stack([pixel_x, pixel_y], dim=-1)  # [B, N, 2]
         
-        # 确保masks是[B, 1, H, W]格式
         if len(masks.shape) == 3:
             masks = masks.unsqueeze(1)  # [B, 1, H, W]
         
-        # 采样mask值
         mask_values = []
         for b in range(B):
             grid_b = grid[b:b+1].transpose(0, 1)  # [N, 1, 2]
@@ -1197,7 +1086,6 @@ class Runner:
         
         mask_values = torch.stack(mask_values, dim=0)  # [B, N]
         
-        # 如果点在任何一个视图的mask内，则认为它是有效的
         points_in_mask = mask_values.bool().any(dim=0)  # [N]
         
         return points_in_mask
@@ -1251,21 +1139,17 @@ class Runner:
             # write images
             canvas = torch.cat([pixels, colors], dim=2).squeeze(0).cpu().numpy()
 
-            # === 新增：mask区域叠加透明绿色 ===
             if "mask" in data:
                 mask = data["mask"].squeeze(0).cpu().numpy()  # [H, W]
                 if mask.ndim == 3:
                     mask = mask[..., 0]
-                # 保存mask为单独图片
                 import imageio
                 green = np.zeros_like(canvas)
-                green[..., 1] = 1.0  # G通道
-                alpha = 0.3  # 透明度
+                green[..., 1] = 1.0
+                alpha = 0.3
                 mask_bool = (mask > 0)
-                # 只对右半边（渲染结果）叠加绿色
                 h, w = mask.shape
                 w_half = canvas.shape[1] // 2
-                # 只对渲染部分叠加
                 render_part = canvas[:, w_half:, :]
                 green_part = green[:, w_half:, :]
                 mask_part = mask_bool
@@ -1273,7 +1157,6 @@ class Runner:
                     (1 - alpha) * render_part[mask_part] + alpha * green_part[mask_part]
                 )
                 canvas[:, w_half:, :] = render_part
-            # === 结束 ===
 
             imageio.imwrite(
                 f"{self.render_dir}/val_{i:04d}.png", (canvas * 255).astype(np.uint8)
@@ -1503,21 +1386,17 @@ class Runner:
 
 
 def load_yaml_config(config_path: str) -> Dict:
-    """加载YAML配置文件"""
     with open(config_path, 'r') as f:
         return yaml.safe_load(f)
 
 def update_config_from_yaml(cfg: Config, yaml_config: Dict) -> Config:
-    """用YAML配置更新Config对象"""
-    # 获取Config的所有字段
     config_dict = asdict(cfg)
     
-    cfg.data_dir = yaml_config["work_dir"]+"/3d"
-    cfg.result_dir = yaml_config["work_dir"]+"/3d"
+    cfg.data_dir = yaml_config["work_dir"]+"/stage1_reconstruction/3d"
+    cfg.result_dir = yaml_config["work_dir"]+"/stage1_reconstruction/3d"
     cfg.work_dir = yaml_config["work_dir"]
     cfg.scene_name = yaml_config["scene_name"]
     
-    # 更新天空高斯点配置
     if "sky_gaussians" in yaml_config:
         cfg.sky_gaussians = yaml_config["sky_gaussians"]
     if "sky_num_pts" in yaml_config:
@@ -1526,7 +1405,6 @@ def update_config_from_yaml(cfg: Config, yaml_config: Dict) -> Config:
     return cfg
 
 def main(cfg: Config):
-    # 添加YAML配置支持
     if hasattr(cfg, 'config') and cfg.config is not None:
         yaml_config = load_yaml_config(cfg.config)
         cfg = update_config_from_yaml(cfg, yaml_config)

@@ -171,9 +171,9 @@ def save_results(video_path, masks_dict, output_dir, sky = False):
     # 创建输出目录
     os.makedirs(output_dir, exist_ok=True)
     if not sky:
-        mask_dir = os.path.join(output_dir, "3d/masks")
+        mask_dir = os.path.join(output_dir, "stage1_reconstruction/3d/masks")
     else:
-        mask_dir = os.path.join(output_dir, "3d/sky_masks")
+        mask_dir = os.path.join(output_dir, "stage1_reconstruction/3d/sky_masks")
     os.makedirs(mask_dir, exist_ok=True)
     
     # 读取视频
@@ -181,11 +181,6 @@ def save_results(video_path, masks_dict, output_dir, sky = False):
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     fps = int(cap.get(cv2.CAP_PROP_FPS))
-    
-    # 创建视频写入器
-    output_path = os.path.join(output_dir, "segmented_video.mp4")
-    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-    out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
     
     # 处理每一帧
     for frame_idx in tqdm(range(len(masks_dict)), desc="保存视频和mask"):
@@ -478,9 +473,6 @@ def save_specific_frame(video_path, masks_dict, output_dir, target_frame=121):
         # 只在mask区域内保留原始图像
         result[foreground_mask > 0] = frame[foreground_mask > 0]
         
-        # 保存结果
-        cv2.imwrite(os.path.join(output_dir, "segment.png"), result)
-        print(f"已保存分割结果到: {os.path.join(output_dir, 'segment.png')}")
     else:
         print(f"第{target_frame}帧没有对应的mask")
     
