@@ -1628,3 +1628,31 @@ def config_scene_3d(config, scene_3d):
             force_field.activate()
             scene.add_force_field(force_field=force_field)
         return scene
+
+    elif config["scene_name"] == "shirt":
+        sim_config = config['simulator_config']
+        lower_bound = tuple(float(x) for x in sim_config['min_bound'])
+        upper_bound = tuple(float(x) for x in sim_config['max_bound'])
+        
+        # 创建场景对象
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt       = config['simulator_config']['dt'],
+                substeps = config['simulator_config']['substeps'],
+            ),
+            pbd_options=gs.options.PBDOptions(
+                lower_bound = lower_bound,
+                upper_bound = upper_bound,
+                particle_size = float(sim_config['entities'][0]['particle_size']),
+                gravity = (0.0, 0.0, -9.8),  
+            ),
+        )
+        shirt = scene.add_entity(
+            material = gs.materials.PBD.Cloth(
+                rho = 5.0,
+                bending_compliance = 1e-5,
+            ),
+            morph = gs.morphs.Mesh(file="3d_result/shirt/shirt_transformed.obj"),
+        )
+        return scene

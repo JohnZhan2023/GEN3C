@@ -166,8 +166,6 @@ def main_cut_and_drag(args):
             id = args.whole_camera_list.index(camera_id)
             image = os.path.join(args.input_folder, f"stage3_optimization/go_with_flow/round_{args.round_num-1}/render_video_{camera_id}_flow/sdedit_{args.pre_sdedit_strengths[id]:.3f}/without_mask/output/0048.png")
 
-        # image = "3d_result/tea_pot/go_with_flow/round_1/render_video_121_flow/sdedit_0.550/without_mask/output/0048.png"
-        # print("load image from: ",image)
 
         guidance_scale = 6
         mask_strength = -1  # 确保mask_strength为-1

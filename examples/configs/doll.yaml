@@ -1,0 +1,112 @@
+scene_name: doll
+work_dir: "3d_result/doll"
+data_path: "examples/imgs/doll"
+prompt: "A doll"
+seed: 23
+sub-gaussian: 0
+
+optimize_bg_dynamics: False
+enable_move: True
+
+rate: -0.95
+
+
+gen3c_config:
+  center_depth: 1.0
+  center_depth_y: 0.00
+  x_radius: 1.0
+  y_radius: 0.05
+  z_radius: -0.3
+  radius: 30
+  trajectory: "spin_left"
+  tilt_angle: 0
+  arc_scale: 0.0
+
+
+segment_config:
+  video_path: "3d_result/doll/stage1_reconstruction/merged_video.mp4"
+  points: [[988, 422]]
+  # negative_points: [[680, 552]]
+
+
+simulator_config:
+  vis_frequency: 8
+  mesh_config:
+    voxel_length: 0.01
+    sdf_trunc_factor: 8.0
+    depth_trunc: 20.0
+    fill_holes: True
+  min_bound: [-0.500, -1.0, -0.7]
+  max_bound: [2.5, 1.5, 1.0]
+  lift_height: 0
+  tilt_angle: 0
+  camera_pos: [-2, 0.0, 0.8]
+  grid_density: 32
+  # dt: 16e-4
+  # dt: 16e-4
+  dt: 3e-4
+  substeps: 10
+  simulation_entity_id: [0]
+  T: 392
+  bottom_threshold: -100.0
+  camera_list: [83, 159]
+
+  particle_size: 0.01
+
+  entities:
+    - type: "doll"
+      init_scale: 0.006
+      enable_move: False
+      is_rigid_body: False
+      material:
+        type: "PBD"
+        rho: 2000.0            # 密度
+        density_relaxation: 0.01    # 密度松弛参数
+        viscosity_relaxation: 0.4   # 粘度松弛参数
+
+
+
+video_config:
+  sdedit_strengths: [0.4, 0.5]
+  output_folder: "3d_result/doll/stage3_optimization/go_with_flow"
+
+
+
+optimization_config:
+  num_inference_steps: 201
+  num_inference_steps_bg: 201
+  num_inference_steps_semi_round: 201
+  camera_list: [83, 121, 159]
+  video_with_flow: 3d_result/doll/stage3_optimization/go_with_flow
+  sam_prompt: [[[640, 692]], [[640, 692]], [[640, 692]]]
+
+  front_l1_loss_weight: 2
+  front_ssim_loss_weight: 2
+  other_l1_loss_weight: 0.5
+  other_ssim_loss_weight: 0.5
+  sim_loss_weight: 100
+
+  round_config:
+    - round: 1
+      sdedit_strength: [0.4, 0.65, 0.4]
+      bg_sdedit_strength: [0.4,  0.65,  0.4]
+      # sdedit_strength: [0.65, 0.75, 0.65]
+      # bg_sdedit_strength: [0.65,  0.75,  0.65]
+      prompt: "A doll is pushed to the right."
+    - round: 2
+      sdedit_strength: [0.4, 0.65, 0.5]
+      bg_sdedit_strength: [0.4,  0.65,  0.5]
+      prompt: "A doll is pushed to the left."
+
+    - round: 3conda activate cosmos-predict1
+      sdedit_strength: [0.4, 0.65, 0.40]
+      bg_sdedit_strength: [0.4,  0.65,  0.40]
+      prompt: "A doll is pushed to the right."
+
+  wan_prompt: "A doll is pushed to the left."
+
+
+
+
+
+
