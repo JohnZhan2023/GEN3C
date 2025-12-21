@@ -33,7 +33,7 @@ def load_custom_particles(config, round_num):
     find the pt file starting with generative_simulation and sort
     return a list [dict,dict,dict,...]
     """
-    pt_file = os.path.join(config['work_dir'], "generative_simulation", f'round_{round_num-1}.pt')
+    pt_file = os.path.join(config['work_dir'], "stage3_optimization", "generative_simulation", f'round_{round_num-1}.pt')
 
     result = torch.load(pt_file)
     return result
@@ -43,7 +43,7 @@ def main(config_path, round_num):
     gs.init(backend=gs.cuda)
     if round_num > 1:
         generative_simulation = load_custom_particles(config, round_num)
-        phys_dir = os.path.join(config['work_dir'], 'physical_params', f"round_{round_num-1}")
+        phys_dir = os.path.join(config['work_dir'], 'stage2_forwardpass', 'physical_params', f"round_{round_num-1}")
         particles_info = load_physical_params(phys_dir, 384)
     else:
         generative_simulation = None

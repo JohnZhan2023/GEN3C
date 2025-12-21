@@ -203,7 +203,7 @@ def run(args):
     camera_id = 159  # 固定在159位置的相机
     
     # 创建输出目录
-    output_dir = os.path.join(work_dir, "render_complete_scene")
+    output_dir = os.path.join(work_dir, "stage3_optimization", "render_complete_scene")
     os.makedirs(output_dir, exist_ok=True)
     
     # 初始化场景和固定相机

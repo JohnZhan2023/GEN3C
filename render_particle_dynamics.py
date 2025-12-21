@@ -114,7 +114,7 @@ def run(args):
     # 设置输出目录
     output_dir = args.work_dir
 
-    render_dir = os.path.join(output_dir, "render_output", f"round_{args.round_num}")
+    render_dir = os.path.join(output_dir, "stage2_forwardpass/render_output", f"round_{args.round_num}")
     os.makedirs(output_dir, exist_ok=True)
 
     T = 49  # 总帧数

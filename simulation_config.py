@@ -174,6 +174,59 @@ def tilt_tumbler(pos, vel, t, i):
     
     return acceleration
 
+@ti.func
+def clay_wind_1(pos, vel, t, i):
+    # 风力参数设置
+    wind_center = ti.Vector([0.0, 0, 1.0], dt=gs.ti_float)  # 风力中心位置
+    wind_radius = 2.0   # 风力影响半径
+    
+    # 计算距离
+    dist = (pos - wind_center).norm()
+    acceleration = ti.Vector.zero(gs.ti_float, 3)
+    if dist < wind_radius:
+        falloff = 1.0 - (dist / wind_radius)
+        falloff = falloff * falloff  # 二次衰减
+        wind_x_strength = 100.0  # 恒定风力强度
+        wind_x = ti.Vector([0.0, 0.0, -1.0], dt=gs.ti_float)
+        force_x = wind_x * wind_x_strength * falloff
+        acceleration = force_x
+    return acceleration
+
+@ti.func
+def clay_wind_2(pos, vel, t, i):
+    # 风力参数设置
+    wind_center = ti.Vector([0.0, 0, 1.0], dt=gs.ti_float)  # 风力中心位置
+    wind_radius = 2.0   # 风力影响半径
+    
+    # 计算距离
+    dist = (pos - wind_center).norm()
+    acceleration = ti.Vector.zero(gs.ti_float, 3)
+    if dist < wind_radius:
+        falloff = 1.0 - (dist / wind_radius)
+        falloff = falloff * falloff  # 二次衰减
+        wind_x_strength = 50.0  # 恒定风力强度
+        wind_x = ti.Vector([1.0, 1.0, 0.0], dt=gs.ti_float)
+        force_x = wind_x * wind_x_strength * falloff
+        acceleration = force_x
+    return acceleration
+
+@ti.func
+def clay_wind_3(pos, vel, t, i):
+    # 风力参数设置
+    wind_center = ti.Vector([0.0, 0, 1.0], dt=gs.ti_float)  # 风力中心位置
+    wind_radius = 2.0   # 风力影响半径
+    
+    # 计算距离
+    dist = (pos - wind_center).norm()
+    acceleration = ti.Vector.zero(gs.ti_float, 3)
+    if dist < wind_radius:
+        falloff = 1.0 - (dist / wind_radius)
+        falloff = falloff * falloff  # 二次衰减
+        wind_x_strength = 150.0  # 恒定风力强度
+        wind_x = ti.Vector([-1.0, -1.0, -1.0], dt=gs.ti_float)
+        force_x = wind_x * wind_x_strength * falloff
+        acceleration = force_x
+    return acceleration
 
 
 def config_scene_3d(config, scene_3d):
@@ -1524,4 +1577,54 @@ def config_scene_3d(config, scene_3d):
         )
 
 
+        return scene
+    elif config["scene_name"] == "clay":
+        sim_config = config['simulator_config']
+        min_bound = tuple(float(x) for x in sim_config['min_bound'])
+        max_bound = tuple(float(x) for x in sim_config['max_bound'])
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt = float(sim_config['dt']),
+                substeps = int(sim_config['substeps']),
+                gravity = (0, 0, -9.8),
+            ),
+            mpm_options = gs.options.MPMOptions(
+                lower_bound = min_bound,
+                upper_bound = max_bound,
+                grid_density = sim_config['grid_density'],
+                particle_size = float(sim_config['particle_size']),
+                gravity = (0, 0, -9.8),
+            ),
+        )
+
+        clay = scene.add_entity(
+            material = gs.materials.MPM.Snow(
+
+            ),
+            morph = gs.morphs.Mesh(file=scene_3d.mesh_path),
+        )
+        plane = scene.add_entity(
+            material = gs.materials.Rigid(
+            ),
+            morph = gs.morphs.Plane(
+                pos = (0, 0, -0.25),
+                euler = (0, 10, 0),
+            ),
+        )
+        if scene_3d.round_num == 1:
+            # add wind 
+            force_field = gs.force_fields.Custom(clay_wind_1)
+            force_field.activate()
+            scene.add_force_field(force_field=force_field)
+        elif scene_3d.round_num == 2:
+            # add wind 
+            force_field = gs.force_fields.Custom(clay_wind_2)
+            force_field.activate()
+            scene.add_force_field(force_field=force_field)
+        elif scene_3d.round_num == 3:
+            # add wind 
+            force_field = gs.force_fields.Custom(clay_wind_3)
+            force_field.activate()
+            scene.add_force_field(force_field=force_field)
         return scene

@@ -111,7 +111,7 @@ class Config:
     # Turn on another SH degree every this steps
     sh_degree_interval: int = 1000
     # Initial opacity of GS
-    init_opa: float = 0.5  # 初始化为0.5，这样更容易学习
+    init_opa: float = 0.8  # 初始化为0.5，这样更容易学习
     # Initial scale of GS for each entity
     init_scales: Optional[List[float]] = None
     # Default initial scale of GS (used if init_scales is not provided)
@@ -224,8 +224,7 @@ def load_physical_params(work_dir: str, round: int) -> List[torch.Tensor]:
             break
             
         params_path = os.path.join(entity_dir, "0000.npy")
-        if not os.path.exists(params_path):
-            break
+
             
         params = np.load(params_path)
         if os.path.exists(os.path.join(entity_dir, "0000_normals.npy")):
@@ -319,17 +318,12 @@ def create_splats_with_optimizers(
             quats = torch.rand((len(points), 4))
             opacities = torch.logit(torch.full((len(points),), init_opacity))
             # 初始化为灰色 (RGB: 0.5, 0.5, 0.5)
-            if entity_idx == 1:
-                rgbs = torch.full((len(points), 3), 1.0) #(170,150,120)
-                rgbs[:, 0] = 170/255.0
-                rgbs[:, 1] = 150/255.0
-                rgbs[:, 2] = 120/255.0
-            else:
-                # 初始化为天蓝色 (RGB: 135, 206, 235)
+            if entity_idx == 0:
+                # 初始化为棕色 (RGB: 139, 69, 19) 更接近标准brown
                 rgbs = torch.full((len(points), 3), 1.0)
-                rgbs[:, 0] = 135/255.0
-                rgbs[:, 1] = 206/255.0
-                rgbs[:, 2] = 235/255.0
+                rgbs[:, 0] = 139 / 255.0
+                rgbs[:, 1] = 69 / 255.0
+                rgbs[:, 2] = 19 / 255.0
             
             colors = torch.zeros((len(points), (sh_degree + 1) ** 2, 3))
             colors[:, 0, :] = rgb_to_sh(rgbs)
@@ -437,9 +431,9 @@ class Runner:
         feature_dim = 32 if cfg.app_opt else None
         # Load physical parameters if available
 
-        work_list = cfg.result_dir.split("/")[:-1]
+        work_list = cfg.result_dir.split("/")[:-2]
         work_dir = "/".join(work_list)
-        self.physical_params = load_physical_params(work_dir, 1)
+        self.physical_params = load_physical_params(work_dir+"/stage2_forwardpass", 1)
 
         self.splats, self.optimizers = create_splats_with_optimizers(
             self.parser,
@@ -567,11 +561,11 @@ class Runner:
             )
 
         # load the background gs
-        bg_gs_path = os.path.join(work_dir, "background/background.pt")
+        bg_gs_path = os.path.join(work_dir, "stage1_reconstruction/background/background.pt")
         self.bg_splats = torch.load(bg_gs_path)["splats"]
         
         # 加载前景高斯点并根据rate添加部分到背景中
-        fg_gs_path = os.path.join(work_dir, "foreground/foreground.pt")
+        fg_gs_path = os.path.join(work_dir, "stage1_reconstruction/foreground/foreground.pt")
         if os.path.exists(fg_gs_path):
             fg_splats = torch.load(fg_gs_path)["splats"]
             
@@ -1273,8 +1267,8 @@ def load_yaml_config(config_path: str) -> Dict:
 def update_config_from_yaml(cfg: Config, yaml_config: Dict) -> Config:
     """用YAML配置更新Config对象"""
     # 更新关键参数
-    cfg.data_dir = yaml_config["work_dir"]+"/3d"
-    cfg.result_dir = yaml_config["work_dir"]+"/3d"
+    cfg.data_dir = yaml_config["work_dir"]+"/stage1_reconstruction/3d"
+    cfg.result_dir = yaml_config["work_dir"]+"/stage1_reconstruction/3d"
     cfg.bottom_threshold = yaml_config["simulator_config"]["lift_height"]
     cfg.sub_gaussian = yaml_config["sub-gaussian"]
     # 获取每个实体的init_scale

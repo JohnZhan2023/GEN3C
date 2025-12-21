@@ -14,8 +14,6 @@ python simple_trainer_2dgs_seg.py --config examples/configs/clay.yaml
 
 python segment_gaussians.py --config_path examples/configs/clay.yaml
 
-python demo.py --image_path /viscam/projects/neural_wind_tunnel/Wonderplay2/examples/imgs/clay/clay.png
-
 conda activate genesis
 python simulation.py --config examples/configs/clay.yaml
 
@@ -26,6 +24,6 @@ python render_particle_dynamics.py --config examples/configs/clay.yaml
 
 python run_video_model_v2.py --config examples/configs/clay.yaml
 
-python run_optim_4d_v2.py --config examples/configs/clay.yaml --semi_round True --round_num 1
+python run_optim_4d_v2.py --config examples/configs/clay.yaml  --round_num 1
 python run_optim_4d_v2.py --config examples/configs/clay.yaml --round_num 2 --semi_round True
 python run_optim_4d_v2.py --config examples/configs/clay.yaml --semi_round True --round_num 3

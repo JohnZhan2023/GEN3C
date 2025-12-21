@@ -8,7 +8,7 @@ sub-gaussian: 0
 optimize_bg_dynamics: False
 enable_move: True
 
-rate: 0
+rate: -0.95
 
 
 gen3c_config:
@@ -32,31 +32,32 @@ segment_config:
 simulator_config:
   vis_frequency: 8
   mesh_config:
-    voxel_length: 0.005
-    sdf_trunc_factor: 2.0
+    voxel_length: 0.01
+    sdf_trunc_factor: 8.0
     depth_trunc: 20.0
     fill_holes: True
-  min_bound: [-1.000, -3.0, -1.2]
-  max_bound: [1.0, 3.0, 3.0]
+  min_bound: [-0.500, -1.0, -0.7]
+  max_bound: [2.5, 1.5, 1.0]
   lift_height: 0
   tilt_angle: 0
-  camera_pos: [-1.5, 0.0, -0.8]
+  camera_pos: [-2, 0.0, 0.8]
+  grid_density: 32
   # dt: 16e-4
   # dt: 16e-4
-  dt: 6e-4
+  dt: 3e-4
   substeps: 10
   simulation_entity_id: [0]
   T: 392
   bottom_threshold: -100.0
-  camera_list: [121]
+  camera_list: [83, 159]
 
-  particle_size: 0.002
+  particle_size: 0.01
 
   entities:
     - type: "clay"
-      init_scale: 0.0016
-      enable_move: True
-      is_rigid_body: True
+      init_scale: 0.006
+      enable_move: False
+      is_rigid_body: False
       material:
         type: "PBD"
         rho: 2000.0            # 密度
@@ -66,8 +67,8 @@ simulator_config:
 
 
 video_config:
-  sdedit_strengths: [0.75]
-  output_folder: "3d_result/clay/go_with_flow"
+  sdedit_strengths: [0.4, 0.5]
+  output_folder: "3d_result/clay/stage3_optimization/go_with_flow"
 
 
 
@@ -76,7 +77,7 @@ optimization_config:
   num_inference_steps_bg: 201
   num_inference_steps_semi_round: 201
   camera_list: [83, 121, 159]
-  video_with_flow: 3d_result/clay/go_with_flow
+  video_with_flow: 3d_result/clay/stage3_optimization/go_with_flow
   sam_prompt: [[[640, 692]], [[640, 692]], [[640, 692]]]
 
   front_l1_loss_weight: 2
@@ -87,20 +88,20 @@ optimization_config:
 
   round_config:
     - round: 1
-      sdedit_strength: [0.4, 0.5, 0.4]
-      bg_sdedit_strength: [0.4,  0.5,  0.4]
+      sdedit_strength: [0.4, 0.65, 0.4]
+      bg_sdedit_strength: [0.4,  0.65,  0.4]
       # sdedit_strength: [0.65, 0.75, 0.65]
       # bg_sdedit_strength: [0.65,  0.75,  0.65]
-      prompt: "A rotating clay falls on the desk"
+      prompt: "A cylinder made of soft pottery clay is collapsing downwards onto a desk surface."
     - round: 2
-      sdedit_strength: [0.35, 0.6, 0.35]
-      bg_sdedit_strength: [0.35,  0.6,  0.35]
-      prompt: "An clay is rolling on the table."
+      sdedit_strength: [0.4, 0.65, 0.5]
+      bg_sdedit_strength: [0.4,  0.65,  0.5]
+      prompt: "A cylinder made of soft pottery clay is collapsing downwards as it is pushed to the left across a desk surface."
 
     - round: 3
-      sdedit_strength: [0.40, 0.60, 0.40]
-      bg_sdedit_strength: [0.40,  0.60,  0.40]
-      prompt: "An red clay is pushed forward on the table."
+      sdedit_strength: [0.4, 0.65, 0.40]
+      bg_sdedit_strength: [0.4,  0.65,  0.40]
+      prompt: "A lump of soft pottery clay is being pushed to the right across a desk surface."
 
   wan_prompt: "A rotating clay falls on the desk while camera moving left. Then the clay is pushed forward on the table while camera moving right. Finally, the clay is pulled backward on the table while camera moving left while camera moving right."
 

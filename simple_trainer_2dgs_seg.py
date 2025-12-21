@@ -19,7 +19,7 @@ import torch.nn.functional as F
 import tqdm
 import tyro
 import viser
-from datasets.colmap import Dataset, Parser, Parser_SVC
+from datasets.colmap import Dataset, Parser
 from datasets.traj import generate_interpolated_path
 from torch import Tensor
 from torch.utils.tensorboard import SummaryWriter
@@ -198,7 +198,7 @@ class Config:
 
 
 def create_splats_with_optimizers(
-    parser: Union[Parser, Parser_SVC], 
+    parser: Union[Parser], 
     init_type: str = "sfm",
     init_num_pts: int = 100_000,
     init_extent: float = 3.0,
@@ -345,7 +345,7 @@ class Runner:
 
         work_list = cfg.result_dir.split("/")[:-1]
         work_dir = "/".join(work_list)
-        cam_pose = os.path.join(work_dir, "stage1_reconstruction", "camera_pose")
+        cam_pose = os.path.join(work_dir, "camera_pose")
 
         images_order = self.parser.image_names
         unordered_camtoworlds = self.parser.camtoworlds

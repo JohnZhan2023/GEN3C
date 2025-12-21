@@ -161,10 +161,10 @@ def main_cut_and_drag(args):
         if camera_id == 121:
             image = f"examples/imgs/{args.scene_name}/{args.scene_name}.png"
         else:
-            image = os.path.join(args.input_folder, f"3d/images/{camera_id:06d}.jpg")
+            image = os.path.join(args.input_folder, f"stage1_reconstruction/3d/images/{camera_id:06d}.jpg")
         if args.round_num > 1:
             id = args.whole_camera_list.index(camera_id)
-            image = os.path.join(args.input_folder, f"go_with_flow/round_{args.round_num-1}/render_video_{camera_id}_flow/sdedit_{args.pre_sdedit_strengths[id]:.3f}/without_mask/output/0048.png")
+            image = os.path.join(args.input_folder, f"stage3_optimization/go_with_flow/round_{args.round_num-1}/render_video_{camera_id}_flow/sdedit_{args.pre_sdedit_strengths[id]:.3f}/without_mask/output/0048.png")
 
         # image = "3d_result/tea_pot/go_with_flow/round_1/render_video_121_flow/sdedit_0.550/without_mask/output/0048.png"
         # print("load image from: ",image)
@@ -236,9 +236,14 @@ def main():
         print("prompt: ", args.prompt)
         args.scene_name = config["scene_name"]
         for camera_id in camera_list:
-            input_flow_list.append(os.path.join(args.input_folder, 'render_output', f'round_{args.round_num}', f'render_video_{camera_id}_flow'))
-            input_video_list.append(os.path.join(args.input_folder, 'render_output', f'round_{args.round_num}', f'render_video_{camera_id}.mp4'))
-            output_folder = os.path.join(args.input_folder, 'go_with_flow', f'round_{args.round_num}')
+            input_flow_list.append(os.path.join(args.input_folder, 'stage2_forwardpass', 'render_output', f'round_{args.round_num}', f'render_video_{camera_id}_flow'))
+            if camera_id == 121:
+                input_video_list.append(os.path.join(args.input_folder, 'stage2_forwardpass', 'render_output', f'round_{args.round_num}', f'render_video_{camera_id}.mp4'))
+            elif camera_id == 83:
+                input_video_list.append(os.path.join(args.input_folder, 'stage3_optimization', 'optimization_render', f'round_{args.round_num}', f'render_video_0200_0.mp4'))
+            elif camera_id == 159:
+                input_video_list.append(os.path.join(args.input_folder, 'stage3_optimization', 'optimization_render', f'round_{args.round_num}', f'render_video_0200_2.mp4'))
+            output_folder = os.path.join(args.input_folder, 'stage3_optimization', 'go_with_flow', f'round_{args.round_num}')
     for input_flow, input_video in zip(input_flow_list, input_video_list):
         args.input_flow_path = input_flow
         args.input_video_path = input_video

@@ -267,7 +267,7 @@ def main():
     if args.config_path is not None:
         with open(args.config_path, "r") as f:
             config = yaml.safe_load(f)
-        args.save_dir = config["work_dir"]
+        args.save_dir = config["work_dir"] + "/stage1_reconstruction"
         args.points = config["segment_config"]["points"]
         if "negative_points" in config["segment_config"]:
             args.negative_points = config["segment_config"]["negative_points"]

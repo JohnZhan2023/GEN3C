@@ -119,15 +119,15 @@ class GaussianModel:
         self.work_dir = work_dir
         if self.config['scene_name'] in ["jar"]:
             emitter_representation = True
-            background_gs_dir = os.path.join(work_dir, "3d/ckpts/ckpt_9999.pt")
+            background_gs_dir = os.path.join(work_dir, "stage1_reconstruction/3d/ckpts/ckpt_9999.pt")
 
         else:
             emitter_representation = False
-            background_gs_dir = os.path.join(work_dir, "background/background.pt")
+            background_gs_dir = os.path.join(work_dir, "stage1_reconstruction/background/background.pt")
         background_gs = torch.load(background_gs_dir)['splats']
         
 
-        foreground_gs_dir = os.path.join(work_dir, "foreground", "foreground.pt")
+        foreground_gs_dir = os.path.join(work_dir, "stage1_reconstruction/foreground", "foreground.pt")
         foreground_gs = torch.load(foreground_gs_dir)['splats']
         # 合并背景和前景的位置
         bg_xyz = background_gs['means'].cuda()
@@ -258,15 +258,15 @@ class GaussianModel:
             first_frame_gs_raw = []
             self.num_entities = 1
         elif not gs_representation:
-            gs_dir = os.path.join(work_dir, "3d", "ckpts")
+            gs_dir = os.path.join(work_dir, "stage1_reconstruction/3d", "ckpts")
             first_frame_gs_raw = torch.load(os.path.join(gs_dir, "ckpt_9999_rank0.pt"))['splats']
             self.num_entities = len(self.config["simulator_config"]["entities"])
         else:
-            gs_dir = os.path.join(work_dir, "foreground", "foreground.pt")
+            gs_dir = os.path.join(work_dir, "stage1_reconstruction/foreground", "foreground.pt")
             first_frame_gs_raw = torch.load(gs_dir)['splats']
             self.num_entities = 1
 
-        physical_params_dir = os.path.join(work_dir, "physical_params", f"round_1")
+        physical_params_dir = os.path.join(work_dir, "stage2_forwardpass/physical_params", f"round_1")
         self.num_frames = 49
         
         # 加载每个entity的初始物理参数
@@ -366,8 +366,8 @@ class GaussianModel:
     def load_from_work_dir_further(self, work_dir, round_num = 1):
         self.work_dir = work_dir
         # 加载上一轮的generative simulation结果
-        print("load generative simulation from ", os.path.join(work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
-        entities_data = torch.load(os.path.join(work_dir, "generative_simulation", f"round_{round_num-1}.pt"))
+        print("load generative simulation from ", os.path.join(work_dir, "stage3_optimization", "generative_simulation", f"round_{round_num-1}.pt"))
+        entities_data = torch.load(os.path.join(work_dir, "stage3_optimization", "generative_simulation", f"round_{round_num-1}.pt"))
         
         self.num_entities = len(self.config["simulator_config"]["entities"])
         # TEMPORAL FOR CAKE
@@ -375,7 +375,7 @@ class GaussianModel:
         self.entity_is_rigid = [entity.get("is_rigid_body", False) for entity in self.config["simulator_config"]["entities"]]
         
         # 加载所有帧的physical params
-        physical_params_dir = os.path.join(work_dir, "physical_params", f"round_{round_num}")
+        physical_params_dir = os.path.join(work_dir, "stage2_forwardpass", "physical_params", f"round_{round_num}")
         self.num_frames = 49
         
         # 加载每个entity的初始物理参数
@@ -837,7 +837,7 @@ class GaussianModel:
         按entity分开保存所有帧的xyz和其他参数
         """
         T = self.num_frames
-        os.makedirs(os.path.join(self.work_dir, "generative_simulation"), exist_ok=True)
+        os.makedirs(os.path.join(self.work_dir, "stage3_optimization", "generative_simulation"), exist_ok=True)
         
         # 为每个entity分别保存
         entities_data = []
@@ -898,8 +898,8 @@ class GaussianModel:
             entities_data.append(entity_data)
         
         # 保存所有entity的数据
-        torch.save(entities_data, os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
-        print("save generative simulation to ", os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt"))
+        torch.save(entities_data, os.path.join(self.work_dir, "stage3_optimization", "generative_simulation", f"round_{round_num}.pt"))
+        print("save generative simulation to ", os.path.join(self.work_dir, "stage3_optimization", "generative_simulation", f"round_{round_num}.pt"))
     #DEBUG
     def load_background(self, work_dir, round_num, add_foreground=True):
 
@@ -912,8 +912,8 @@ class GaussianModel:
         """
         self.work_dir = work_dir
         # 尝试加载特定round的背景
-        round_background_path = os.path.join(self.work_dir, "optimized_background", f"round_{round_num}", "background.pt")
-        default_background_path = os.path.join(self.work_dir, "background", "background.pt")
+        round_background_path = os.path.join(self.work_dir, "stage3_optimization", "optimized_background", f"round_{round_num}", "background.pt")
+        default_background_path = os.path.join(self.work_dir, "stage1_reconstruction", "background", "background.pt")
         
         if os.path.exists(round_background_path):
             background_path = round_background_path
@@ -928,7 +928,7 @@ class GaussianModel:
         
         # 加载前景数据（如果需要）
         if add_foreground:
-            foreground_gs_dir = os.path.join(self.work_dir, "foreground", "foreground.pt")
+            foreground_gs_dir = os.path.join(self.work_dir, "stage1_reconstruction", "foreground", "foreground.pt")
             foreground_gs = torch.load(foreground_gs_dir)['splats']
             
             # 合并背景和前景的位置
@@ -1034,7 +1034,7 @@ class GaussianModel:
         """
         直接从round_{round_num}.pt加载模拟数据并创建高斯点
         """
-        simulation_path = os.path.join(self.work_dir, "generative_simulation", f"round_{round_num}.pt")
+        simulation_path = os.path.join(self.work_dir, "stage3_optimization", "generative_simulation", f"round_{round_num}.pt")
         if not os.path.exists(simulation_path):
             raise FileNotFoundError(f"找不到模拟数据文件: {simulation_path}")
         

@@ -361,7 +361,7 @@ def run(args):
         # 设置输出目录
     output_dir = args.work_dir
 
-    render_dir = os.path.join(output_dir, "optimization_render", f"round_{args.round_num}")
+    render_dir = os.path.join(output_dir, "stage3_optimization", "optimization_render", f"round_{args.round_num}")
     os.makedirs(render_dir, exist_ok=True)
     print("output dir:", render_dir)
 
@@ -782,7 +782,7 @@ if __name__ == "__main__":
         args.work_dir = config["work_dir"]
         args.video_path = config["optimization_config"]["video_with_flow"]
         args.video_path = os.path.join(args.video_path, f"round_{args.round_num}")
-        args.output_dir = config["work_dir"]
+        args.output_dir = config["work_dir"] + "/stage3_optimization/"
         OPTIMIZE_BG_DYNAMICS = config["optimize_bg_dynamics"]
         if not args.semi_round:
             args.optimize_iterations = config["optimization_config"]["num_inference_steps"]

@@ -41,21 +41,21 @@ class Scene_3d:
                  ):
         # read the gaussian
         self.work_dir = work_dir
-        self.foreground_path = os.path.join(work_dir, "foreground/foreground.pt")
-        self.background_path = os.path.join(work_dir, "background/background.pt")
-        self.merged_gs = os.path.join(work_dir, "final_ckpt.pt")
-        self.mesh_dir = os.path.join(work_dir, "mesh_output")
-        self.simulation_dir = os.path.join(work_dir, "simulation")
-        self.gaussians_dir = os.path.join(work_dir, "gaussians")
-        self.render_dir = os.path.join(work_dir, "render_output")
-        self.scene_info_path = os.path.join(work_dir, "scene_info.json")  # 添加场景信息路径
+        self.foreground_path = os.path.join(work_dir, "stage1_reconstruction/foreground/foreground.pt")
+        self.background_path = os.path.join(work_dir, "stage1_reconstruction/background/background.pt")
+        self.merged_gs = os.path.join(work_dir, "stage1_reconstruction/final_ckpt.pt")
+        self.mesh_dir = os.path.join(work_dir, "stage2_forwardpass/mesh_output")
+        self.simulation_dir = os.path.join(work_dir, "stage2_forwardpass/simulation")
+        self.gaussians_dir = os.path.join(work_dir, "stage2_forwardpass/gaussians")
+        self.render_dir = os.path.join(work_dir, "stage2_forwardpass/render_output")
+        self.scene_info_path = os.path.join(work_dir, "stage2_forwardpass/scene_info.json")  # 添加场景信息路径
         self.mesh_path = os.path.join(self.mesh_dir, "mesh_postprocessed.obj")
         self.config = config
         self.round_num = round_num
         if round_num == 1:
-            self.physical_params_dir = os.path.join(work_dir, "physical_params", "round_1")
+            self.physical_params_dir = os.path.join(work_dir, "stage2_forwardpass/physical_params", "round_1")
         else:
-            self.physical_params_dir = os.path.join(work_dir, "physical_params", f"round_{round_num}")
+            self.physical_params_dir = os.path.join(work_dir, "stage2_forwardpass/physical_params", f"round_{round_num}")
         self.bottom_threshold = bottom_threshold
         # ensure the directory exists
         os.makedirs(self.mesh_dir, exist_ok=True)
@@ -77,16 +77,16 @@ class Scene_3d:
         foreground_gs = None
         foreground_gs = torch.load(self.foreground_path)
         foreground_gs = foreground_gs['splats']
-        # mesh, _ = tsdf_reconstruction_from_saved_data(
-        #     work_dir=self.work_dir,
-        #     output_dir=self.mesh_dir,
-        #     bottom_threshold=self.bottom_threshold,
-        #     voxel_length=self.config['simulator_config']['mesh_config']['voxel_length'],
-        #     sdf_trunc_factor=self.config['simulator_config']['mesh_config']['sdf_trunc_factor'],
-        #     depth_trunc=self.config['simulator_config']['mesh_config']['depth_trunc'],
-        #     fill_holes=self.config['simulator_config']['mesh_config']['fill_holes'],
-        # )
-        # self.mesh = mesh
+        mesh, _ = tsdf_reconstruction_from_saved_data(
+            work_dir=os.path.join(self.work_dir, "stage1_reconstruction"),
+            output_dir=self.mesh_dir,
+            bottom_threshold=self.bottom_threshold,
+            voxel_length=self.config['simulator_config']['mesh_config']['voxel_length'],
+            sdf_trunc_factor=self.config['simulator_config']['mesh_config']['sdf_trunc_factor'],
+            depth_trunc=self.config['simulator_config']['mesh_config']['depth_trunc'],
+            fill_holes=self.config['simulator_config']['mesh_config']['fill_holes'],
+        )
+        self.mesh = mesh
 
         # 2. get the mapping
         if foreground_gs is None:
@@ -196,7 +196,7 @@ class Scene_3d:
             width: 图像宽度
             height: 图像高度
         """
-        load_dir = os.path.join(self.work_dir, "camera_pose")
+        load_dir = os.path.join(self.work_dir, "stage1_reconstruction", "camera_pose")
         camera_list = []
         for img_id in img_ids:
             load_path = os.path.join(load_dir, f"camera_{img_id:04d}.npz")  

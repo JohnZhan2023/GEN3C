@@ -4,5 +4,5 @@ CUDA_VISIBLE_DEVICES=0 python gsplat/examples/simple_viewer_2dgs.py \
 
 
 CUDA_VISIBLE_DEVICES=0 python gsplat/examples/simple_viewer.py \
-    --ckpt 3d_result/venice/foreground/foreground.pt  \
+    --ckpt 3d_result/clay/stage1_reconstruction/3d/ckpts/ckpt_9999.pt  \
     --port 8080

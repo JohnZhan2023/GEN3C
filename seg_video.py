@@ -163,7 +163,6 @@ def propagate_mask_from_first_frame(video_path, first_frame_mask_path, sam2_pred
         print(f"完成mask传播，共处理 {len(masks_dict)} 帧")
         return masks_dict
 
-
 def save_results(video_path, masks_dict, output_dir, sky = False):
     """保存分割结果，包括视频和二值mask"""
     print("正在保存结果...")
@@ -172,18 +171,31 @@ def save_results(video_path, masks_dict, output_dir, sky = False):
     os.makedirs(output_dir, exist_ok=True)
     if not sky:
         mask_dir = os.path.join(output_dir, "stage1_reconstruction/3d/masks")
+        # 定义视频保存路径
+        output_path = os.path.join(output_dir, "stage1_reconstruction/segmentation_result.mp4")
     else:
         mask_dir = os.path.join(output_dir, "stage1_reconstruction/3d/sky_masks")
+        output_path = os.path.join(output_dir, "sky_segmentation_result.mp4")
     os.makedirs(mask_dir, exist_ok=True)
     
-    # 读取视频
+    # 读取视频获取参数
     cap = cv2.VideoCapture(video_path)
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    fps = int(cap.get(cv2.CAP_PROP_FPS))
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    if fps <= 0: fps = 24 # 防止获取不到fps的情况
     
+    # --- 修复核心：初始化 out 对象 ---
+    fourcc = cv2.VideoWriter_fourcc(*'mp4v') # 或者使用 'avc1'
+    out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
+    # -------------------------------
+
     # 处理每一帧
-    for frame_idx in tqdm(range(len(masks_dict)), desc="保存视频和mask"):
+    # 注意：这里使用 range(len(masks_dict)) 可能会有问题，因为 masks_dict 的 key 是 frame_idx
+    # 建议遍历视频直到结束，或者根据 masks_dict 的最大索引遍历
+    num_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    
+    for frame_idx in tqdm(range(num_frames), desc="保存视频和mask"):
         ret, frame = cap.read()
         if not ret:
             break
@@ -192,33 +204,30 @@ def save_results(video_path, masks_dict, output_dir, sky = False):
             # 获取mask并确保它是2D的
             mask = masks_dict[frame_idx]
             if mask.ndim == 3:
-                mask = mask[0]  # 取第一个通道
+                mask = mask[0]
             
             # 调整mask大小以匹配视频帧
             if mask.shape[:2] != (height, width):
                 mask = cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
             
             # 创建二值mask
-            foreground_mask = (mask > 0).astype(np.uint8) * 255  # 前景mask
-            erode_pixels = 0  # 腐蚀像素数
-            # 对前景mask进行腐蚀操作
-            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (erode_pixels*2+1, erode_pixels*2+1))
-            foreground_mask = cv2.erode(foreground_mask, kernel, iterations=1)
-            # rot the foreground mask for rot_pixels
-
+            foreground_mask = (mask > 0).astype(np.uint8) * 255
             
-            # 保存二值mask
+            # 保存二值mask图片
             cv2.imwrite(os.path.join(mask_dir, f"{frame_idx:03d}.png"), foreground_mask)
             
-            # 创建彩色mask用于可视化
+            # 创建彩色叠加层用于视频可视化
             colored_mask = np.zeros_like(frame)
-            colored_mask[foreground_mask > 0] = [0, 255, 0]  # 绿色前景
+            if not sky:
+                colored_mask[foreground_mask > 0] = [0, 255, 0]  # 前景用绿色
+            else:
+                colored_mask[foreground_mask > 0] = [255, 0, 0]  # 天空用蓝色
             
             # 将mask叠加到原始帧上
-            alpha = 0.5  # 透明度
+            alpha = 0.5
             frame = cv2.addWeighted(frame, 1, colored_mask, alpha, 0)
         
-        # 写入帧
+        # 写入视频帧
         out.write(frame)
     
     # 释放资源
@@ -226,7 +235,6 @@ def save_results(video_path, masks_dict, output_dir, sky = False):
     out.release()
     
     print(f"视频已保存到: {output_path}")
-
 
 def load_colmap_cameras(colmap_dir):
     """加载COLMAP相机参数"""
