@@ -15,6 +15,7 @@ python simple_trainer_2dgs_seg.py --config examples/configs/doll.yaml
 python segment_gaussians.py --config_path examples/configs/doll.yaml
 
 conda activate genesis
+unset LD_LIBRARY_PATH
 python simulation.py --config examples/configs/doll.yaml
 
 python simple_trainer_3dgs_dev.py --config examples/configs/doll.yaml 
@@ -28,11 +29,11 @@ python run_optim_4d_v2.py --config examples/configs/doll.yaml  --round_num 1
 python run_optim_4d_v2.py --config examples/configs/doll.yaml --round_num 2 --semi_round True
 python run_optim_4d_v2.py --config examples/configs/doll.yaml --semi_round True --round_num 3
 
-python sdedit_optimize.py --input_video 3d_result/doll/stage3_optimization/render_complete_scene/complete_scene.mp4 \
+python sdedit_optimize.py --input_video 3d_result/doll/render_complete_scene/complete_scene.mp4 \
     --output_dir 3d_result/doll/demo \
-    --prompt "A clay is pushed to the right." \
-    --prev_segment_sdedit_strength 0.5 \
-    --sdedit_strength 0.55 \
+    --prompt "A hyacinth blown by wind, its silk hem sways clearly" \
+    --prev_segment_sdedit_strength 0.75 \
+    --sdedit_strength 0.76 \
     --segments 3
 
 python merge_videos.py --video1 3d_result/clay/demo/segment_1/sdedit_0.450.mp4 --video2 3d_result/clay/demo/segment_2/sdedit_0.500.mp4 --video3 3d_result/clay/demo/segment_3/sdedit_0.600.mp4 --output 3d_result/clay/demo/final_merged_video.mp4

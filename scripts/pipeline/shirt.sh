@@ -24,16 +24,17 @@ python render_particle_dynamics.py --config examples/configs/shirt.yaml
 
 python run_video_model_v2.py --config examples/configs/shirt.yaml
 
-python run_optim_4d_v2.py --config examples/configs/shirt.yaml  --round_num 1
+python run_optim_4d_v2.py --config examples/configs/shirt.yaml  --round_num 1 --semi_round True
 python run_optim_4d_v2.py --config examples/configs/shirt.yaml --round_num 2 --semi_round True
 python run_optim_4d_v2.py --config examples/configs/shirt.yaml --semi_round True --round_num 3
 
 python sdedit_optimize.py --input_video 3d_result/shirt/stage3_optimization/render_complete_scene/complete_scene.mp4 \
     --output_dir 3d_result/shirt/demo \
-    --prompt "A shirt is pushed to the right." \
-    --prev_segment_sdedit_strength 0.5 \
-    --sdedit_strength 0.55 \
+    --prompt "A white short-sleeve shirt hanging on a bamboo pole, blown left by wind, clear fabric folds" \
+    --prev_segment_sdedit_strength 0.7 \
+    --sdedit_strength 0.73 \
     --segments 3
 
 python merge_videos.py --video1 3d_result/clay/demo/segment_1/sdedit_0.450.mp4 --video2 3d_result/clay/demo/segment_2/sdedit_0.500.mp4 --video3 3d_result/clay/demo/segment_3/sdedit_0.600.mp4 --output 3d_result/clay/demo/final_merged_video.mp4
 # --prompt "A clay is pushed to the left, background static." \
+    # --prompt "A white short-sleeve shirt hanging on a bamboo pole, blown right by wind, clear fabric folds" \

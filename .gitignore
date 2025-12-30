@@ -10,6 +10,7 @@ submodules/Depth-Anything
 submodules/depth-diff-gaussian-rasterization-min
 submodules/diff-gaussian-rasterization-main
 submodules/Hunyuan3D-2
+submodules/simple_knn_illustration
 submodules/LightGlue
 pytorch3d/
 Genesis/

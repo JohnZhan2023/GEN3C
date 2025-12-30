@@ -8,7 +8,7 @@ sub-gaussian: 0
 optimize_bg_dynamics: False
 enable_move: True
 
-rate: -0.95
+rate: 0
 
 
 gen3c_config:
@@ -36,15 +36,15 @@ simulator_config:
     sdf_trunc_factor: 8.0
     depth_trunc: 20.0
     fill_holes: True
-  min_bound: [-0.500, -1.0, -0.7]
-  max_bound: [2.5, 1.5, 1.0]
+  min_bound: [-3.00, -3.0, -1.7]
+  max_bound: [0.5, 0, 1.0]
   lift_height: 0
   tilt_angle: 0
-  camera_pos: [-2, 0.0, 0.8]
+  camera_pos: [-3, -3.0, 0.0]
   grid_density: 32
   # dt: 16e-4
   # dt: 16e-4
-  dt: 3e-4
+  dt: 1e-2
   substeps: 10
   simulation_entity_id: [0]
   T: 392
@@ -55,8 +55,8 @@ simulator_config:
 
   entities:
     - type: "shirt"
-      init_scale: 0.006
-      enable_move: False
+      init_scale: 0.01
+      enable_move: True
       is_rigid_body: False
       material:
         type: "PBD"
@@ -67,7 +67,7 @@ simulator_config:
 
 
 video_config:
-  sdedit_strengths: [0.4, 0.5]
+  sdedit_strengths: [0.5, 0.4]
   output_folder: "3d_result/shirt/stage3_optimization/go_with_flow"
 
 
@@ -88,19 +88,19 @@ optimization_config:
 
   round_config:
     - round: 1
-      sdedit_strength: [0.4, 0.65, 0.4]
-      bg_sdedit_strength: [0.4,  0.65,  0.4]
+      sdedit_strength: [0.5, 0.55, 0.4]
+      bg_sdedit_strength: [0.5,  0.55,  0.4]
       # sdedit_strength: [0.65, 0.75, 0.65]
       # bg_sdedit_strength: [0.65,  0.75,  0.65]
-      prompt: "A shirt is pushed to the right."
+      prompt: "A shirt is blown by the wind."
     - round: 2
       sdedit_strength: [0.4, 0.65, 0.5]
       bg_sdedit_strength: [0.4,  0.65,  0.5]
       prompt: "A shirt is pushed to the left."
 
     - round: 3conda activate cosmos-predict1
-      sdedit_strength: [0.4, 0.65, 0.40]
-      bg_sdedit_strength: [0.4,  0.65,  0.40]
+      sdedit_strength: [0.5, 0.65, 0.50]
+      bg_sdedit_strength: [0.5,  0.65,  0.50]
       prompt: "A shirt is pushed to the right."
 
   wan_prompt: "A shirt is pushed to the left."

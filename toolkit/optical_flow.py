@@ -133,13 +133,7 @@ def render_optical_flow(camera, gs, prev_gs = None):
 
 
 def render_optical_flow_2(camera, gs, prev_gs = None):
-    # 降采样到6万个点
-    # max_points = 60000
-    # if gs['means'].shape[0] > max_points:
-    #     indices = torch.randperm(gs['means'].shape[0], device=gs['means'].device)[:max_points]
-    #     gs = {k: v[indices] if torch.is_tensor(v) and v.shape[0] == gs['means'].shape[0] else v for k, v in gs.items()}
-    #     if prev_gs is not None:
-    #         prev_gs = {k: v[indices] if torch.is_tensor(v) and v.shape[0] == prev_gs['means'].shape[0] else v for k, v in prev_gs.items()}
+
     viewmatrix, full_proj_transform, fovx, fovy, campos= camera.get_graphics_camera()
     height, width = camera.height, camera.width
     tanfovx = math.tan(fovx * 0.5)

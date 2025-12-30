@@ -67,7 +67,7 @@ def main(config_path, round_num):
     )
 
     scene.build()
-    scene.step()
+    # scene.step()
 
 
     entities = scene.entities
@@ -87,7 +87,7 @@ def main(config_path, round_num):
                     xyz = xyz[-1]
                 if config["simulator_config"]["entities"][i]["type"] == "emitter":
                     continue
-                elif config["simulator_config"]["entities"][i]["type"] == "fire":
+                elif config["simulator_config"]["entities"][i]["type"] == "fire" or config["simulator_config"]["entities"][i]["type"] == "shirt":
                     entities[i].activate()
                     new_pos = xyz + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda")
                     new_pos = new_pos.cpu().numpy()
@@ -98,7 +98,9 @@ def main(config_path, round_num):
                         new_pos
                     )
                     entities[i].set_velocity(particles_info[i][1])
+                    
                 else:
+                    # import ipdb; ipdb.set_trace()
                     entities[i].activate()
                     entities[i].set_position(xyz + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
                     # entities[i].set_velocity(generative_simulation_i['velocity'])
@@ -130,9 +132,9 @@ def main(config_path, round_num):
                 entities[i].set_qpos(qpos_final)
 
                 entities[i].set_dofs_velocity(vel_6d)
-        scene.step()
+        # scene.step()
 
-    if config['scene_name'] == "cloth":
+    if config['scene_name'] == "cloth" :
         cloth = entities[0]
         close_ratio = 0.2
         cloth_1_particles = cloth.init_particles
@@ -141,6 +143,26 @@ def main(config_path, round_num):
         for i in range(cloth_1_particles.shape[0]):
             if cloth_1_particles[i, 2] < z_threshold:
                 cloth.solver.fix_particle(i+cloth.particle_start)
+    elif config['scene_name'] == "shirt":
+        shirt = entities[0]
+        shirt_particles = shirt.init_particles
+        shirt_particles_z = shirt_particles[:, 2]
+        close_ratio = 0.8
+        z_threshold = shirt_particles_z.max() + (shirt_particles_z.min() - shirt_particles_z.max()) * (1 - close_ratio)
+        for i in range(shirt_particles.shape[0]):
+            if shirt_particles[i, 2] > z_threshold:
+                shirt.solver.fix_particle(i+shirt.particle_start)
+        scene.step()
+    elif config['scene_name'] == "doll":
+        shirt = entities[0]
+        shirt_particles = shirt.init_particles
+        shirt_particles_z = shirt_particles[:, 2]
+        close_ratio = 0.05
+        z_threshold = shirt_particles_z.max() + (shirt_particles_z.min() - shirt_particles_z.max()) * (1 - close_ratio)
+        for i in range(shirt_particles.shape[0]):
+            if shirt_particles[i, 2] < z_threshold:
+                shirt.solver.fix_particle(i+shirt.particle_start)
+        # scene.step()
                 
     elif config['scene_name'] == "flower":
         cloth = entities[0]
@@ -283,12 +305,6 @@ def main(config_path, round_num):
             else:
                 target_dofs = np.array([-4.9247e-04, -4.9065e-05,  2.8191e-05, -0.0000e+00,  0.0000e+00, -0.0000e+00])
             entity.control_dofs_position(target_dofs, None)
-
-        
-            
-
-
-
             
         ti.sync()
         if i % vis_frequency == 0:

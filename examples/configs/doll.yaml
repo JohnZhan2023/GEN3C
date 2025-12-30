@@ -18,7 +18,7 @@ gen3c_config:
   y_radius: 0.05
   z_radius: -0.3
   radius: 30
-  trajectory: "spin_left"
+  trajectory: "spin_right"
   tilt_angle: 0
   arc_scale: 0.0
 
@@ -44,7 +44,7 @@ simulator_config:
   grid_density: 32
   # dt: 16e-4
   # dt: 16e-4
-  dt: 3e-4
+  dt: 1e-3
   substeps: 10
   simulation_entity_id: [0]
   T: 392
@@ -55,8 +55,8 @@ simulator_config:
 
   entities:
     - type: "doll"
-      init_scale: 0.006
-      enable_move: False
+      init_scale: 0.005
+      enable_move: True
       is_rigid_body: False
       material:
         type: "PBD"
@@ -67,7 +67,7 @@ simulator_config:
 
 
 video_config:
-  sdedit_strengths: [0.4, 0.5]
+  sdedit_strengths: [0.55]
   output_folder: "3d_result/doll/stage3_optimization/go_with_flow"
 
 
@@ -88,19 +88,19 @@ optimization_config:
 
   round_config:
     - round: 1
-      sdedit_strength: [0.4, 0.65, 0.4]
-      bg_sdedit_strength: [0.4,  0.65,  0.4]
+      sdedit_strength: [0.55, 0.6, 0.55]
+      bg_sdedit_strength: [0.55,  0.6,  0.55]
       # sdedit_strength: [0.65, 0.75, 0.65]
       # bg_sdedit_strength: [0.65,  0.75,  0.65]
       prompt: "A doll is pushed to the right."
     - round: 2
-      sdedit_strength: [0.4, 0.65, 0.5]
-      bg_sdedit_strength: [0.4,  0.65,  0.5]
+      sdedit_strength: [0.65, 0.8, 0.65]
+      bg_sdedit_strength: [0.65,  0.8,  0.65]
       prompt: "A doll is pushed to the left."
 
     - round: 3conda activate cosmos-predict1
-      sdedit_strength: [0.4, 0.65, 0.40]
-      bg_sdedit_strength: [0.4,  0.65,  0.40]
+      sdedit_strength: [0.55, 0.65, 0.55]
+      bg_sdedit_strength: [0.55,  0.65,  0.55]
       prompt: "A doll is pushed to the right."
 
   wan_prompt: "A doll is pushed to the left."

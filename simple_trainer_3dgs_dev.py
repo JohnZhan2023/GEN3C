@@ -330,7 +330,7 @@ def create_splats_with_optimizers(
 
             # 设置学习率
             entity_means_lr = means_lr if sub_gaussian > 0 else 0.0
-            entity_scales_lr = scales_lr if sub_gaussian > 0 else 0.0
+            entity_scales_lr = scales_lr if sub_gaussian > 0 else 0.01
             
             # 添加实体参数
             params.extend([

@@ -32,7 +32,7 @@ python sdedit_optimize.py --input_video 3d_result/clay/stage3_optimization/rende
     --output_dir 3d_result/clay/demo \
     --prompt "A clay is pushed to the right." \
     --prev_segment_sdedit_strength 0.5 \
-    --sdedit_strength 0.55 \
+    --sdedit_strength 0.70 \
     --segments 3
 
 python merge_videos.py --video1 3d_result/clay/demo/segment_1/sdedit_0.450.mp4 --video2 3d_result/clay/demo/segment_2/sdedit_0.500.mp4 --video3 3d_result/clay/demo/segment_3/sdedit_0.600.mp4 --output 3d_result/clay/demo/final_merged_video.mp4

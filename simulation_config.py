@@ -8,7 +8,7 @@ import math
 @ti.func
 def force_func_clothes_two(pos, vel, t, i):
     # 风力参数设置
-    wind_center = ti.Vector([-1.0, 0, 1.0], dt=gs.ti_float)  # 风力中心位置
+    wind_center = ti.Vector([-2.0, -2, 0.0], dt=gs.ti_float)  # 风力中心位置
     wind_radius = 4.0   # 风力影响半径
     
     # 计算距离
@@ -1640,19 +1640,120 @@ def config_scene_3d(config, scene_3d):
             sim_options=gs.options.SimOptions(
                 dt       = config['simulator_config']['dt'],
                 substeps = config['simulator_config']['substeps'],
+                gravity = (0.0, 0.0, -9.8),
             ),
             pbd_options=gs.options.PBDOptions(
                 lower_bound = lower_bound,
                 upper_bound = upper_bound,
-                particle_size = float(sim_config['entities'][0]['particle_size']),
+                particle_size = float(sim_config['particle_size']),
                 gravity = (0.0, 0.0, -9.8),  
             ),
         )
         shirt = scene.add_entity(
             material = gs.materials.PBD.Cloth(
-                rho = 5.0,
-                bending_compliance = 1e-5,
+                # rho = 5.0,
+                # bending_compliance = 1e-5,
             ),
-            morph = gs.morphs.Mesh(file="3d_result/shirt/shirt_transformed.obj"),
+            morph = gs.morphs.Mesh(file="3d_result/shirt/stage1_reconstruction/shirt_transformed.obj"),
         )
+
+        if scene_3d.round_num == 1:
+            # force_func_clothes_two
+            force_field = gs.force_fields.Wind(
+                direction = (1, 1, 1),
+                strength = 5.0,
+                radius = 5.0,
+                center = (-2, -2, 0),
+            )
+            force_field.activate()
+            scene.add_force_field(
+                force_field = force_field
+            )
+        elif scene_3d.round_num ==2:
+            force_field = gs.force_fields.Wind(
+                direction = (1, 0, 1),
+                strength = 5.0,
+                radius = 5.0,
+                center = (-2, -2, 0),
+            )
+            force_field.activate()
+            scene.add_force_field(
+                force_field = force_field
+            )
+        elif scene_3d.round_num ==3:
+            force_field = gs.force_fields.Wind(
+                direction = (-1, -1, 1),
+                strength = 10.0,
+                radius = 5.0,
+                center = (-2, -2, 0),
+            )
+            force_field.activate()
+            scene.add_force_field(
+                force_field = force_field
+            )
+        return scene
+
+    elif config["scene_name"] == "doll":
+        sim_config = config['simulator_config']
+        lower_bound = tuple(float(x) for x in sim_config['min_bound'])
+        upper_bound = tuple(float(x) for x in sim_config['max_bound'])
+        
+        # 创建场景对象
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt       = config['simulator_config']['dt'],
+                substeps = config['simulator_config']['substeps'],
+                gravity = (0.0, 0.0, 0),
+            ),
+            pbd_options=gs.options.PBDOptions(
+                lower_bound = lower_bound,
+                upper_bound = upper_bound,
+                particle_size = float(sim_config['particle_size']),
+                gravity = (0.0, 0.0, 0),  
+            ),
+        )
+        doll = scene.add_entity(
+            material = gs.materials.PBD.Cloth(
+                # rho = 5.0,
+                # bending_compliance = 1e-5,
+            ),
+            morph = gs.morphs.Mesh(file="3d_result/doll/stage1_reconstruction/doll_transformed.obj"),
+        )
+        if scene_3d.round_num == 1:
+            # force_func_clothes_two
+            force_field = gs.force_fields.Wind(
+                direction = (1, 1, 1),
+                strength = 5.0,
+                radius = 5.0,
+                center = (0, 0, 0),
+            )
+            force_field.activate()
+            scene.add_force_field(
+                force_field = force_field
+            )
+        elif scene_3d.round_num == 2:
+            # force_func_clothes_two
+            force_field = gs.force_fields.Wind(
+                direction = (-1, -1, -1),
+                strength = 10.0,
+                radius = 0.5,
+                center = (0, 0, 1),
+            )
+            force_field.activate()
+            scene.add_force_field(
+                force_field = force_field
+            )
+        elif scene_3d.round_num == 3:
+            # force_func_clothes_two
+            force_field = gs.force_fields.Wind(
+                direction = (1, 0, 0),
+                strength = 20.0,
+                radius = 0.5,
+                center = (0, 0, 1),
+            )
+            force_field.activate()
+            scene.add_force_field(
+                force_field = force_field
+            )
         return scene

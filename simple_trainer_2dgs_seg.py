@@ -353,10 +353,8 @@ class Runner:
         # K = self.parser.Ks_dict[1]
         for i in range(len(unordered_camtoworlds)):
             # get the index from images_order
-            try:
-                idx = images_order.index(f"{i:06d}.jpg")
-            except:
-                continue
+            idx = images_order.index(f"{i:06d}.jpg")
+
             camtoworld = unordered_camtoworlds[idx]
             K = self.parser.Ks_dict[1]
             save_camera_params(K, camtoworld, img_id=i, save_dir=cam_pose)
