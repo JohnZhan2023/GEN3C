@@ -257,7 +257,7 @@ class GaussianModel:
         if self.config['scene_name'] in ["jar"]:
             first_frame_gs_raw = []
             self.num_entities = 1
-        elif not gs_representation:
+        elif not gs_representation and self.config['scene_name'] != "tap":
             gs_dir = os.path.join(work_dir, "stage1_reconstruction/3d", "ckpts")
             first_frame_gs_raw = torch.load(os.path.join(gs_dir, "ckpt_9999_rank0.pt"))['splats']
             self.num_entities = len(self.config["simulator_config"]["entities"])

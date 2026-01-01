@@ -8,6 +8,7 @@ tmp_mesh/
 submodules/checkpoint
 submodules/Depth-Anything
 submodules/depth-diff-gaussian-rasterization-min
+submodules/depth_diff_gaussian_rasterization_min
 submodules/diff-gaussian-rasterization-main
 submodules/Hunyuan3D-2
 submodules/simple_knn_illustration

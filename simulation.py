@@ -85,9 +85,9 @@ def main(config_path, round_num):
                 xyz = generative_simulation_i['all_frames_xyz']
                 if type(xyz) == list:
                     xyz = xyz[-1]
-                if config["simulator_config"]["entities"][i]["type"] == "emitter":
-                    continue
-                elif config["simulator_config"]["entities"][i]["type"] == "fire" or config["simulator_config"]["entities"][i]["type"] == "shirt":
+                # if config["simulator_config"]["entities"][i]["type"] == "emitter":
+                #     continue
+                if config["simulator_config"]["entities"][i]["type"] == "fire" or config["simulator_config"]["entities"][i]["type"] == "shirt":
                     entities[i].activate()
                     new_pos = xyz + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda")
                     new_pos = new_pos.cpu().numpy()
@@ -204,7 +204,8 @@ def main(config_path, round_num):
             entity = entities[0]
             current_pos = entity.get_pos().cpu().numpy()
             entity.set_pos(current_pos + direction * 0.002)
-        elif config['scene_name'] == "jar" and hasattr(scene, 'emitter'):
+        elif (config['scene_name'] == "jar" or config['scene_name'] == "tap") and hasattr(scene, 'emitter') and i > 0:
+            # 跳过第一次迭代，确保在第一次 scene.step() 之后才调用 emit
             scene.emitter.emit(**scene.emitter_config)
         elif config['scene_name'] == "dumpling" and round_num == 2:
             # current dof: [ 0.1168, -0.3334, -0.0077, -0.6911, -0.2164, -0.2139]

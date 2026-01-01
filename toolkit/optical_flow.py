@@ -1,8 +1,6 @@
 import torch
 import math
 from depth_diff_gaussian_rasterization_min import GaussianRasterizationSettings, GaussianRasterizer
-# this is the own customed in HUGS paper
-from diff_gaussian_rasterization import GaussianRasterizer as GaussianRasterizer_hugs
 import torch.nn.functional as F
 import sys
 import cv2
@@ -154,7 +152,7 @@ def render_optical_flow_2(camera, gs, prev_gs = None):
         prefiltered=False,
         debug=True  # 开启调试模式
     )
-    rasterizer = GaussianRasterizer_hugs(raster_settings=raster_settings)
+    rasterizer = GaussianRasterizer(raster_settings=raster_settings)
 
     # 1. 位置处理
     means3D = gs['means']

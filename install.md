@@ -21,7 +21,7 @@ pip install torchmetrics
 pip install scikit-learn
 pip install open3d==0.19.0
 
-cd submodules/depth-diff-gaussian-rasterization-min
+cd submodules/depth_diff_gaussian_rasterization_min
 pip install -e . --no-build-isolation
 cd ..
 cd diff-gaussian-rasterization-main

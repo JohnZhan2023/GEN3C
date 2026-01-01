@@ -8,7 +8,7 @@ sub-gaussian: 0
 optimize_bg_dynamics: False
 enable_move: True
 
-rate: -0.95
+rate: -1.0
 
 
 gen3c_config:
@@ -25,7 +25,7 @@ gen3c_config:
 
 segment_config:
   video_path: "3d_result/tap/stage1_reconstruction/merged_video.mp4"
-  points: [[700, 169]]
+  points: [[700, 212]]
   # negative_points: [[680, 552]]
 
 
@@ -36,15 +36,15 @@ simulator_config:
     sdf_trunc_factor: 8.0
     depth_trunc: 20.0
     fill_holes: True
-  min_bound: [-0.500, -1.0, -0.7]
+  min_bound: [-0.500, -1.0, -0.4]
   max_bound: [2.5, 1.5, 1.0]
   lift_height: 0
   tilt_angle: 0
-  camera_pos: [-2, 0.0, 0.8]
+  camera_pos: [-2, 0.0, 0.0]
   grid_density: 32
   # dt: 16e-4
   # dt: 16e-4
-  dt: 3e-4
+  dt: 11e-4
   substeps: 10
   simulation_entity_id: [0]
   T: 392
@@ -54,10 +54,11 @@ simulator_config:
   particle_size: 0.01
 
   entities:
-    - type: "tap"
+    - type: "emitter"
       init_scale: 0.006
       enable_move: False
       is_rigid_body: False
+      sh0: [0.792, 0.847, 0.882]
       material:
         type: "PBD"
         rho: 2000.0            # 密度
@@ -67,7 +68,7 @@ simulator_config:
 
 
 video_config:
-  sdedit_strengths: [0.4, 0.5]
+  sdedit_strengths: [0.65, 0.55]
   output_folder: "3d_result/tap/stage3_optimization/go_with_flow"
 
 
@@ -88,11 +89,11 @@ optimization_config:
 
   round_config:
     - round: 1
-      sdedit_strength: [0.4, 0.65, 0.4]
-      bg_sdedit_strength: [0.4,  0.65,  0.4]
+      sdedit_strength: [0.55, 0.75, 0.55]
+      bg_sdedit_strength: [0.55,  0.75,  0.55]
       # sdedit_strength: [0.65, 0.75, 0.65]
       # bg_sdedit_strength: [0.65,  0.75,  0.65]
-      prompt: "A tap is pushed to the right."
+      prompt: "Water flows out of a tap and fall on the table, background static."
     - round: 2
       sdedit_strength: [0.4, 0.65, 0.5]
       bg_sdedit_strength: [0.4,  0.65,  0.5]

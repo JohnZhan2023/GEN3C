@@ -1757,3 +1757,67 @@ def config_scene_3d(config, scene_3d):
                 force_field = force_field
             )
         return scene
+    elif config["scene_name"] == "tap":
+        sim_config = config['simulator_config']
+        lower_bound = tuple(float(x) for x in sim_config['min_bound'])
+        upper_bound = tuple(float(x) for x in sim_config['max_bound'])
+        
+        # 创建场景对象
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt       = config['simulator_config']['dt'],
+                substeps = config['simulator_config']['substeps'],
+                gravity = (0.0, 0.0, -9.8),
+            ),
+            pbd_options=gs.options.PBDOptions(
+                lower_bound = lower_bound,
+                upper_bound = upper_bound,
+                particle_size = float(sim_config['particle_size']),
+                gravity = (0.0, 0.0, -9.8),  
+            ),
+            mpm_options=gs.options.MPMOptions(
+                lower_bound = lower_bound,
+                upper_bound = upper_bound,
+                particle_size = float(sim_config['particle_size']),
+                gravity = (0.0, 0.0, -9.8),  
+            ),
+        )
+      
+        emit_pos = [0.37769413, 0.195, 0.725]
+        
+        # 添加液体发射器
+        emitter = scene.add_emitter(
+            material=gs.materials.MPM.Liquid(
+            ),
+            max_particles=100000,
+            surface=gs.surfaces.Rough(
+                color=(0.8, 0.1, 0.1, 1.0),
+            ),
+        )
+        
+        # 设置发射器参数
+        emitter_config = {
+            'pos': emit_pos,
+            'direction': np.array([0.0, -0.2, -1.0]),  # 向下发射
+            'speed': 1.0,
+            'droplet_shape': "rectangle",
+            'droplet_size': [0.06, 0.06],
+            'droplet_length': 0.03,
+            'p_size': float(sim_config['particle_size'])
+        }
+        
+        # 将发射器配置添加到scene对象中，供外部使用
+        scene.emitter = emitter
+        scene.emitter_config = emitter_config
+
+        # plane = scene.add_entity(
+        #     morph = gs.morphs.Mesh(file="3d_result/tap/stage1_reconstruction/plane_transformed.obj"),
+        #     material = gs.materials.Rigid(
+        #         # rho = 1e10,  # 设置非常大的密度来固定对象
+        #         # friction = 1.2,
+        #         # gravity_compensation = 1.0,
+        #     ),
+        # )
+        
+        return scene
