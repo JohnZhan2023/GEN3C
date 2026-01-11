@@ -42,7 +42,6 @@ conda install -c conda-forge colmap==3.11.1
 
 ```bash
 pip install -r requirements.txt
-pip install -e . --no-build-isolation
 ```
 
 5. Install submodules:
