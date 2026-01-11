@@ -27,9 +27,9 @@ conda activate pw
 2. Install Segment Anything:
 
 ```bash
-cd segment_anything
+cd submodules/segment_anything
 pip install -e .
-cd ..
+cd ../..
 ```
 
 3. Install COLMAP:
@@ -60,7 +60,6 @@ cd ../..
 cd pytorch3d
 pip install -e . --no-build-isolation
 cd ..
-pip install git+https://github.com/shuyueW1991/simple_knn_illustration.git
 cd submodules/simple_knn_illustration
 pip install . --no-build-isolation
 cd ../..

@@ -17,9 +17,6 @@ import numpy as np
 import torch
 from tqdm import tqdm
 import torch.nn.functional as F
-
-from pytorch3d.renderer import PerspectiveCameras
-
 from gaussian_renderer import render, render_w_shit, render_w_shit_flow, render_w_shit_da, render_dynamic, render_dynamic_4d_single_frame
 from scene.gaussian_model_4d import GaussianModel
 from utils.loss import l1_loss, ssim

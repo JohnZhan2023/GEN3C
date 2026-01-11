@@ -6,7 +6,6 @@ tmp_mesh/
 submodules/checkpoint
 submodules/Depth-Anything
 submodules/Hunyuan3D-2
-submodules/simple_knn_illustration
 submodules/LightGlue
 pytorch3d/
 Genesis/
