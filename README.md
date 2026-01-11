@@ -1,57 +1,74 @@
-## Preparation for Running
+![Title](assets/title.png)
+
+# Long-Horizon Action-Conditioned 4D Scene Generation
+
+## Abstract
+
+We introduce PerpetualWonder, a hybrid generative simulator that enables long-horizon, action-conditioned 4D scene generation from a single image. Current works fail at this task because their physical state is decoupled from their visual representation, which prevents generative refinements to update the underlying physics for subsequent interactions. PerpetualWonder solves this by introducing the first true closed-loop system. It features a novel unified representation that creates a bidirectional link between the physical state and visual primitives, allowing generative refinements to correct both the dynamics and appearance. It also introduces a robust update mechanism that gathers supervision from multiple viewpoints to resolve optimization ambiguity. Experiments demonstrate that from a single image, PerpetualWonder can successfully simulate complex, multi-step interactions from long-horizon actions, maintaining physical plausibility and visual consistency.
+
+
+## Getting Started
+
+For the installation to be done correctly, please proceed only with CUDA-compatible GPU available. It requires 80GB GPU memory to run.
+
+**Tested Environment:**
+- PyTorch: 2.7.1+cu126
+- CUDA: 12.6
+
+### Installation
+
+1. Create a conda environment:
+
 ```bash
-# source /viscam/u/koven/switch-cuda.sh 11.8
-# l40s
-mamba create -n wonderplay2 python=3.10
-cd stable-virtual-camera
+conda create -n pw python=3.10
+conda activate pw
+```
+
+2. Install Segment Anything:
+
+```bash
+cd segment_anything
 pip install -e .
 cd ..
-pip install gsplat
-cd segment_anything
-conda install -c conda-forge colmap
-pip install matplotlib
-pip install git+https://github.com/rmbrualla/pycolmap@cc7ea4b7301720ac29287dbe450952511b32125e
-pip install nerfview
-pip install tensorboard
-pip install torchmetrics
-pip install scikit-learn
-cd Genesis
-pip install -e ".[dev]"
+```
 
+3. Install COLMAP:
 
-# 克隆 PyTorch3D 仓库
-git clone https://github.com/facebookresearch/pytorch3d.git
+```bash
+conda install -c conda-forge colmap==3.11.1
+```
+
+4. Install Python dependencies:
+
+```bash
+pip install -r requirements.txt
+pip install -e . --no-build-isolation
+```
+
+5. Install submodules:
+
+```bash
+cd submodules/depth_diff_gaussian_rasterization_min
+pip install -e . --no-build-isolation
+cd ../diff-gaussian-rasterization-main
+pip install -e . --no-build-isolation
+cd ../..
+```
+
+6. Install PyTorch3D and simple_knn_illustration:
+
+```bash
 cd pytorch3d
-# 安装
-pip install -e .
+pip install -e . --no-build-isolation
+cd ..
+pip install git+https://github.com/shuyueW1991/simple_knn_illustration.git
+cd submodules/simple_knn_illustration
+pip install . --no-build-isolation
+cd ../..
 ```
 
-
-For simulation part, you should activate the env:
-```bash
-conda activate /svl/u/zzli/conda/envs/wpenv
-```
-For the img-to-3D, you can use the env:
-```bash
-conda activate wonderplay2
-```
-
-For SDS optimization, the env is threestudio:
-```bash
-conda activate threestudio
-```
+### Run examples
 
 
-## Pipeline
-### Lift 2D images to 3D scene which can be viewed 360 degree
-1. use stable-virtual-camera to generate orbit-trajectory video
-2. optimize the gaussian representation maybe with the static SDS loss
-### Simulation
-1. As the genesis simulation(Genesis/genesis) is based on the point clouds, we should sample the cloud point from the 2d GS, so a gs2pt function is needed. The sampling should be dense and even.
-2. Secondly, using the extract cloud points, we input it into the genesis's scence using add_obj. I stronly recommend you to follow the structure of oriented_pbd/diff_simulator_v3.py to form a simulator. I can input the gs into the simulator and the simulator can be simulated via genesis. 
-3. Finally, we should render from the simulated cloud point.
+### How to add more examples?
 
-1. Given the 2dgs-version of the scene(3d_result/jam_seg_2dgs/final_ckpt.pt), you can find the discrimitive flag in the file ```merge_models.py```. Then I want you to fit the 2dgs into the pipeline of the ```run_genesis.py```. Discard the slicing model like depth anything. Directly turn the 2dgs into mesh(I think the process can be found in ```oriented_pbd/diff_simulator_v3.py```). Then you can use the genesis to simulate the whole process and render the result. Leave the force function for me.
-
-> tips: you are allowed to create two files:  run_wonderplay_simulation.py and oriented_pbd/diff_simulator_v4.py. In run_wonderplay_simulation.py, you write the pipeline and in oriented_pbd/diff_simulator_v4.py, you create the class to change the gs to pt. 
-### Use video model to optimize the 4D gaussian via dynamic SDS loss

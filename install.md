@@ -1,4 +1,4 @@
-conda create -n wp python=3.10
+conda create -npw python=3.10
 cd segment_anything
 pip install -e .
 
