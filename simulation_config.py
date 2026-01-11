@@ -5,6 +5,35 @@ import numpy as np
 import math
 
 # 风力函数定义 - 参考Genesis/test_clothes_two.py
+
+
+@ti.func
+def force_func_tap_wind(pos, vel, t, i):
+    # 初始化返回值为零向量（t小的时候全是0）
+    acceleration = ti.Vector.zero(gs.ti_float, 3)
+    # 只有当 t > 2*383 时才计算风力
+    if t > 2*383*11e-4:
+        # 风力参数设置
+        wind_center = ti.Vector([0.0, 0, -0.4], dt=gs.ti_float)  # 风力中心位置
+        wind_radius = 10.0   # 风力影响半径
+        
+        # 计算距离
+        dist = (pos - wind_center).norm()
+        
+        # 如果在风力影响范围内
+        if dist < wind_radius:
+            # 计算距离衰减因子
+            falloff = 1.0 - (dist / wind_radius)
+            falloff = falloff * falloff  # 二次衰减
+            
+            wind_x_strength = 15  # 恒定风力强度
+            wind_x = ti.Vector([0, -1, 0.0], dt=gs.ti_float)
+            force_x = wind_x * wind_x_strength * falloff
+
+            # 组合所有风力
+            acceleration = force_x 
+    
+    return acceleration
 @ti.func
 def force_func_clothes_two(pos, vel, t, i):
     # 风力参数设置
@@ -1785,10 +1814,16 @@ def config_scene_3d(config, scene_3d):
         )
       
         emit_pos = [0.37769413, 0.195, 0.725]
+        emit_pos = np.array(emit_pos)  # 转换为 numpy 数组
         
-        # 添加液体发射器
+        # 添加液体发射器 - 超粘稠配置
         emitter = scene.add_emitter(
             material=gs.materials.MPM.Liquid(
+                E = 1e6,           # 进一步降低弹性模量，让材料更软更粘稠（从 3e6 降到 1e6）
+                nu = 0.45,         # 大幅增大泊松比，接近不可压缩，增强粘性效果（从 0.3 增到 0.45）
+                rho = 5000.0,      # 进一步增大密度，让液体更重更稠（从 4500.0 增到 5000.0）
+                viscous = True,    # 启用粘性项
+                mu = 8000.0,       # 大幅增加粘度 - 超粘稠液体级别（从 3200.0 增到 8000.0）
             ),
             max_particles=100000,
             surface=gs.surfaces.Rough(
@@ -1811,13 +1846,163 @@ def config_scene_3d(config, scene_3d):
         scene.emitter = emitter
         scene.emitter_config = emitter_config
 
-        # plane = scene.add_entity(
-        #     morph = gs.morphs.Mesh(file="3d_result/tap/stage1_reconstruction/plane_transformed.obj"),
-        #     material = gs.materials.Rigid(
-        #         # rho = 1e10,  # 设置非常大的密度来固定对象
-        #         # friction = 1.2,
-        #         # gravity_compensation = 1.0,
-        #     ),
-        # )
+        # 高粘性平面 - 增强与液体的粘滞效果
+        plane = scene.add_entity(
+            morph = gs.morphs.Plane(
+                pos = (0, 0, -0.34),
+                euler = (0, 0, 0),
+            ),
+            material = gs.materials.Rigid(
+                friction = 5.0,            # 摩擦系数设为允许的最大值（范围 [1e-2, 5.0]）
+                coup_friction = 1.5,        # 大幅增加耦合摩擦系数，这是与 MPM 液体交互的关键参数（从 0.3 增到 1.5）
+                coup_softness = 0.005,    # 进一步减小柔软度，让接触更硬，增加粘滞感（从 0.005 减到 0.0001）
+                gravity_compensation = 1.0,
+            ),
+        )
+        if scene_3d.round_num == 3:
+            # add wind
+            force_field = gs.force_fields.Custom(force_func_tap_wind)
+            force_field.activate()
+            scene.add_force_field(force_field = force_field)
         
+        return scene
+    elif config["scene_name"] == "flag":
+        sim_config = config['simulator_config']
+        lower_bound = tuple(float(x) for x in sim_config['min_bound'])
+        upper_bound = tuple(float(x) for x in sim_config['max_bound'])
+        
+        # 创建场景对象
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt       = config['simulator_config']['dt'],
+                substeps = config['simulator_config']['substeps'],
+                gravity = (0.0, 0.0, -9.8),
+            ),
+            pbd_options=gs.options.PBDOptions(
+                lower_bound = lower_bound,
+                upper_bound = upper_bound,
+                particle_size = float(sim_config['particle_size']),
+                gravity = (0.0, 0.0, -9.8),  
+            ),
+        )
+        flag = scene.add_entity(
+            material = gs.materials.PBD.Cloth(
+                # rho = 5.0,
+                # bending_compliance = 1e-5,
+            ),
+            morph = gs.morphs.Mesh(file="3d_result/flag/stage1_reconstruction/flag_transformed.obj"),
+        )
+
+        if scene_3d.round_num == 1:
+            # add wind
+            force_field = gs.force_fields.Wind(
+                direction = (1, 0, 0),
+                strength = 55.0,
+                radius = 15.0,
+                center = (3.0, -2.0, -1.0),
+            )
+            force_field.activate()
+            scene.add_force_field(force_field = force_field)
+
+        elif scene_3d.round_num == 2:
+            # add wind
+            force_field = gs.force_fields.Wind(
+                direction = (-1, 0, 0),
+                strength = 55.0,
+                radius = 15.0,
+                center = (3.0, -2.0, -1.0),
+            )
+            force_field.activate()
+            scene.add_force_field(force_field = force_field)
+        elif scene_3d.round_num == 3:
+            # add wind
+            force_field = gs.force_fields.Wind(
+                direction = (1, 0, -1),
+                strength = 105.0,
+                radius = 20.0,
+                center = (3.0, -2.0, -1.0),
+            )
+            force_field.activate()
+            scene.add_force_field(force_field = force_field)
+        return scene
+    elif config["scene_name"] == "play_doh":
+        sim_config = config['simulator_config']
+        lower_bound = tuple(float(x) for x in sim_config['min_bound'])
+        upper_bound = tuple(float(x) for x in sim_config['max_bound'])
+        
+        # 创建场景对象
+        scene = gs.Scene(
+            show_viewer = False,
+            sim_options=gs.options.SimOptions(
+                dt       = config['simulator_config']['dt'],
+                substeps = config['simulator_config']['substeps'],
+                gravity = (0.0, 0.0, 9.8),
+            ),
+            pbd_options=gs.options.PBDOptions(
+                lower_bound = lower_bound,
+                upper_bound = upper_bound,
+                particle_size = float(sim_config['particle_size']),
+                gravity = (0.0, 0.0, 9.8),  
+            ),
+            mpm_options = gs.options.MPMOptions(
+                lower_bound = lower_bound,
+                upper_bound = upper_bound,
+                grid_density = int(sim_config['grid_density']),
+                particle_size = float(sim_config['particle_size']),
+                gravity = (0, 0, 9.8),
+            )
+        )
+        #use the MPM Elastic material
+        play_doh = scene.add_entity(
+            material = gs.materials.MPM.Snow(
+
+            ),
+            morph = gs.morphs.Mesh(file=scene_3d.mesh_path),
+        )
+        plane = scene.add_entity(
+            morph = gs.morphs.Plane(
+                pos = (0, 0, -1.1),
+                euler = (0, 180, 0),
+            ),
+            material = gs.materials.Rigid(
+                friction = 5.0,
+                coup_friction = 1.5,
+                coup_softness = 0.005,
+                gravity_compensation = 1.0,
+            ),
+        )
+        if scene_3d.round_num == 1:
+            # add wind
+            force_field = gs.force_fields.Wind(
+                direction = (0, 0, 1),
+                strength = 20.0,
+                radius = 15.0,
+                center = (9.0, 1.0, -1.0),
+            )
+            force_field.activate()
+            scene.add_force_field(force_field = force_field)
+        elif scene_3d.round_num == 2:
+            # add wind
+            force_field = gs.force_fields.Wind(
+                direction = (0, 1, 1),
+                strength = 20.0,
+                radius = 4.0,
+                center = (9.0, 4.0, -2.0),
+            )
+            force_field.activate()
+            scene.add_force_field(force_field = force_field)
+        elif scene_3d.round_num == 3:
+            # add wind
+            force_field = gs.force_fields.Wind(
+                direction = (0, -1, 0.5),
+                strength =27.0,
+                radius = 100.0,
+                center = (9.0, 4.0, -2.0),
+            )
+            force_field.activate()
+            scene.add_force_field(force_field = force_field)            
+            
+
+
         return scene

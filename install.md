@@ -49,3 +49,5 @@ pip install transformers==4.57.3
 <!-- pip install accelerate -->
 pip install sentencepiece protobuf
 pip install peft
+
+pip install git+https://github.com/rahul-goel/fused-ssim/ --no-build-isolation

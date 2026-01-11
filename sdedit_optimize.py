@@ -252,32 +252,31 @@ def process_video_in_segments(input_video_path, output_dir, config, prompt, segm
         
         segment_output_dir = os.path.join(output_dir, f"segment_{segment_num}")
         os.makedirs(segment_output_dir, exist_ok=True)
-        
-        # 确定第一帧
+        if segment_num != segment_idx + 1:
+            continue
         if segment_num == 1:
             # 第一段使用原始视频的第一帧
             first_frame = all_frames[0]
             print("使用原始视频的第一帧作为起始帧")
         else:
-            # 后续段使用前一段的最后一帧
-            if last_frame is None:
-                # 尝试从前一段的输出中获取最后一帧
-                prev_segment_num = segment_num - 1
-                prev_segment_output_dir = os.path.join(output_dir, f"segment_{prev_segment_num}")
-                # 使用prev_segment_sdedit_strength来查找前一段的输出
-                prev_output_mp4_path = os.path.join(prev_segment_output_dir, f"sdedit_{prev_segment_sdedit_strength:.3f}.mp4")
+        
+            # 尝试从前一段的输出中获取最后一帧
+            prev_segment_num = segment_num - 1
+            prev_segment_output_dir = os.path.join(output_dir, f"segment_{prev_segment_num}")
+            # 使用prev_segment_sdedit_strength来查找前一段的输出
+            prev_output_mp4_path = os.path.join(prev_segment_output_dir, f"sdedit_{prev_segment_sdedit_strength:.3f}.mp4")
+            if os.path.exists(prev_output_mp4_path):
+                print(f"从前一段（第 {prev_segment_num} 段，sdedit={prev_segment_sdedit_strength:.3f}）的输出中获取最后一帧")
+                last_frame = get_last_frame_from_output(prev_output_mp4_path)
+            else:
+                # 如果使用prev_segment_sdedit_strength找不到，尝试使用当前段的sdedit_strength
+                current_sdedit_strength = config.get("sdedit_strength", [0.65])[0] if isinstance(config.get("sdedit_strength"), list) else config.get("sdedit_strength", 0.65)
+                prev_output_mp4_path = os.path.join(prev_segment_output_dir, f"sdedit_{current_sdedit_strength:.3f}.mp4")
                 if os.path.exists(prev_output_mp4_path):
-                    print(f"从前一段（第 {prev_segment_num} 段，sdedit={prev_segment_sdedit_strength:.3f}）的输出中获取最后一帧")
+                    print(f"从前一段（第 {prev_segment_num} 段，sdedit={current_sdedit_strength:.3f}）的输出中获取最后一帧")
                     last_frame = get_last_frame_from_output(prev_output_mp4_path)
                 else:
-                    # 如果使用prev_segment_sdedit_strength找不到，尝试使用当前段的sdedit_strength
-                    current_sdedit_strength = config.get("sdedit_strength", [0.65])[0] if isinstance(config.get("sdedit_strength"), list) else config.get("sdedit_strength", 0.65)
-                    prev_output_mp4_path = os.path.join(prev_segment_output_dir, f"sdedit_{current_sdedit_strength:.3f}.mp4")
-                    if os.path.exists(prev_output_mp4_path):
-                        print(f"从前一段（第 {prev_segment_num} 段，sdedit={current_sdedit_strength:.3f}）的输出中获取最后一帧")
-                        last_frame = get_last_frame_from_output(prev_output_mp4_path)
-                    else:
-                        raise ValueError(f"无法获取第 {prev_segment_num} 段的最后一帧（尝试了sdedit={prev_segment_sdedit_strength:.3f}和{current_sdedit_strength:.3f}）。请确保前一段已处理，或先处理前一段。")
+                    raise ValueError(f"无法获取第 {prev_segment_num} 段的最后一帧（尝试了sdedit={prev_segment_sdedit_strength:.3f}和{current_sdedit_strength:.3f}）。请确保前一段已处理，或先处理前一段。")
             first_frame = last_frame
             print(f"使用第 {segment_num - 1} 段的最后一帧作为起始帧")
         

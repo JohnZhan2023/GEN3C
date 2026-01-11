@@ -221,6 +221,7 @@ def load_round_data(work_dir, round_num, config):
         add_foreground = False
     else:
         add_foreground = True
+    print(f"加载背景数据，round_num: {round_num}, add_foreground: {add_foreground}")
     gaussians.load_background(work_dir, round_num, add_foreground)
     
     # 加载特定round的模拟数据

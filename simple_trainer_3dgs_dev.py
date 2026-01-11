@@ -111,11 +111,11 @@ class Config:
     # Turn on another SH degree every this steps
     sh_degree_interval: int = 1000
     # Initial opacity of GS
-    init_opa: float = 0.8  # 初始化为0.5，这样更容易学习
+    init_opa: float = 0.5  # 初始化为0.5，这样更容易学习
     # Initial scale of GS for each entity
     init_scales: Optional[List[float]] = None
     # Default initial scale of GS (used if init_scales is not provided)
-    init_scale: float = 0.005
+    init_scale: float = 0.01
     # Weight for SSIM loss
     ssim_lambda: float = 0.2
     # Weight for alpha loss outside mask
@@ -141,7 +141,7 @@ class Config:
     # LR for 3D point positions
     means_lr: float = 1.6e-4
     # LR for Gaussian scale factors
-    scales_lr: float = 5e-3
+    scales_lr: float = 5e-2
     # LR for alpha blending weights
     opacities_lr: float = 5e-2  # 降低学习率，使学习更稳定
     # LR for orientation (quaternions)
@@ -317,14 +317,7 @@ def create_splats_with_optimizers(
             # 初始化其他参数
             quats = torch.rand((len(points), 4))
             opacities = torch.logit(torch.full((len(points),), init_opacity))
-            # 初始化为灰色 (RGB: 0.5, 0.5, 0.5)
-            if entity_idx == 0:
-                # 初始化为棕色 (RGB: 139, 69, 19) 更接近标准brown
-                rgbs = torch.full((len(points), 3), 1.0)
-                rgbs[:, 0] = 139 / 255.0
-                rgbs[:, 1] = 69 / 255.0
-                rgbs[:, 2] = 19 / 255.0
-            
+            rgbs = torch.tensor([1.0, 0.0, 0.0]).repeat(len(points), 1)
             colors = torch.zeros((len(points), (sh_degree + 1) ** 2, 3))
             colors[:, 0, :] = rgb_to_sh(rgbs)
 

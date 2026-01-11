@@ -150,7 +150,7 @@ def run_colmap(images_dir, workspace_dir, use_gpu=True):
         'colmap', 'sequential_matcher',
         '--database_path', database_path,
         '--SiftMatching.use_gpu', '1' if use_gpu else '0',
-        '--SequentialMatching.overlap', '20',
+        '--SequentialMatching.overlap', '50',
         '--SequentialMatching.quadratic_overlap', '1'
     ]
     run_command(matcher_cmd)

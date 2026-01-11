@@ -36,7 +36,7 @@ simulator_config:
     sdf_trunc_factor: 8.0
     depth_trunc: 20.0
     fill_holes: True
-  min_bound: [-0.500, -1.0, -0.4]
+  min_bound: [-0.500, -1.0, -0.5]
   max_bound: [2.5, 1.5, 1.0]
   lift_height: 0
   tilt_angle: 0
@@ -68,7 +68,7 @@ simulator_config:
 
 
 video_config:
-  sdedit_strengths: [0.65, 0.55]
+  sdedit_strengths: [0.55, 0.65]
   output_folder: "3d_result/tap/stage3_optimization/go_with_flow"
 
 
@@ -85,24 +85,24 @@ optimization_config:
   front_ssim_loss_weight: 2
   other_l1_loss_weight: 0.5
   other_ssim_loss_weight: 0.5
-  sim_loss_weight: 100
+  sim_loss_weight: 1
 
   round_config:
     - round: 1
-      sdedit_strength: [0.55, 0.75, 0.55]
-      bg_sdedit_strength: [0.55,  0.75,  0.55]
+      sdedit_strength: [0.65, 0.65, 0.65]
+      bg_sdedit_strength: [0.65,  0.65,  0.65]
       # sdedit_strength: [0.65, 0.75, 0.65]
       # bg_sdedit_strength: [0.65,  0.75,  0.65]
       prompt: "Water flows out of a tap and fall on the table, background static."
     - round: 2
-      sdedit_strength: [0.4, 0.65, 0.5]
-      bg_sdedit_strength: [0.4,  0.65,  0.5]
-      prompt: "A tap is pushed to the left."
+      sdedit_strength: [0.65, 0.8, 0.55]
+      bg_sdedit_strength: [0.65,  0.8,  0.55]
+      prompt: "Water is flowing out of the tap when it suddenly stops mid-flow; the water that has already streamed out falls onto the table, background static."
 
     - round: 3conda activate cosmos-predict1
-      sdedit_strength: [0.4, 0.65, 0.40]
-      bg_sdedit_strength: [0.4,  0.65,  0.40]
-      prompt: "A tap is pushed to the right."
+      sdedit_strength: [0.55, 0.7, 0.55]
+      bg_sdedit_strength: [0.55,  0.7,  0.55]
+      prompt: "The puddle of water on the table is blown to the right by the wind."
 
   wan_prompt: "A tap is pushed to the left."
 

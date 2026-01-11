@@ -85,9 +85,9 @@ def main(config_path, round_num):
                 xyz = generative_simulation_i['all_frames_xyz']
                 if type(xyz) == list:
                     xyz = xyz[-1]
-                # if config["simulator_config"]["entities"][i]["type"] == "emitter":
-                #     continue
-                if config["simulator_config"]["entities"][i]["type"] == "fire" or config["simulator_config"]["entities"][i]["type"] == "shirt":
+                if config["simulator_config"]["entities"][i]["type"] == "emitter":
+                    continue
+                elif config["simulator_config"]["entities"][i]["type"] == "fire" or config["simulator_config"]["entities"][i]["type"] == "shirt" or config["simulator_config"]["entities"][i]["type"] == "flag":
                     entities[i].activate()
                     new_pos = xyz + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda")
                     new_pos = new_pos.cpu().numpy()
@@ -132,7 +132,7 @@ def main(config_path, round_num):
                 entities[i].set_qpos(qpos_final)
 
                 entities[i].set_dofs_velocity(vel_6d)
-        # scene.step()
+        scene.step()
 
     if config['scene_name'] == "cloth" :
         cloth = entities[0]
@@ -153,7 +153,7 @@ def main(config_path, round_num):
             if shirt_particles[i, 2] > z_threshold:
                 shirt.solver.fix_particle(i+shirt.particle_start)
         scene.step()
-    elif config['scene_name'] == "doll":
+    elif config['scene_name'] == "doll" :
         shirt = entities[0]
         shirt_particles = shirt.init_particles
         shirt_particles_z = shirt_particles[:, 2]
@@ -162,7 +162,17 @@ def main(config_path, round_num):
         for i in range(shirt_particles.shape[0]):
             if shirt_particles[i, 2] < z_threshold:
                 shirt.solver.fix_particle(i+shirt.particle_start)
-        # scene.step()
+    elif config['scene_name'] == "flag":
+        shirt = entities[0]
+        shirt_particles = shirt.init_particles
+        shirt_particles_z = shirt_particles[:, 2]
+        close_ratio = 0.9
+        z_threshold = shirt_particles_z.max() + (shirt_particles_z.min() - shirt_particles_z.max()) * (1 - close_ratio)
+        for i in range(shirt_particles.shape[0]):
+            if shirt_particles[i, 2] > z_threshold:
+                shirt.solver.fix_particle(i+shirt.particle_start)
+
+        scene.step()
                 
     elif config['scene_name'] == "flower":
         cloth = entities[0]
@@ -196,6 +206,37 @@ def main(config_path, round_num):
 
 
     T = config['simulator_config']['T']
+    if round_num >1 and (config['scene_name'] == "tap"):
+        i = 0
+        for i in range(382):
+            scene.emitter.emit(**scene.emitter_config)
+            ti.sync()
+            scene.step()
+        print(f"============ Particles generated for round {round_num} ============")
+        # particle_num = scene.emitter.next_particle
+        # # set the emitter to the initial position
+        # entities[0].activate()
+        # xyz = generative_simulation[0]['all_frames_xyz'][-1][:particle_num]
+        # # entities[0].set_position(xyz + torch.tensor([0, 0, -config['simulator_config']['lift_height']]).to("cuda"))
+        
+        # entities[0].set_pos(
+        #     f = 1,
+        #     pos = xyz
+        # )
+        # ti.sync()
+    if round_num == 3 and (config['scene_name'] == "tap"):
+        i = 0
+        for i in range(382):
+            ti.sync()
+            scene.step()
+        
+        print(f"============ Particles generated for round {round_num} ============")
+    # if config['scene_name'] == "flag":
+    #     for i in range(100):
+    #         ti.sync()
+    #         scene.step()
+
+
 
 
     for i in range(T):
@@ -204,8 +245,7 @@ def main(config_path, round_num):
             entity = entities[0]
             current_pos = entity.get_pos().cpu().numpy()
             entity.set_pos(current_pos + direction * 0.002)
-        elif (config['scene_name'] == "jar" or config['scene_name'] == "tap") and hasattr(scene, 'emitter') and i > 0:
-            # 跳过第一次迭代，确保在第一次 scene.step() 之后才调用 emit
+        elif (config['scene_name'] == "jar" or config['scene_name'] == "tap") and hasattr(scene, 'emitter'):
             scene.emitter.emit(**scene.emitter_config)
         elif config['scene_name'] == "dumpling" and round_num == 2:
             # current dof: [ 0.1168, -0.3334, -0.0077, -0.6911, -0.2164, -0.2139]

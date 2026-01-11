@@ -51,7 +51,7 @@ def process_image(input_path, output_path=None):
                 # 拆分原路径的目录、文件名和后缀
                 dir_name, file_name = os.path.split(input_path)
                 name, ext = os.path.splitext(file_name)
-                output_path = os.path.join(dir_name, "tap.png")
+                output_path = os.path.join(dir_name, "play_doh.png")
 
             # 保存处理后的图片（保持原格式，PNG需特殊处理透明度）
             resized_img.save(output_path)

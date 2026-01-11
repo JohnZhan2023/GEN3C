@@ -28,11 +28,13 @@ python run_optim_4d_v2.py --config examples/configs/tap.yaml  --round_num 1
 python run_optim_4d_v2.py --config examples/configs/tap.yaml --round_num 2 --semi_round True
 python run_optim_4d_v2.py --config examples/configs/tap.yaml --semi_round True --round_num 3
 
-python sdedit_optimize.py --input_video 3d_result/tap/stage3_optimization/render_complete_scene/complete_scene.mp4 \
+75 
+
+python sdedit_optimize.py --input_video 3d_result/tap/render_complete_scene/complete_scene.mp4 \
     --output_dir 3d_result/tap/demo \
-    --prompt "A tap is pushed to the right." \
-    --prev_segment_sdedit_strength 0.5 \
-    --sdedit_strength 0.55 \
+    --prompt "The puddle of water on the table is blown to the right by the wind." \
+    --prev_segment_sdedit_strength 0.73 \
+    --sdedit_strength 0.85 \
     --segments 3
 
 python merge_videos.py --video1 3d_result/clay/demo/segment_1/sdedit_0.450.mp4 --video2 3d_result/clay/demo/segment_2/sdedit_0.500.mp4 --video3 3d_result/clay/demo/segment_3/sdedit_0.600.mp4 --output 3d_result/clay/demo/final_merged_video.mp4

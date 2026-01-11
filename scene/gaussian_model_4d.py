@@ -397,24 +397,6 @@ class GaussianModel:
             duration = entity_data['duration'].cuda()
             offset_t0 = t0 - 49
 
-            # 把sh0靠近纯白的，设置为[2.252, 2.113, 1.807]
-            # 注意：白色的sh0应接近 1/Y00 = 1 / 0.2820947918 ≈ 3.5449077
-            if entity_idx == 0:
-                WHITE_SH0 = 3.5449077
-                threshold = 0.9 * WHITE_SH0
-                target_flesh_sh0 = torch.tensor([2.252, 2.113, 1.807], device=shs.device, dtype=shs.dtype) * 0.8
-                sh0_rgb = shs.squeeze(1) if shs.ndim == 3 and shs.shape[1] == 1 else shs
-                near_white_mask = (sh0_rgb[..., 0] > threshold) & (sh0_rgb[..., 1] > threshold) & (sh0_rgb[..., 2] > threshold)
-                if near_white_mask.any():
-                    shs[near_white_mask, 0, :] = target_flesh_sh0
-                
-            #     # 把x轴比较小的1/4也设置为这个颜色
-            #     x_coords = xyzs[:, 0]
-            #     x_quantile_25 = torch.quantile(x_coords, 0.2)
-            #     small_x_mask = x_coords < x_quantile_25
-            #     if small_x_mask.any():
-            #         shs[small_x_mask, 0, :] = target_flesh_sh0
-        
             # 如果是刚体，初始化变换参数
             if self.entity_is_rigid[entity_idx]:
                 for frame_id in range(self.num_frames):
@@ -429,9 +411,6 @@ class GaussianModel:
             for frame_id in range(self.num_frames):
                 genesis_points_list = load_physical_params(physical_params_dir, frame_id*8)
                 genesis_points = genesis_points_list[entity_idx][0]
-                
-                # 获取gaussians_per_particle
-                num_particles = genesis_points.shape[0]
             
                 initial_points = self.physic_initial_points_list[entity_idx]
                 
@@ -459,34 +438,21 @@ class GaussianModel:
                         setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(scales.clone(), requires_grad=True))
                         setattr(self, f"t0_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(offset_t0.clone(), requires_grad=True))
                         setattr(self, f"duration_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(duration.clone(), requires_grad=True))
-                    
                     else:
-                        # emitter的初始化逻辑
-                        num_particles = self.physic_initial_points_list[entity_idx].shape[0]
-                        total_gaussians = num_particles * gaussians_per_particle
-                        base_scaling = torch.logit(torch.ones(total_gaussians, 3, device="cuda") * self.config["simulator_config"]['particle_size'])
-                        setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", nn.Parameter(base_scaling, requires_grad=True))
-                        
+                        gaussians_per_particle = self.config["simulator_config"]["entities"][entity_idx].get("gaussians_per_particle", 1)
+                        total_gaussians = anchor_points.shape[0]
                         sh0 = torch.zeros(total_gaussians, 1, 3, device="cuda")
                         preset_sh0 = self.config["simulator_config"]['entities'][entity_idx]['sh0']
                         sh0[..., 0] = preset_sh0[0]
                         sh0[..., 1] = preset_sh0[1]
                         sh0[..., 2] = preset_sh0[2]
-                        setattr(self, f"sh0_{entity_idx}_{frame_id:03d}", nn.Parameter(sh0, requires_grad=True))
-                        
-                        quats = torch.zeros(total_gaussians, 4, device="cuda")
-                        quats[..., 0] = 1.0
-                        setattr(self, f"t_rotation_{entity_idx}_{frame_id:03d}", nn.Parameter(quats, requires_grad=True))
-                        
-                        opacities = torch.logit(torch.ones(total_gaussians, 1, device="cuda") * 0.99)
-                        setattr(self, f"opacity_{entity_idx}_{frame_id:03d}", nn.Parameter(opacities, requires_grad=True))
-
-                        t0 = torch.full((total_gaussians,), 24.0, dtype=torch.float32, device="cuda")
-                        setattr(self, f"t0_{entity_idx}_{frame_id:03d}", nn.Parameter(t0, requires_grad=True))
-                        
-                        duration = torch.full((total_gaussians,), 49.0, dtype=torch.float32, device="cuda")
-                        setattr(self, f"duration_{entity_idx}_{frame_id:03d}", nn.Parameter(duration, requires_grad=True))
-
+                        setattr(self, f"scaling_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(scales.clone(), requires_grad=True))
+                        setattr(self, f"sh0_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(sh0.clone(), requires_grad=True))
+                        setattr(self, f"t_rotation_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(rotation.clone(), requires_grad=True))
+                        setattr(self, f"opacity_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(opacities.clone(), requires_grad=True))
+                        setattr(self, f"t0_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(offset_t0.clone(), requires_grad=True))
+                        setattr(self, f"duration_{entity_idx}_{frame_id:03d}", torch.nn.Parameter(duration.clone(), requires_grad=True))
+                    
         return True
 
 ###### ------------------ Training ------------------ ######
@@ -542,7 +508,7 @@ class GaussianModel:
                     # 非刚体entity，优化xyz坐标
                     optimize_params.append({
                         "params": xyz,
-                        "lr": 3e-5,
+                        "lr": 2e-4,
                         # "lr": 1.0,
                         "name": f"xyz_{entity_idx}_{t_idx:03d}",
                     })
@@ -558,12 +524,12 @@ class GaussianModel:
                     optimize_params.extend([
                         {
                             "params": sh0,
-                            "lr": 2e-2,
+                            "lr": 3e-2,
                             "name": f"sh0_{entity_idx}_{t_idx:03d}",
                         },
                         {
                             "params": opacity,
-                            "lr": 2e-2,
+                            "lr": 3e-2,
                             "name": f"opacity_{entity_idx}_{t_idx:03d}",
                         },
                         {
@@ -578,7 +544,7 @@ class GaussianModel:
                         },
                         {
                             "params": scaling,
-                            "lr": 1e-3,
+                            "lr": 1e-2,
                             "name": f"scaling_{entity_idx}_{t_idx:03d}",
                         }
                     ])
@@ -955,6 +921,7 @@ class GaussianModel:
                 mask = z_values >= 10000.0
             else:
                 mask = z_values < z_quarter
+            mask = ~mask
             
             fg_xyz = fg_xyz[mask]
             for frame in range(49):
