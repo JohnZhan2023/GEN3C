@@ -16,7 +16,12 @@
 import torch
 import math
 import torch.nn.functional as F
+import sys
 from .forward_warp_utils_pytorch import unproject_points
+
+# Add parent directory to sys.path to import toolkit
+sys.path.append("../../../../..")
+from toolkit.vis_cam import plot_3d_points
 
 def apply_transformation(Bx4x4, another_matrix):
     B = Bx4x4.shape[0]
@@ -72,9 +77,7 @@ def create_horizontal_trajectory(
 
         translation_positions.append(torch.tensor([x, y, z], device=device))
 
-    import sys
-    sys.path.append("/viscam/projects/neural_wind_tunnel/Wonderplay2")
-    from toolkit.vis_cam import plot_3d_points
+    # Visualize trajectory
     points_tensor = torch.stack(translation_positions)
     plot_3d_points(points_tensor, save_path="translation_positions.png", title=f"Translation Trajectory")
 
@@ -185,9 +188,7 @@ def create_baseline_trajectory(
     
     first_pos = spiral_positions[0].clone()
     spiral_positions = [pos - first_pos for pos in spiral_positions]
-    import sys
-    sys.path.append("/viscam/projects/neural_wind_tunnel/Wonderplay2")
-    from toolkit.vis_cam import plot_3d_points
+    # Visualize trajectory
     points_tensor = torch.stack(spiral_positions)
     plot_3d_points(points_tensor, save_path="spiral_positions.png", title=f"Spiral Trajectory")
     for pos in spiral_positions:
@@ -239,9 +240,7 @@ def create_spin_trajectory(
     
     first_pos = spiral_positions[0].clone()
     spiral_positions = [pos - first_pos for pos in spiral_positions]
-    import sys
-    sys.path.append("/viscam/projects/neural_wind_tunnel/Wonderplay2")
-    from toolkit.vis_cam import plot_3d_points
+    # Visualize trajectory
     points_tensor = torch.stack(spiral_positions)
     plot_3d_points(points_tensor, save_path="spiral_positions.png", title=f"Spiral Trajectory")
     for pos in spiral_positions:
@@ -296,9 +295,7 @@ def create_horizontal_180_trajectory(
         
         spiral_positions.append(torch.tensor([x, y_rotated, z_rotated], device=device))
     
-    import sys
-    sys.path.append("/viscam/projects/neural_wind_tunnel/Wonderplay2")
-    from toolkit.vis_cam import plot_3d_points
+    # Visualize trajectory
     points_tensor = torch.stack(spiral_positions)
     plot_3d_points(points_tensor, save_path="horizontal_180_positions.png", title="180° Horizontal Trajectory")
     
