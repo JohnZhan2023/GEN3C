@@ -19,9 +19,6 @@ import torch.nn.functional as F
 import sys
 from .forward_warp_utils_pytorch import unproject_points
 
-# Add parent directory to sys.path to import toolkit
-sys.path.append("../../../../..")
-from toolkit.vis_cam import plot_3d_points
 
 def apply_transformation(Bx4x4, another_matrix):
     B = Bx4x4.shape[0]
@@ -79,7 +76,6 @@ def create_horizontal_trajectory(
 
     # Visualize trajectory
     points_tensor = torch.stack(translation_positions)
-    plot_3d_points(points_tensor, save_path="translation_positions.png", title=f"Translation Trajectory")
 
     for pos in translation_positions:
         camera_pos = initial_camera_pos + pos
@@ -190,7 +186,7 @@ def create_baseline_trajectory(
     spiral_positions = [pos - first_pos for pos in spiral_positions]
     # Visualize trajectory
     points_tensor = torch.stack(spiral_positions)
-    plot_3d_points(points_tensor, save_path="spiral_positions.png", title=f"Spiral Trajectory")
+
     for pos in spiral_positions:
         if camera_rotation == "center_facing":
             view_matrix = look_at_matrix(initial_camera_pos + pos, look_at)
@@ -242,7 +238,6 @@ def create_spin_trajectory(
     spiral_positions = [pos - first_pos for pos in spiral_positions]
     # Visualize trajectory
     points_tensor = torch.stack(spiral_positions)
-    plot_3d_points(points_tensor, save_path="spiral_positions.png", title=f"Spiral Trajectory")
     for pos in spiral_positions:
         if camera_rotation == "center_facing":
             view_matrix = look_at_matrix(initial_camera_pos + pos, look_at)
@@ -297,7 +292,6 @@ def create_horizontal_180_trajectory(
     
     # Visualize trajectory
     points_tensor = torch.stack(spiral_positions)
-    plot_3d_points(points_tensor, save_path="horizontal_180_positions.png", title="180° Horizontal Trajectory")
     
     for pos in spiral_positions:
         if camera_rotation == "center_facing":
